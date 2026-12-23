@@ -6,7 +6,7 @@ import { useAuth } from "@clerk/nextjs";
 import { useInterviewStatus, type InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { useRoomSocket } from "@/hooks/useRoomSocket";
-import { interviewRoomPath, problemTitle } from "@/lib/interview-labels";
+import { interviewRoomPath, interviewTitle } from "@/lib/interview-labels";
 import { canControl, type InterviewDetails } from "@/lib/interviews-api";
 import { Tools } from "./InterviewerPanel";
 import { StageBar } from "./StageBar";
@@ -78,7 +78,7 @@ function Live({ roomId, userId, details, status: { refresh, patch }, socket, off
             </header>
             <main>
                 <div className="iv-console-head">
-                    <h1>{problemTitle(interview)}</h1>
+                    <h1>{interviewTitle(interview)}</h1>
                     <Link className="iv-link" href={interviewRoomPath(roomId)} target="_blank">Open the room</Link>
                 </div>
                 <div className="iv-console-tools">

@@ -59,7 +59,7 @@ export function useCreateRoom() {
             // Validation failures come back as a 200 without a roomId.
             if (!res.data?.roomId) throw new Error(res.data?.message || "No room id returned");
 
-            const query = problemId ? `?problemId=${encodeURIComponent(problemId)}` : "";
+            const query = problemId ? `?screen=hld&problemId=${encodeURIComponent(problemId)}` : "";
             router.push(`/canvas/${res.data.roomId}${query}`);
         } catch (e) {
             console.error("Failed to create room", e);

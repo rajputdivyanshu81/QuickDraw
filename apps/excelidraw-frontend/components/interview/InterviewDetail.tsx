@@ -5,12 +5,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
-import { ROLE_LABELS, formatDate, interviewRoomPath, problemTitle } from "@/lib/interview-labels";
+import { ROLE_LABELS, formatDate, hasQuestion, interviewRoomPath, interviewTitle, problemTitle } from "@/lib/interview-labels";
 import { canControl, type InterviewDetails, type Report } from "@/lib/interviews-api";
+import { fullWhen } from "@/lib/schedule";
 import { AiSwitch } from "./AiSwitch";
+import { CancelInterview } from "./CancelInterview";
+import { EditInterview } from "./EditInterview";
 import { ErrorNote } from "./ErrorNote";
 import { InviteManager } from "./InviteManager";
 import { People } from "./People";
+import { RoomRecordings } from "./RecordingList";
 import { ReviewCard } from "./ReviewCard";
 import { WorkReport } from "./WorkReport";
 
@@ -27,6 +31,7 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
         return { ...report, report };
     }, [api, roomId]);
     const { data, setData, error, reload } = useLoad(load);
+    const [open, setOpen] = useState<"edit" | "cancel" | null>(null);
 
     // People come back here from the room, where notes, scores and members change.
     useEffect(() => {
@@ -51,27 +56,56 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
     const notes = report?.notes ?? [];
     const inCharge = canControl(interview.role);
     const isCompany = interview.mode === "company";
+    // Older interviews are called after their question, so naming it again would only repeat it
+    const question = inCharge && isCompany && (!hasQuestion(interview) ? "No question yet" : interview.title ? `Question: ${problemTitle(interview)}` : null);
+    const canPlan = inCharge && isCompany && !interview.startedAt && !interview.endedAt;
 
     return (
         <>
             {back}
             <div className="iv-title">
                 <div>
-                    <h1>{problemTitle(interview)}</h1>
+                    <h1>{interviewTitle(interview)}</h1>
+                    {interview.startsAt && <p className="iv-plan">{fullWhen(interview.startsAt)}</p>}
                     <p className="iv-lead">
                         {[interview.track, isCompany ? "Company interview" : "Solo practice", interview.roundMinutes ? `${interview.roundMinutes} minutes` : "no timer", `created ${formatDate(interview.createdAt)}`]
                             .filter(Boolean).join(", ")}. {isCompany && `You are the ${ROLE_LABELS[interview.role].toLowerCase()}.`}
                     </p>
+                    {(question || (inCharge && interview.candidateEmail)) && (
+                        <p className="iv-lead iv-email">{[question, inCharge && interview.candidateEmail && `Candidate: ${interview.candidateEmail}`].filter(Boolean).join(". ")}.</p>
+                    )}
                 </div>
                 <div className="iv-row iv-actions">
                     <Link href={interviewRoomPath(roomId)} className="qd-btn">Open the room</Link>
+                    {canPlan && !interview.cancelledAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => setOpen("edit")}>Edit</button>}
+                    {canPlan && !interview.cancelledAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => setOpen("cancel")}>Cancel interview</button>}
                     {inCharge && isCompany && <Link href={`/interviews/${roomId}/console`} target="_blank" className="qd-btn qd-btn-quiet">Open my private window</Link>}
-                    {inCharge && <Again roomId={roomId} isCompany={isCompany} />}
+                    {inCharge && hasQuestion(interview) && <Again roomId={roomId} isCompany={isCompany} />}
                     {inCharge && interview.startedAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => window.print()}>Print or save as PDF</button>}
                 </div>
             </div>
             {error !== null && <ErrorNote error={error} onRetry={reload} returnTo={`/interviews/${roomId}`} />}
+            {canPlan && (open === "cancel" || interview.cancelledAt) && (
+                <CancelInterview
+                    interview={interview}
+                    onDone={(cancelledAt) => {
+                        setOpen(null);
+                        setData((d) => d && { ...d, interview: { ...d.interview, cancelledAt } });
+                        return reload();
+                    }}
+                    onKeep={() => setOpen(null)}
+                />
+            )}
+            {!inCharge && interview.cancelledAt && <p className="iv-confirm">This interview was cancelled. Ask your interviewer if you have questions.</p>}
+            {open === "edit" && <EditInterview interview={interview} onClose={() => setOpen(null)} onSaved={reload} />}
+            {interview.candidateNotes && (
+                <section aria-labelledby="iv-from-title">
+                    <h2 id="iv-from-title">{inCharge ? "Notes for the candidate" : "From your interviewer"}</h2>
+                    <p className="iv-text">{interview.candidateNotes}</p>
+                </section>
+            )}
 
+            {!inCharge && <RoomRecordings roomId={roomId} always={false} />}
             {!inCharge && (
                 <section aria-labelledby="iv-feedback-title">
                     <h2 id="iv-feedback-title">Feedback</h2>
@@ -85,7 +119,8 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
             {inCharge && (
                 <div className="iv-columns">
                     <div>
-                        {isCompany && <InviteManager roomId={roomId} interview={interview} />}
+                        {isCompany && !interview.cancelledAt && <InviteManager roomId={roomId} interview={interview} />}
+                        <RoomRecordings roomId={roomId} always={isCompany && !!interview.startedAt} />
 
                         <section aria-labelledby="iv-scores-title">
                             <h2 id="iv-scores-title">{isCompany ? "Scorecards" : "Scores and feedback"}</h2>

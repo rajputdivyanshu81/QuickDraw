@@ -1,16 +1,11 @@
-import { InterviewList } from "@/components/interview/InterviewList";
-import { NewInterviewForm } from "@/components/interview/NewInterviewForm";
+import { redirect } from "next/navigation";
+import { InterviewsHome } from "@/components/interview/InterviewsHome";
 
 export const dynamic = "force-dynamic";
 
-export default function InterviewsPage() {
-    return (
-        <>
-            <h1>Interviews</h1>
-            <div className="iv-columns iv-columns-even">
-                <NewInterviewForm />
-                <InterviewList />
-            </div>
-        </>
-    );
+export default async function InterviewsPage({ searchParams }: { searchParams: Promise<{ question?: string | string[] }> }) {
+    const { question } = await searchParams;
+    // Links from before the form had its own page
+    if (typeof question === "string") redirect(`/interviews/schedule?question=${encodeURIComponent(question)}`);
+    return <InterviewsHome />;
 }

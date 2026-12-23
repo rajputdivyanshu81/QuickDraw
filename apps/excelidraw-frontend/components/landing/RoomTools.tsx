@@ -63,7 +63,7 @@ export default function RoomTools() {
             <dl className="qd-facts">
                 <div><dt>Live for everyone</dt><dd>Strokes, edits and deletes appear as they happen.</dd></div>
                 <div><dt>Room to spread out</dt><dd>Pan and zoom across an infinite canvas.</dd></div>
-                <div><dt>Talk while you draw</dt><dd>Voice and chat are built into every room.</dd></div>
+                <div><dt>Talk while you draw</dt><dd>Video calls, screen sharing and chat are in every room.</dd></div>
                 <div><dt>Yours to keep</dt><dd>Export as PNG, PDF or PowerPoint slides.</dd></div>
             </dl>
         </div>

@@ -1,12 +1,11 @@
 "use client";
 
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import { ROLE_LABELS, formatDate } from "@/lib/interview-labels";
-import { invitationText } from "@/lib/invitation";
 import type { Interview, Invite, InviteRole } from "@/lib/interviews-api";
-import { inviteUrl } from "@/lib/invite-token";
 import { ErrorNote } from "./ErrorNote";
+import { InviteLink, readyInvite, type ReadyInvite } from "./InviteLink";
 
 const EXPIRY_OPTIONS = [
     { hours: 24, label: "1 day" },
@@ -21,16 +20,16 @@ function inviteStatus(invite: Invite) {
     return `${isExpired(invite) ? "Expired" : "Not used yet. Expires"} ${formatDate(invite.expiresAt)}`;
 }
 
-export function InviteManager({ roomId, interview }: { roomId: string; interview: Pick<Interview, "track" | "roundMinutes"> }) {
+export function InviteManager({ roomId, interview, firstRole = "CANDIDATE" }: { roomId: string; interview: Interview; firstRole?: InviteRole }) {
     const api = useInterviewsApi();
     const load = useCallback(() => api.listInvites(roomId), [api, roomId]);
     const { data, error, reload } = useLoad(load);
-    const [role, setRole] = useState<InviteRole>("CANDIDATE");
+    const [role, setRole] = useState(firstRole);
     const [expiresInHours, setExpiresInHours] = useState(72);
     const [busy, setBusy] = useState(false);
     const [actionError, setActionError] = useState<unknown>(null);
     /** Links made on this visit. The server cannot show them again. */
-    const [links, setLinks] = useState<{ id: string; role: InviteRole; url: string }[]>([]);
+    const [links, setLinks] = useState<ReadyInvite[]>([]);
     const [confirming, setConfirming] = useState<string | null>(null);
 
     const create = async (e: FormEvent) => {
@@ -39,7 +38,7 @@ export function InviteManager({ roomId, interview }: { roomId: string; interview
         setActionError(null);
         try {
             const invite = await api.createInvite(roomId, { role, expiresInHours });
-            setLinks((current) => [{ id: invite.id, role: invite.role, url: inviteUrl(window.location.origin, invite.token) }, ...current]);
+            setLinks((current) => [readyInvite(invite), ...current]);
             await reload();
         } catch (e) {
             setActionError(e);
@@ -89,7 +88,7 @@ export function InviteManager({ roomId, interview }: { roomId: string; interview
             {actionError !== null && <ErrorNote error={actionError} returnTo={`/interviews/${roomId}`} />}
 
             <div role="status">
-                {links.map((link) => <NewLink key={link.id} role={link.role} url={link.url} message={link.role === "CANDIDATE" ? invitationText({ ...interview, url: link.url }) : undefined} />)}
+                {links.map((link) => <InviteLink key={link.id} invite={link} interview={interview} />)}
             </div>
 
             {!data && !error && <p role="status" className="iv-empty">Loading invite links…</p>}
@@ -128,51 +127,5 @@ export function InviteManager({ roomId, interview }: { roomId: string; interview
                 </ul>
             )}
         </section>
-    );
-}
-
-function NewLink({ role, url, message }: {
-    role: InviteRole;
-    url: string;
-    /** The link with tips for the candidate. */
-    message?: string;
-}) {
-    const input = useRef<HTMLInputElement>(null);
-    const [copied, setCopied] = useState<"link" | "message" | "failed" | null>(null);
-
-    const copy = async (what: "link" | "message") => {
-        try {
-            await navigator.clipboard.writeText(what === "message" && message ? message : url);
-            setCopied(what);
-        } catch {
-            // The browser may refuse. Select the text so Ctrl+C works.
-            input.current?.select();
-            setCopied("failed");
-        }
-    };
-
-    return (
-        <div className="iv-new-link">
-            <p><strong>{ROLE_LABELS[role]} link ready.</strong> Copy it now. We can't show it again after you leave this page.</p>
-            <div className="iv-row">
-                <input
-                    ref={input}
-                    className="iv-input"
-                    readOnly
-                    value={url}
-                    aria-label={`${ROLE_LABELS[role]} invite link`}
-                    onFocus={(e) => e.target.select()}
-                />
-                <button type="button" className="qd-btn" onClick={() => copy("link")}>{copied === "link" ? "Copied" : "Copy"}</button>
-            </div>
-            {message && (
-                <details className="iv-invitation">
-                    <summary>Invitation with tips for the candidate</summary>
-                    <pre>{message}</pre>
-                    <button type="button" className="qd-btn qd-btn-quiet qd-btn-small" onClick={() => copy("message")}>{copied === "message" ? "Copied" : "Copy invitation"}</button>
-                </details>
-            )}
-            {copied === "failed" && <p className="iv-hint">Your browser blocked copying. The link is selected, so press Ctrl+C or Cmd+C.</p>}
-        </div>
     );
 }

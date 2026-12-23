@@ -10,6 +10,7 @@ import { extendedMinutes, formatSeconds, stagesFor, timeLeft } from "@/lib/inter
 
 interface StageBarProps {
     live: LiveStage;
+    /** null when no question was chosen */
     track: "HLD" | "LLD" | null;
     roundMinutes: RoundMinutes;
     /** Only the owner and interviewers. The server checks too. */
@@ -31,7 +32,10 @@ interface StageBarProps {
 /** Where the interview is and how long is left. Everyone sees the same. */
 export function StageBar({ live, track, roundMinutes, canControl, onStage: setStage, onPause, confirmStart = false, locked = false, callView, tools, reveal }: StageBarProps) {
     const onStage: StageBarProps["onStage"] = (stage, minutes) => {
-        if (confirmStart && !live.startedAt && !window.confirm("Start the interview? The candidate will see the problem, and it cannot be hidden again.")) return;
+        const question = track
+            ? "Start the interview? The candidate will see the problem, and it cannot be hidden again."
+            : "You have not chosen a question. After the start you can no longer choose one, and the candidate sees no problem. Start anyway?";
+        if (confirmStart && !live.startedAt && !window.confirm(question)) return;
         setStage(stage, minutes || undefined);
     };
     const [now, setNow] = useState(() => Date.now());

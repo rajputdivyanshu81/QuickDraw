@@ -187,7 +187,7 @@ const STEPS = [
   { at: "45:00", label: "Open the problem", detail: "A brief with requirements and scale numbers", tone: "chalk" },
   { at: "40:00", label: "Draw it together", detail: "One board, and a laser pointer for the weak spot", tone: "amber" },
   { at: "25:00", label: "Write it down", detail: "Shared notes and code beside the drawing", tone: "chalk" },
-  { at: "10:00", label: "Talk it through", detail: "Room voice and chat, your own call, or an AI interviewer", tone: "teal" },
+  { at: "10:00", label: "Talk it through", detail: "Video calls you can record, chat, or an AI interviewer", tone: "teal" },
   { at: "00:00", label: "Take it with you", detail: "PNG, PDF or PowerPoint slides", tone: "red" },
 ];
 

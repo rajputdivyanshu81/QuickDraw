@@ -148,7 +148,7 @@ export function QuestionEditor({ userId, draftKey, saved, start, isBuiltInCopy, 
                         <button type="submit" className="qd-btn" disabled={busy || (!dirty && !!saved)}>
                             {busy ? "Saving…" : missing.length > 0 ? "Save draft" : "Save question"}
                         </button>
-                        {saved && !dirty && saved.missing.length === 0 && <Link className="iv-link" href={`/interviews?question=${saved.id}`}>Use in an interview</Link>}
+                        {saved && !dirty && saved.missing.length === 0 && <Link className="iv-link" href={`/interviews/schedule?question=${saved.id}`}>Use in an interview</Link>}
                         <span role="status" className="iv-hint">{justSaved && !dirty ? "Saved" : dirty && !busy ? "Not saved yet" : ""}</span>
                     </div>
                 </div>

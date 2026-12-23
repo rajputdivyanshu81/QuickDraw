@@ -5,6 +5,7 @@ import { useAuth } from "@clerk/nextjs";
 import { ExternalLink, X } from "lucide-react";
 import { useInterviewsApi, useLoad, type InterviewStatus } from "@/hooks/useInterviews";
 import type { LiveStage } from "@/hooks/useInterviewStage";
+import { hasQuestion } from "@/lib/interview-labels";
 import { noteStamp } from "@/lib/interview-stages";
 import { canControl, type AiReview, type HumanReview, type InterviewDetails } from "@/lib/interviews-api";
 import { AiReviewRequest } from "./AiReviewRequest";
@@ -15,6 +16,7 @@ import { InterviewerGuide, OwnQuestionGuide } from "./InterviewerGuide";
 import { NotesEditor, usePrivateNotes } from "./NotesEditor";
 import { People } from "./People";
 import { PracticeCoach } from "./PracticeCoach";
+import { QuestionChooser } from "./QuestionChooser";
 import { ScorecardForm } from "./ScorecardForm";
 import "./interview.css";
 
@@ -100,7 +102,9 @@ export function Tools({ roomId, live, diagramText, codeText, userId, details, re
     const finished = !!(live ?? interview).endedAt;
     // The server keeps the answer from someone practising until they finish
     const mayReadGuide = isCompany || finished;
-    const loadGuide = useCallback(async () => (mayReadGuide ? api.guide(roomId) : null), [api, mayReadGuide, roomId]);
+    // Changes with the question, so that the guide always belongs to it
+    const questionKey = hasQuestion(interview) && `${interview.track} ${interview.problemId} ${interview.question?.title ?? ""}`;
+    const loadGuide = useCallback(async () => (mayReadGuide && questionKey ? api.guide(roomId) : null), [api, mayReadGuide, questionKey, roomId]);
     const { data: guides, error: guideError, reload: reloadGuide } = useLoad(loadGuide);
     const { guide = null, ownGuide = null } = guides ?? {};
     const notes = usePrivateNotes(roomId, userId, isCompany);
@@ -165,6 +169,7 @@ export function Tools({ roomId, live, diagramText, codeText, userId, details, re
     return (
         <>
             <div className="iv-panel-group">
+                {!(live ?? interview).startedAt && !interview.cancelledAt && <QuestionChooser roomId={roomId} interview={interview} onChosen={patch} onFailed={refresh} />}
                 <NotesEditor notes={notes} stamp={stamp} />
                 {followUps}
                 {answer}

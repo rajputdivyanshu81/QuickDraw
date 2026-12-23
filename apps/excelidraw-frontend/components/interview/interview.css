@@ -1,5 +1,5 @@
 /* Interview pages, the tools inside the room and the interviewer's own window. The colours are in globals.css. */
-.iv {
+.iv, .iv-nav {
   --iv-line: var(--line);
   --iv-field: var(--board-raised);
   --iv-edge: var(--line);
@@ -24,8 +24,6 @@
 .iv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .iv-lead { margin-top: 8px; max-width: 60ch; color: var(--iv-muted); }
 .iv-empty { margin-top: 16px; padding: 18px 0; border-top: 1px solid var(--iv-line); color: var(--iv-muted); }
-.iv-nav-link { padding: 8px 0; font-size: 15px; text-decoration: none; white-space: nowrap; }
-.iv-nav-link:hover { text-decoration: underline; }
 .iv-back { display: inline-block; margin-bottom: 14px; padding: 4px 0; color: var(--iv-muted); }
 .iv-title { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 20px 32px; }
 .iv-title + .iv-alert { margin-top: 24px; }
@@ -51,16 +49,13 @@
 .iv-choice label:has(:focus-visible) { outline: 3px solid var(--iv-accent); outline-offset: 3px; }
 .iv .iv-choice input:focus-visible { outline: none; }
 .iv-choice small { display: block; margin-top: 4px; color: var(--iv-muted); font-size: 15px; }
-.iv-modes label { align-items: flex-start; padding: 16px; }
-.iv-modes input { flex-shrink: 0; margin-top: 4px; }
-.iv-modes b { font-size: 19px; }
 .iv-choice-row { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
 .iv-choice input { width: 18px; height: 18px; accent-color: var(--iv-accent); }
 
 .iv-invite-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 14px; align-items: end; margin-top: 18px; }
 .iv-new-link { margin-top: 18px; padding: 16px; border: 1px solid var(--iv-accent); background: var(--iv-field); }
-.iv-new-link .iv-row { flex-wrap: nowrap; margin-top: 12px; }
-.iv .iv-new-link .iv-input { min-width: 0; font-family: var(--font-geist-mono), monospace; font-size: 14px; }
+.iv-new-link .iv-row:not(.iv-send) { flex-wrap: nowrap; margin-top: 12px; }
+.iv .iv-new-link input.iv-input { min-width: 0; font-family: var(--font-geist-mono), monospace; font-size: 14px; }
 
 .iv-entry { margin-top: 16px; padding-top: 18px; border-top: 1px solid var(--iv-line); }
 .iv-entry + .iv-entry { margin-top: 28px; }
@@ -78,6 +73,71 @@
 .iv-group + .iv-list { margin-top: 8px; }
 .iv-actions { gap: 12px; }
 .iv-actions .iv-alert { flex-basis: 100%; margin: 0; }
+
+/* The menu of these pages. On a phone it is a row of its own that scrolls. */
+.iv-nav .iv-nav-pages { position: static; display: block; flex: 1; min-width: 0; padding: 0; border: 0; background: none; font-size: 15px; }
+.iv-nav .iv-nav-pages ul { position: relative; display: flex; gap: clamp(14px, 1.8vw, 26px); overflow-x: auto; scrollbar-width: none; }
+.iv-nav .iv-nav-pages a { display: block; padding: 10px 0 7px; border-bottom: 3px solid transparent; color: var(--iv-muted); }
+.iv-nav .iv-nav-pages a:hover { color: var(--iv-text); text-decoration: none; }
+.iv-nav .iv-nav-pages a[aria-current] { border-color: var(--iv-accent); color: var(--iv-text); font-weight: 650; }
+.iv-nav .iv-nav-pages a:focus-visible { outline-offset: -3px; }
+@media (max-width: 900px) {
+  .iv-nav { flex-wrap: wrap; height: auto; padding-top: 6px; row-gap: 0; }
+  .iv-nav .iv-nav-pages { order: 3; flex-basis: 100%; margin: 0 calc(-1 * var(--gutter)); }
+  .iv-nav .iv-nav-pages ul { padding: 0 var(--gutter); gap: 22px; }
+}
+
+/* Home */
+.iv-section { margin-top: 56px; }
+.iv-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 360px); gap: 32px clamp(32px, 6vw, 96px); align-items: end; }
+.iv-hero h1 { overflow-wrap: anywhere; }
+.iv-hero-when { margin-bottom: 6px; color: var(--marigold); font-size: 18px; font-weight: 600; }
+.iv-hero-actions { gap: 12px; margin-top: 26px; }
+.iv-join > div { display: flex; }
+.iv-join .iv-input { flex: 1; min-width: 0; }
+.iv .iv-join .qd-btn { min-height: 48px; margin-left: -1px; padding: 0 20px; }
+.iv-week { position: relative; margin-top: 44px; overflow-x: auto; border-block: 1px solid var(--iv-line); }
+.iv-week > ol { display: grid; grid-template-columns: repeat(7, minmax(136px, 1fr)); }
+.iv-week > ol > li { display: flex; flex-direction: column; min-width: 0; min-height: 136px; }
+.iv-week > ol > li + li { border-left: 1px solid var(--iv-line); }
+.iv-week > ol > .is-today { background: var(--iv-field); }
+.iv-week p { padding: 10px 10px 8px; color: var(--iv-muted); font-size: 14px; white-space: nowrap; }
+.iv-week p strong { color: var(--iv-text); }
+.iv-week ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 0 6px 12px; }
+.iv-week a { display: block; overflow: hidden; padding: 4px 7px; background: var(--iv-text); color: var(--board); font-size: 13px; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.iv-week a:hover { text-decoration: underline; }
+.iv-week a.is-open { background: var(--iv-accent); color: var(--iv-on-accent); }
+.iv-week a b { font-weight: 700; }
+.iv-ticks { position: relative; height: 18px; margin-top: auto; background: linear-gradient(to right, var(--iv-line) 1px, transparent 1px) left bottom / calc(100% / 14) 8px repeat-x; }
+.iv-ticks i { position: absolute; bottom: 0; width: 2px; height: 18px; margin-left: -1px; background: var(--iv-text); }
+.iv-ticks .is-now { width: 0; height: 0; margin-left: -5px; border: solid transparent; border-width: 0 5px 9px; border-bottom-color: var(--iv-accent); background: none; }
+
+/* A planned interview */
+.iv-list .iv-booked { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; align-items: center; gap: 10px 16px; padding: 14px 0; }
+.iv-booked-when { font-weight: 600; font-variant-numeric: tabular-nums; }
+.iv-booked-do { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.iv-booked > :is(.iv-confirm, .iv-booked-more) { grid-column: 1 / -1; min-width: 0; margin: 0; }
+.iv-booked .qd-icon-btn[aria-expanded="true"] { background: var(--iv-text); color: var(--board); }
+.iv-list :is(.iv-switch-text, .iv-new-link) strong { display: inline; }
+.iv-confirm { margin-top: 20px; padding: 12px 14px; border-left: 4px solid var(--marigold); background: var(--iv-field); font-size: 15px; }
+.iv-plan { margin-top: 10px; font-size: 18px; font-weight: 600; }
+.iv-again { margin-top: 24px; }
+.iv h2[tabindex] { scroll-margin-top: 110px; }
+.iv h2[tabindex]:focus { outline: none; }
+.iv-when { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px; }
+.iv-note { color: var(--marigold); font-weight: 600; }
+.iv-picker { display: grid; gap: 20px; }
+.iv-chooser { display: grid; gap: 4px; margin-top: 16px; }
+.iv-chooser .iv-btn { justify-self: start; }
+.iv-invitation { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--iv-line); }
+.iv .iv-invitation textarea.iv-input { margin-top: 10px; font-family: inherit; font-size: 15px; }
+.iv-send { gap: 10px; margin-top: 12px; }
+
+/* Recordings */
+.iv-list .iv-recording { flex-wrap: wrap; padding: 16px 0; }
+.iv-list .iv-recording > :first-child { flex: 1 1 220px; }
+.iv-recording > :is(.iv-alert, .iv-hint, .iv-sharing) { flex-basis: 100%; margin: 0; }
+.iv-video { width: 100%; max-height: 80vh; aspect-ratio: 16 / 9; border: 1px solid var(--iv-line); background: var(--slab); }
 
 /* My questions */
 .iv-question { flex-wrap: wrap; }
@@ -97,9 +157,6 @@
 .iv-work pre { margin-top: 6px; padding: 16px; overflow-x: auto; background: var(--iv-field); font-family: var(--font-geist-mono), monospace; font-size: 14px; line-height: 1.5; }
 .iv-room-notes { max-width: 75ch; margin-top: 14px; }
 .iv .iv-room-notes :is(h1, h2, h3) { margin: 16px 0 6px; font-size: 18px; letter-spacing: 0; }
-.iv-invitation { margin-top: 14px; }
-.iv-invitation summary { min-height: 32px; font-weight: 600; cursor: pointer; }
-.iv-invitation pre { margin: 8px 0 12px; font: inherit; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Shared by the pages and the room */
 .iv-label { display: block; margin-bottom: 8px; font-weight: 600; }
@@ -161,16 +218,20 @@
 .iv-score-options input:focus-visible + span { outline: 2px solid var(--marigold); outline-offset: 2px; }
 
 @media (max-width: 960px) {
+  .iv-hero { grid-template-columns: minmax(0, 1fr); align-items: start; }
   .iv-columns, .iv-columns-even { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   .iv-scores > div { column-gap: 8px; }
-  .iv-nav-more { display: none; }
   .iv-scores dt { font-size: 15px; }
   .iv-scores dd { gap: 8px; min-width: 182px; font-size: 14px; }
   .iv-pips { gap: 3px; }
   .iv-pips i { width: 12px; height: 12px; }
   .iv-invite-form { grid-template-columns: 1fr; }
+  .iv-list .iv-booked { grid-template-columns: minmax(0, 1fr) auto; }
+  .iv-booked-when { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 10px; }
+  .iv-new-link .iv-row:not(.iv-send) { flex-wrap: wrap; }
+  .iv-hero-actions .qd-btn { flex: 1 1 100%; }
   .iv-invite-form .qd-btn, .iv-title .qd-btn { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -81,7 +81,8 @@ export function AcceptInvite() {
     return (
         <>
             <h1>You're invited to an interview</h1>
-            <p className="iv-lead">It takes place in a private QuickDraw room with a shared board, notes and voice.</p>
+            <p className="iv-lead">It takes place in a private QuickDraw room with a shared board and notes. If you talk here too, your browser asks for your camera and microphone. The call may be recorded, and you see a mark while it is.</p>
+            <p>A laptop is best, with Chrome or Edge.</p>
             {isSignedIn ? (
                 <>
                     {user?.primaryEmailAddress && (

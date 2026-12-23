@@ -83,7 +83,7 @@ export function MyQuestions() {
             </div>
             {error !== null && <ErrorNote error={error} onRetry={reload} returnTo={LIST} />}
             {data.questions.length === 0
-                ? <p className="iv-empty">No questions yet. Write one, or choose a built-in question on the <Link href="/interviews">interviews page</Link> and select Copy and edit.</p>
+                ? <p className="iv-empty">No questions yet. Write one, or choose a built-in question on the <Link href="/interviews/practice">practice page</Link> and select Copy and edit this one.</p>
                 : (
                     <ul className="iv-list">
                         {data.questions.map((q) => <Row key={q.id} item={q} onChanged={reload} />)}
@@ -132,7 +132,7 @@ function Row({ item: { id, question, missing, updatedAt }, onChanged }: { item: 
                 )
                 : (
                     <span className="iv-row">
-                        {missing.length === 0 && <Link className="iv-link" href={`/interviews?question=${id}`} aria-label={`Use ${title} in an interview`}>Use in an interview</Link>}
+                        {missing.length === 0 && <Link className="iv-link" href={`/interviews/schedule?question=${id}`} aria-label={`Use ${title} in an interview`}>Use in an interview</Link>}
                         <Link className="iv-link" href={`${LIST}?edit=${id}`} aria-label={`Edit ${title}`}>Edit</Link>
                         <Link className="iv-link" href={`${LIST}?copy=${id}`} aria-label={`Copy ${title}`}>Copy</Link>
                         <button type="button" className="iv-link" aria-label={`Delete ${title}`} onClick={() => setConfirming(true)}>Delete</button>

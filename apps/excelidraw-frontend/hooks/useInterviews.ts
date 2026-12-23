@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { HTTP_BACKEND } from "@/config";
-import { createInterviewsApi, InterviewApiError, type InterviewDetails, type LiveInterview } from "@/lib/interviews-api";
+import { createInterviewsApi, InterviewApiError, type Interview, type InterviewDetails, type LiveInterview } from "@/lib/interviews-api";
 
 /** The same client for the life of the component, whatever Clerk re-renders. */
 export function useInterviewsApi() {
@@ -41,6 +41,54 @@ export function useLoad<T>(load: () => Promise<T>) {
 
     return { data, setData, error, reload };
 }
+
+/** Runs `refresh` every `ms` while the page is on screen, and when someone comes back to it. With null, only then. */
+export function useRefresh(refresh: () => unknown, ms: number | null) {
+    const latest = useRef(refresh);
+    latest.current = refresh;
+    useEffect(() => {
+        const run = () => { if (!document.hidden) void latest.current(); };
+        const timer = ms === null ? undefined : setInterval(run, ms);
+        document.addEventListener("visibilitychange", run);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener("visibilitychange", run);
+        };
+    }, [ms]);
+}
+
+/** The time, moved on every half minute. null on the server, whose clock and time zone are not the reader's. */
+export function useNow(): number | null {
+    const [now, setNow] = useState<number | null>(null);
+    useEffect(() => setNow(Date.now()), []);
+    useRefresh(() => setNow(Date.now()), 30_000);
+    return now;
+}
+
+/** Interviews that are still to come. One that was just cancelled stays, so that it can be undone. */
+export function useUpcoming() {
+    const api = useInterviewsApi();
+    const { data, setData, error, reload } = useLoad(api.upcoming);
+    const [cancelled, setCancelled] = useState<Interview[]>([]);
+    useRefresh(reload, 30_000);
+
+    const loaded = data?.interviews;
+    const interviews = useMemo(
+        () => loaded && [...loaded, ...cancelled.filter((c) => !loaded.some((i) => i.roomId === c.roomId))],
+        [loaded, cancelled]
+    );
+
+    const setCancelledAt = useCallback((interview: Interview, cancelledAt: string | null) => {
+        const changed = { ...interview, cancelledAt };
+        const without = (all: Interview[]) => all.filter((i) => i.roomId !== interview.roomId);
+        setCancelled((all) => (cancelledAt ? [...without(all), changed] : without(all)));
+        setData((current) => current && { interviews: cancelledAt ? without(current.interviews) : [...without(current.interviews), changed] });
+        return reload();
+    }, [reload, setData]);
+
+    return { interviews, error, reload, setCancelledAt };
+}
+export type Upcoming = ReturnType<typeof useUpcoming>;
 
 const POLL_MS = 15_000;
 
