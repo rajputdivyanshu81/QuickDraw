@@ -8,7 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
 import { sanitizeNotes } from "@/lib/sanitize-notes";
 
-export function DocumentEditor({ roomId }: { roomId: string }) {
+export function DocumentEditor({ roomId, problemId: roomProblemId }: { roomId: string; problemId?: string }) {
     const { getToken } = useAuth();
     const [content, setContent] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -19,7 +19,7 @@ export function DocumentEditor({ roomId }: { roomId: string }) {
     const isLocalChange = useRef(false);
 
     const searchParams = useSearchParams();
-    const problemId = searchParams.get("problemId");
+    const problemId = roomProblemId ?? searchParams.get("problemId");
     const problem = problemId ? SYSTEM_DESIGN_PROBLEMS.find(p => p.id === problemId) : null;
 
     const getSpecCardHTML = () => {

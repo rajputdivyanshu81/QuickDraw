@@ -38,6 +38,16 @@ export function useCreateRoom() {
         setError(null);
         try {
             const token = await getToken();
+            if (prefix === "lld" && problemId) {
+                // Has a brief, stages and code. The AI interviewer stays off until it is started in the room.
+                const res = await axios.post(
+                    `${HTTP_BACKEND}/interviews`,
+                    { mode: "solo", track: "LLD", problemId },
+                    { headers: { Authorization: `Bearer ${token}` } }
+                );
+                router.push(`/canvas/${res.data.interview.roomId}`);
+                return;
+            }
             const res = await axios.post(
                 `${HTTP_BACKEND}/room`,
                 { name: uniqueRoomName(prefix) },

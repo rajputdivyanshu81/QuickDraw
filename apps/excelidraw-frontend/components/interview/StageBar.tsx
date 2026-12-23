@@ -1,0 +1,106 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { InterviewStage } from "@repo/common/types";
+import type { LiveStage } from "@/hooks/useInterviewStage";
+import { extendedMinutes, formatSeconds, secondsLeft, stagesFor } from "@/lib/interview-stages";
+
+interface StageBarProps {
+    live: LiveStage;
+    track: "HLD" | "LLD" | null;
+    /** Only the owner and interviewers. The server checks too. */
+    canControl: boolean;
+    onStage: (stage: InterviewStage, minutes?: number) => void;
+}
+
+const buttonClass = "rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
+
+/** Where the interview is and how long is left. Everyone sees the same. */
+export function StageBar({ live, track, canControl, onStage }: StageBarProps) {
+    const [now, setNow] = useState(() => Date.now());
+    const { stageEndsAt } = live;
+    useEffect(() => {
+        setNow(Date.now());
+        if (!stageEndsAt) return;
+        const timer = setInterval(() => setNow(Date.now()), 500);
+        return () => clearInterval(timer);
+    }, [stageEndsAt]);
+
+    const stages = stagesFor(track);
+    const current = stages.find((s) => s.id === live.stage) ?? stages[0]!;
+    const steps = stages.filter((s) => s.id !== "DONE");
+    const at = steps.indexOf(current);
+    const next = steps[at + 1];
+    const done = live.stage === "DONE";
+    const left = secondsLeft(stageEndsAt, live.offset, now);
+
+    return (
+        <section aria-label="Interview progress" className="flex items-center gap-3 h-11 px-3 shrink-0 bg-[#1a1a1a] border-b border-[#2a2a2a] text-gray-300 overflow-x-auto no-scrollbar">
+            <ol className="flex items-center gap-1">
+                {steps.map((step, i) => {
+                    const isCurrent = step.id === live.stage;
+                    const look = isCurrent
+                        ? "bg-indigo-600 text-white"
+                        : done || i < at ? "text-gray-400" : "text-gray-500";
+                    return (
+                        <li key={step.id} aria-current={isCurrent ? "step" : undefined}>
+                            {canControl ? (
+                                <button
+                                    type="button"
+                                    title={`Start ${step.label} (${step.minutes} min)`}
+                                    onClick={() => onStage(step.id, step.minutes)}
+                                    className={`${buttonClass} ${look} ${isCurrent ? "" : "hover:bg-[#2a2a2a] hover:text-white"}`}
+                                >
+                                    {step.label}
+                                </button>
+                            ) : (
+                                <span className={`${buttonClass} ${look}`}>{step.label}</span>
+                            )}
+                        </li>
+                    );
+                })}
+            </ol>
+
+            <p className="text-xs text-gray-400 whitespace-nowrap hidden xl:block">{current.goal}</p>
+
+            <div className="ml-auto flex items-center gap-2">
+                {left !== null && (
+                    <span role="timer" aria-label="Time left in this stage" className={`font-mono text-sm tabular-nums ${left === 0 ? "text-red-400" : left <= 60 ? "text-amber-400" : "text-gray-100"}`}>
+                        {formatSeconds(left)}
+                    </span>
+                )}
+                {/* Said once by screen readers, unlike the ticking timer */}
+                <span role="status" className="text-xs whitespace-nowrap text-red-400">{left === 0 ? "Time is up" : ""}</span>
+                {done && <span className="text-xs whitespace-nowrap">Interview finished</span>}
+                {canControl && !done && (
+                    <>
+                        {!live.startedAt && (
+                            <button type="button" onClick={() => onStage(current.id, current.minutes)} className={`${buttonClass} bg-indigo-600 hover:bg-indigo-500 text-white`}>
+                                Start timer
+                            </button>
+                        )}
+                        {live.startedAt && (
+                            <button type="button" onClick={() => onStage(current.id, extendedMinutes(left, 5))} className={`${buttonClass} bg-[#2a2a2a] hover:bg-[#3a3a3a]`}>
+                                +5 min
+                            </button>
+                        )}
+                        {live.startedAt && next && (
+                            <button type="button" onClick={() => onStage(next.id, next.minutes)} className={`${buttonClass} bg-[#2a2a2a] hover:bg-[#3a3a3a]`}>
+                                Next: {next.label}
+                            </button>
+                        )}
+                        {live.startedAt && !next && (
+                            <button
+                                type="button"
+                                onClick={() => { if (window.confirm("Finish the interview?")) onStage("DONE"); }}
+                                className={`${buttonClass} bg-[#2a2a2a] hover:bg-[#3a3a3a]`}
+                            >
+                                Finish
+                            </button>
+                        )}
+                    </>
+                )}
+            </div>
+        </section>
+    );
+}

@@ -16,6 +16,24 @@ import { Timer } from "./Timer";
 import { VoiceInterviewer } from "./VoiceInterviewer";
 import { UmlEditor } from "./UmlEditor";
 import { UmlOptions } from "./UmlOptions";
+import dynamic from "next/dynamic";
+import { useAuth } from "@clerk/nextjs";
+import { BriefPanel } from "./interview/BriefPanel";
+import { StageBar } from "./interview/StageBar";
+import { useInterviewStatus } from "@/hooks/useInterviews";
+import { useInterviewStage } from "@/hooks/useInterviewStage";
+import { canControl } from "@/lib/interviews-api";
+import { diagramToText } from "@/lib/diagram-to-text";
+import { LLD_PROBLEMS } from "@/config/lld-problems";
+
+const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor), {
+    ssr: false,
+    loading: () => <p className="p-4 text-sm text-gray-400">Loading code...</p>,
+});
+
+const STAGE_BAR_HEIGHT = 44;
+
+const LLD_TABS = ["Brief", "Notes", "Code"] as const;
 
 export function Canvas({
     roomId,
@@ -70,13 +88,19 @@ export function Canvas({
     const [splitRatio, setSplitRatio] = useState(50);
     const [isResizingSplit, setIsResizingSplit] = useState(false);
 
+    // Ordinary rooms have no interview, so all of this stays empty for them.
+    const { details, refresh: refreshInterview } = useInterviewStatus(roomId);
+    const { live, setStage } = useInterviewStage(roomId, socket);
+    const interview = details?.interview;
+    const stageBarHeight = live && interview ? STAGE_BAR_HEIGHT : 0;
+
     useEffect(() => {
         const updateDimensions = () => {
-            const navHeight = viewMode === "both" ? 56 : 0;
+            const navHeight = (viewMode === "both" ? 56 : 0) + stageBarHeight;
             if (viewMode === "canvas") {
                 setDimensions({ width: window.innerWidth, height: window.innerHeight - navHeight });
             } else if (viewMode === "document") {
-                setDimensions({ width: 0, height: window.innerHeight });
+                setDimensions({ width: 0, height: window.innerHeight - navHeight });
             } else {
                 const canvasPercentage = 100 - splitRatio;
                 setDimensions({ 
@@ -88,7 +112,7 @@ export function Canvas({
         updateDimensions();
         window.addEventListener("resize", updateDimensions);
         return () => window.removeEventListener("resize", updateDimensions);
-    }, [viewMode, splitRatio]);
+    }, [viewMode, splitRatio, stageBarHeight]);
 
     const [backgroundColor, setBackgroundColor] = useState<string>("#ffffff");
 
@@ -96,6 +120,29 @@ export function Canvas({
     const [relation, setRelation] = useState<Relation>("association");
     const [umlTarget, setUmlTarget] = useState<UmlTarget | null>(null);
     const closeUmlEditor = useCallback(() => setUmlTarget(null), []);
+
+    const { getToken } = useAuth();
+    const getTokenRef = useRef(getToken);
+    getTokenRef.current = getToken;
+
+    const isLld = interview?.track === "LLD";
+    const [tab, setTab] = useState<(typeof LLD_TABS)[number]>("Brief");
+    const [diagramText, setDiagramText] = useState("");
+    const [codeText, setCodeText] = useState("");
+    const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
+
+    // The socket says that something changed. The text of a follow-up comes over HTTP.
+    const revealedHints = live?.revealedHints;
+    const liveAi = live?.aiEnabled;
+    useEffect(() => {
+        if (revealedHints !== undefined) void refreshInterview();
+    }, [revealedHints, liveAi, refreshInterview]);
+
+    // An interview starts with the brief beside the board
+    const interviewTrack = interview?.track;
+    useEffect(() => {
+        if (interviewTrack) setViewMode("both");
+    }, [interviewTrack]);
 
     const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
 
@@ -239,7 +286,11 @@ export function Canvas({
                     backgroundColor,
                     handleCapture, // Pass capture callback
                     // A double click asks twice. The second must not reset what was typed.
-                    (target) => setUmlTarget(prev => prev?.shape.id === target.shape.id ? prev : target)
+                    (target) => setUmlTarget(prev => prev?.shape.id === target.shape.id ? prev : target),
+                    {
+                        getToken: () => getTokenRef.current(),
+                        onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
+                    }
                 );
                 if (drawer) {
                     drawerRef.current = drawer;
@@ -297,7 +348,11 @@ export function Canvas({
     };
 
     return (
-        <div className="flex w-screen h-screen overflow-hidden bg-[#121212]">
+        <div className="flex flex-col w-screen h-screen overflow-hidden bg-[#121212]">
+            {live && interview && (
+                <StageBar live={live} track={interview.track} canControl={canControl(interview.role)} onStage={setStage} />
+            )}
+            <div className="relative flex w-full flex-1 min-h-0">
             {/* View Mode Toggle (Top Left - Vertical Layout to prevent Toolbar overlap) */}
             <div className="absolute top-4 left-4 z-[60] flex flex-col bg-[#1e1e1e] border border-[#2a2a2a] rounded-xl p-1 shadow-xl gap-1 bg-[#1e1e1e]/90 backdrop-blur">
                 <button 
@@ -337,16 +392,62 @@ export function Canvas({
                     <PenTool className="w-5 h-5" />
                 </button>
                 <div className="h-px bg-[#2a2a2a] mx-1" />
-                <VoiceInterviewer roomId={roomId} inline={true} />
+                <VoiceInterviewer
+                    roomId={roomId}
+                    inline={true}
+                    aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
+                    {...(isLld && { diagramText, codeText })}
+                />
             </div>
 
-            {/* Document Panel */}
-            {viewMode !== "canvas" && (
+            {/* Document Panel. In an LLD interview it is hidden, not removed, so the code keeps syncing. */}
+            {(viewMode !== "canvas" || isLld) && (
                 <div 
                     style={{ width: viewMode === "both" ? `${splitRatio}%` : "100%" }}
-                    className={`h-full shrink-0 overflow-hidden ${isResizingSplit ? "pointer-events-none select-none" : ""}`}
+                    className={`h-full shrink-0 overflow-hidden ${viewMode === "canvas" ? "hidden" : ""} ${isResizingSplit ? "pointer-events-none select-none" : ""}`}
                 >
-                    <DocumentEditor roomId={roomId} />
+                    {isLld ? (
+                        <div className="flex h-full flex-col bg-[#121212]">
+                            <div role="tablist" aria-label="Interview" className="flex h-14 shrink-0 items-center gap-1 border-b border-[#2a2a2a] pl-20 pr-3">
+                                {LLD_TABS.map((name, i) => (
+                                    <button
+                                        key={name}
+                                        type="button"
+                                        role="tab"
+                                        id={`tab-${name}`}
+                                        aria-selected={tab === name}
+                                        aria-controls={`panel-${name}`}
+                                        tabIndex={tab === name ? 0 : -1}
+                                        onClick={() => setTab(name)}
+                                        onKeyDown={(e) => {
+                                            const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? LLD_TABS.length - 1 : 0;
+                                            if (!step) return;
+                                            const target = LLD_TABS[(i + step) % LLD_TABS.length]!;
+                                            setTab(target);
+                                            document.getElementById(`tab-${target}`)?.focus();
+                                        }}
+                                        className={`rounded-lg px-3 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${tab === name ? "bg-[#2a2a2a] text-white" : "text-gray-400 hover:text-white"}`}
+                                    >
+                                        {name}
+                                    </button>
+                                ))}
+                            </div>
+                            {/* The board listens on window for Ctrl+Z, Delete and Space */}
+                            <div className="min-h-0 flex-1" onKeyDown={(e) => e.stopPropagation()}>
+                                <div role="tabpanel" id="panel-Brief" aria-labelledby="tab-Brief" hidden={tab !== "Brief"} className="h-full pl-14">
+                                    <BriefPanel problem={LLD_PROBLEMS.find((p) => p.id === interview.problemId)} followUps={interview.followUps} />
+                                </div>
+                                <div role="tabpanel" id="panel-Notes" aria-labelledby="tab-Notes" hidden={tab !== "Notes"} className="h-full">
+                                    <DocumentEditor roomId={roomId} />
+                                </div>
+                                <div role="tabpanel" id="panel-Code" aria-labelledby="tab-Code" hidden={tab !== "Code"} className="h-full pl-[72px]">
+                                    <CodeEditor roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText} />
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        <DocumentEditor roomId={roomId} problemId={interview?.problemId ?? undefined} />
+                    )}
                 </div>
             )}
 
@@ -529,7 +630,8 @@ export function Canvas({
             )}
             
             {/* Global Draggable Floating Timer */}
-            <Timer />
+            {!stageBarHeight && <Timer />}
+            </div>
         </div>
     );
 }

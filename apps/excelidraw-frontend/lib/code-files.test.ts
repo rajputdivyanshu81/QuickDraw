@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { CODE_LANGUAGE_INFO } from '@repo/common/code';
-import { addFile, deleteFile, listFiles, renameFile, setLanguage, totalChars } from './code-files';
+import { addFile, allCode, deleteFile, listFiles, renameFile, setLanguage, totalChars } from './code-files';
 
 const names = (doc: Y.Doc) => listFiles(doc).map(f => f.name);
 
@@ -21,6 +21,16 @@ it('adds files with a starter and a free name, renames and deletes them', () => 
 
     deleteFile(doc, first);
     expect(names(doc)).toEqual(['main2.JAVA']);
+});
+
+it('gives the AI every edited file, but no untouched starter', () => {
+    const doc = new Y.Doc();
+    addFile(doc, 'java');
+    expect(allCode(doc)).toBe('');
+    const id = addFile(doc, 'python');
+    listFiles(doc).find(f => f.id === id)!.text.insert(0, 'class Lot: pass\n');
+    expect(allCode(doc)).toMatch(/^\/\/ File: main\.py\nclass Lot: pass\n/);
+    expect(allCode(doc)).not.toContain('Main.java');
 });
 
 it('changing the language swaps an untouched starter and keeps edited code', () => {

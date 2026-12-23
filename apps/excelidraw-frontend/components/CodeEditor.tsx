@@ -19,7 +19,7 @@ import { Pencil, Trash2 } from "lucide-react";
 import {
     CODE_LANGUAGES, CODE_LANGUAGE_INFO, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
 } from "@repo/common/code";
-import { addFile, deleteFile, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
+import { addFile, allCode, deleteFile, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
 
 /** Wait this long after a keystroke before telling the parent about it. */
@@ -39,6 +39,8 @@ interface CodeEditorProps {
     userName: string;
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
+    /** Called with every file as one text when any of them changes, by anyone. */
+    onCodeChange?: (text: string) => void;
 }
 
 const languageSupport: Record<CodeLanguage, () => Extension> = {
@@ -73,7 +75,7 @@ const iconClass = "p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-[#2a
     + "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50";
 
 /** Shared code files for a room. Code is written here, not run. */
-export function CodeEditor({ roomId, socket, userName, onFileChange }: CodeEditorProps) {
+export function CodeEditor({ roomId, socket, userName, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -155,6 +157,24 @@ export function CodeEditor({ roomId, socket, userName, onFileChange }: CodeEdito
             text.unobserve(onText);
         };
     }, [loaded, text, name, language]);
+
+    const onCodeChangeRef = useRef(onCodeChange);
+    useEffect(() => { onCodeChangeRef.current = onCodeChange; }, [onCodeChange]);
+    useEffect(() => {
+        if (!sync || !loaded) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const report = () => {
+            timer = undefined;
+            onCodeChangeRef.current?.(allCode(sync.doc));
+        };
+        const onUpdate = () => { timer ??= setTimeout(report, REPORT_DELAY_MS); };
+        report();
+        sync.doc.on("update", onUpdate);
+        return () => {
+            clearTimeout(timer);
+            sync.doc.off("update", onUpdate);
+        };
+    }, [sync, loaded]);
 
     const addNewFile = (newLanguage: CodeLanguage) => {
         if (!sync) return;

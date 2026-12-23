@@ -1,0 +1,227 @@
+/** Typed client for the /interviews routes in apps/http-backend/src/interviews.ts. */
+
+export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST";
+export type InviteRole = "INTERVIEWER" | "CANDIDATE";
+export type Track = "HLD" | "LLD";
+
+export interface Interview {
+    roomId: number;
+    mode: "company" | "solo";
+    role: Role;
+    track: Track | null;
+    problemId: string | null;
+    stage: string;
+    stageEndsAt: string | null;
+    startedAt: string | null;
+    endedAt: string | null;
+    aiEnabled: boolean;
+    revealedHints: number;
+    createdAt: string;
+}
+
+export interface Member { userId: string; name: string | null; role: Role }
+
+export interface AiRating {
+    score: number;
+    /** Copied from the candidate's own diagram or code. */
+    citation: string;
+    comment: string;
+}
+
+/** The last four fields are left out for candidates. */
+interface ReviewBase {
+    id: number;
+    summary: string;
+    createdAt: string;
+    shared?: boolean;
+    authorId?: string | null;
+    authorName?: string | null;
+}
+export interface HumanReview extends ReviewBase { author: "HUMAN"; scores: Record<string, number> }
+/** Never scores communication. codeQuality is null when there was no code. */
+export interface AiReview extends ReviewBase { author: "AI"; scores: Record<string, AiRating | null> }
+export type Review = HumanReview | AiReview;
+
+/** Answer notes for the problem. Only the owner and interviewers of a company interview may fetch them. */
+export interface Guide {
+    alternativeDesigns: string;
+    clarifications: { question: string; answer: string }[];
+    entities: { name: string; responsibility: string }[];
+    relationships: { from: string; to: string; kind: string; note: string }[];
+    followUps: { prompt: string; lookFor: string }[];
+    patterns: { name: string; why: string }[];
+    commonMistakes: string[];
+    rubric: Record<string, { weak: string; strong: string }>;
+}
+
+export interface Note { authorId: string; authorName: string | null; body: string; updatedAt: string }
+export interface Invite { id: string; role: InviteRole; expiresAt: string; usedAt: string | null; createdAt: string }
+/** The only response that holds the token. The server keeps just a hash of it. */
+export interface NewInvite { id: string; role: InviteRole; expiresAt: string; token: string }
+
+export interface LiveInterview extends Interview {
+    /** Text of the follow-ups revealed so far. Safe for candidates. */
+    followUps: string[];
+    /** How many the problem has in total. 0 for HLD. */
+    followUpCount: number;
+}
+export interface InterviewDetails { interview: LiveInterview; reviews: Review[]; members?: Member[] }
+export interface Report { interview: Interview; members: Member[]; notes: Note[]; reviews: Review[] }
+
+export const MAX_DIAGRAM_CHARS = 12_000;
+export const MAX_CODE_CHARS = 30_000;
+const AI_TIMEOUT_MS = 120_000;
+
+/** May this role run the interview? The server makes the real decision. */
+export const canControl = (role: Role) => role === "OWNER" || role === "INTERVIEWER";
+
+/** `message` is always safe to show. `status` is 0 if no answer arrived. */
+export class InterviewApiError extends Error {
+    constructor(
+        readonly status: number,
+        message: string,
+        /** Signing in again should fix it. */
+        readonly session = false
+    ) {
+        super(message);
+        this.name = "InterviewApiError";
+    }
+
+    /** The same request may work later without changing anything. */
+    get retryable() {
+        return this.session || this.status === 0 || this.status === 429 || this.status >= 500;
+    }
+}
+
+const SESSION_MESSAGE = "We couldn't confirm your login. Log in again, then retry.";
+const NETWORK_MESSAGE = "We couldn't reach QuickDraw. Check your connection and try again.";
+
+/** Used when the server sends no reason, or one that would not help the reader. */
+const FALLBACKS: Record<number, string> = {
+    400: "Something in this request isn't valid. Check what you entered.",
+    403: "You don't have access to this interview. Ask the owner for an invite.",
+    404: "We couldn't find this. It may have been removed, or the link may be wrong.",
+    409: "This changed while you were working. Reload and try again.",
+    410: "This invite link is not valid. It may have expired or been used.",
+    429: "Too many attempts. Wait a minute and try again.",
+    502: "QuickDraw isn't responding right now. Try again in a moment.",
+};
+const SERVER_MESSAGE_IS_CLEARER = new Set([400, 403, 409, 410, 429, 502]);
+
+async function toError(res: Response): Promise<InterviewApiError> {
+    const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
+    const reason = typeof body?.message === "string" ? body.message : null;
+
+    // The auth middleware answers 403 "Unauthorized" for an expired login, not 401.
+    if (res.status === 401 || (res.status === 403 && reason === "Unauthorized")) {
+        return new InterviewApiError(res.status, SESSION_MESSAGE, true);
+    }
+    const isUseful = SERVER_MESSAGE_IS_CLEARER.has(res.status) && reason !== "Incorrect inputs";
+    const message = (isUseful && reason)
+        || FALLBACKS[res.status]
+        || "Something went wrong on our side. Try again in a moment.";
+    return new InterviewApiError(res.status, message);
+}
+
+/** Turns anything thrown into text for the page. */
+export function errorMessage(e: unknown): string {
+    return e instanceof InterviewApiError ? e.message : "Something went wrong. Try again.";
+}
+
+/** Clerk's getToken. */
+export type GetToken = (options?: { skipCache?: boolean }) => Promise<string | null>;
+
+interface ClientOptions {
+    baseUrl: string;
+    getToken: GetToken;
+    fetch?: typeof fetch;
+    timeoutMs?: number;
+}
+
+export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs = 20_000 }: ClientOptions) {
+    async function attempt(method: string, path: string, body: unknown, skipCache: boolean, signal: AbortSignal) {
+        // Asked for every time, because Clerk tokens last about a minute.
+        const token = await getToken(skipCache ? { skipCache } : undefined);
+        if (!token) throw new InterviewApiError(401, SESSION_MESSAGE, true);
+        const res = await (send ?? fetch)(`${baseUrl}/interviews${path}`, {
+            method,
+            signal,
+            headers: {
+                Authorization: `Bearer ${token}`,
+                ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+            },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+        if (!res.ok) throw await toError(res);
+        return res.json();
+    }
+
+    async function request<T>(method: string, path: string, body?: unknown, limitMs = timeoutMs): Promise<T> {
+        const controller = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        // Raced as well as aborted, because getToken has no way to be aborted.
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                reject(new InterviewApiError(0, NETWORK_MESSAGE));
+                controller.abort();
+            }, limitMs);
+        });
+        const run = async () => {
+            try {
+                return await attempt(method, path, body, false, controller.signal);
+            } catch (e) {
+                // A refused login never reached the route, so sending it again is safe.
+                if (!(e instanceof InterviewApiError && e.session) || controller.signal.aborted) throw e;
+                return attempt(method, path, body, true, controller.signal);
+            }
+        };
+        try {
+            return (await Promise.race([run(), timeout])) as T;
+        } catch (e) {
+            throw e instanceof InterviewApiError ? e : new InterviewApiError(0, NETWORK_MESSAGE);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    const room = (roomId: number | string) => `/${encodeURIComponent(String(roomId))}`;
+
+    return {
+        list: (before?: number) =>
+            request<{ interviews: Interview[]; nextBefore: number | null }>("GET", before ? `?before=${before}` : ""),
+        create: (input: { mode: "company" | "solo"; track: Track; problemId: string; aiEnabled: boolean }) =>
+            request<{ interview: Interview }>("POST", "", input),
+        get: (roomId: number | string) => request<InterviewDetails>("GET", room(roomId)),
+        report: (roomId: number | string) => request<Report>("GET", `${room(roomId)}/report`),
+
+        listInvites: (roomId: number | string) => request<{ invites: Invite[] }>("GET", `${room(roomId)}/invites`),
+        createInvite: (roomId: number | string, input: { role: InviteRole; expiresInHours: number }) =>
+            request<NewInvite>("POST", `${room(roomId)}/invites`, input),
+        revokeInvite: (roomId: number | string, inviteId: string) =>
+            request<{ success: true }>("DELETE", `${room(roomId)}/invites/${encodeURIComponent(inviteId)}`),
+        acceptInvite: (token: string) =>
+            request<{ roomId: number; role: Role; joined: boolean }>("POST", "/invites/accept", { token }),
+
+        notes: (roomId: number | string) => request<{ notes: Note[] }>("GET", `${room(roomId)}/notes`),
+        saveNotes: (roomId: number | string, body: string) =>
+            request<{ updatedAt: string }>("PUT", `${room(roomId)}/notes`, { body }),
+        saveScorecard: (roomId: number | string, input: { scores: Record<string, number>; summary: string }) =>
+            request<{ id: number; shared: boolean }>("PUT", `${room(roomId)}/scorecard`, input),
+        shareReview: (roomId: number | string, reviewId: number, shared: boolean) =>
+            request<{ id: number; shared: boolean }>("PUT", `${room(roomId)}/reviews/${reviewId}/share`, { shared }),
+
+        revealHint: (roomId: number | string, current: number) =>
+            request<{ revealedHints: number; followUps: string[] }>("POST", `${room(roomId)}/hints`, { current }),
+        guide: (roomId: number | string) => request<{ guide: Guide | null }>("GET", `${room(roomId)}/guide`),
+        /** The AI can take a minute to answer. Longer work is cut to what the server accepts. */
+        requestAiReview: (roomId: number | string, work: { diagram: string; code: string }) =>
+            request<{ review: AiReview }>("POST", `${room(roomId)}/review`, {
+                diagram: work.diagram.slice(0, MAX_DIAGRAM_CHARS),
+                code: work.code.slice(0, MAX_CODE_CHARS),
+            }, AI_TIMEOUT_MS),
+        setAi: (roomId: number | string, enabled: boolean) =>
+            request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+    };
+}
+
+export type InterviewsApi = ReturnType<typeof createInterviewsApi>;

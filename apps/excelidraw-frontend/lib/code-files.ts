@@ -34,6 +34,17 @@ export function totalChars(doc: Y.Doc): number {
     return listFiles(doc).reduce((sum, file) => sum + file.text.length, 0);
 }
 
+const STARTERS = new Set(CODE_LANGUAGES.map(l => CODE_LANGUAGE_INFO[l].starter));
+
+/** Every file as one text for the AI. Starter files nobody has changed are left out. */
+export function allCode(doc: Y.Doc): string {
+    return listFiles(doc)
+        .map(file => ({ name: file.name, text: file.text.toString() }))
+        .filter(({ text }) => text.trim() && !STARTERS.has(text))
+        .map(({ name, text }) => `// File: ${name}\n${text.trimEnd()}`)
+        .join('\n\n');
+}
+
 function splitName(name: string): { base: string; language: CodeLanguage | null } {
     const dot = name.lastIndexOf('.');
     const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
