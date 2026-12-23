@@ -1,3 +1,4 @@
+import { LLD_PROBLEMS } from "./lld-problems";
 import { SYSTEM_DESIGN_PROBLEMS } from "./problems";
 
 export type Difficulty = "Easy" | "Medium" | "Hard";
@@ -50,25 +51,8 @@ export const PRACTICE_TRACKS: PracticeTrack[] = [
             "A voice interviewer that asks about SOLID and patterns",
             "Code beside the diagram",
         ],
-        problems: [
-            {
-                id: "parking-lot",
-                title: "Design a Parking Lot",
-                difficulty: "Easy",
-                description: "Model floors, spots, vehicles and tickets, then add a new vehicle type without rewriting it.",
-            },
-            {
-                id: "elevator",
-                title: "Design an Elevator System",
-                difficulty: "Medium",
-                description: "Model cars, requests and a scheduling strategy you can swap out.",
-            },
-            {
-                id: "splitwise",
-                title: "Design Splitwise",
-                difficulty: "Medium",
-                description: "Model groups, expenses and split types, then settle balances between people.",
-            },
-        ],
+        problems: LLD_PROBLEMS.map(({ id, title, difficulty, description }) => ({
+            id, title, difficulty, description,
+        })),
     },
 ];
