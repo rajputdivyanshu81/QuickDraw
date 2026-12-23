@@ -35,8 +35,9 @@ export function AIHelp() {
         }
     }, [messages, loading]);
 
-    // Hide on landing page (after all hooks)
-    if (pathname === "/") return null;
+    // Hide on the landing page (after all hooks), and on interview pages, where the
+    // button covers controls and looks like the AI interviewer.
+    if (pathname === "/" || pathname === "/invite" || pathname?.startsWith("/interviews")) return null;
 
     const isCanvasPage = pathname?.includes("/canvas");
 
