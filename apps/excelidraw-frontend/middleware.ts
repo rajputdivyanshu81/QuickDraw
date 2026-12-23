@@ -1,6 +1,8 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
-const isPublicRoute = createRouteMatcher(['/signin(.*)', '/signup(.*)', '/']);
+// /invite is public so the page can save the token from the link before sign-in.
+// It shows nothing about the interview, and accepting still needs a login.
+const isPublicRoute = createRouteMatcher(['/signin(.*)', '/signup(.*)', '/', '/invite']);
 
 export default clerkMiddleware(async (auth, request) => {
     if (!isPublicRoute(request)) {
