@@ -19,7 +19,7 @@ import { UmlOptions } from "./UmlOptions";
 import dynamic from "next/dynamic";
 import { useAuth } from "@clerk/nextjs";
 import { BriefPanel } from "./interview/BriefPanel";
-import { InterviewerPanel } from "./interview/InterviewerPanel";
+import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { StageBar } from "./interview/StageBar";
 import { useInterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
@@ -33,6 +33,8 @@ const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor
 });
 
 const STAGE_BAR_HEIGHT = 44;
+/** Beside the board on screens at least this wide, over it on smaller ones. Same numbers in interview.css. */
+const PANEL = { width: 384, minScreen: 1280 };
 
 const LLD_TABS = ["Brief", "Notes", "Code"] as const;
 
@@ -102,6 +104,9 @@ export function Canvas({
             announce();
         },
     };
+    const [panelOpen, setPanelOpen] = useState(false);
+    const canUsePanel = !!interview && canControl(interview.role);
+    const panelShown = panelOpen && canUsePanel;
     const stageBarHeight = live && interview ? STAGE_BAR_HEIGHT : 0;
 
     useEffect(() => {
@@ -109,15 +114,16 @@ export function Canvas({
             // One canvas pixel per screen pixel. Anything else is stretched and looks blurry.
             const ratio = Math.min(window.devicePixelRatio || 1, 3);
             const fit = (size: number) => Math.round(size * ratio) / ratio;
+            const fullWidth = window.innerWidth - (panelShown && window.innerWidth >= PANEL.minScreen ? PANEL.width : 0);
             const navHeight = (viewMode === "both" ? 56 : 0) + stageBarHeight;
             if (viewMode === "canvas") {
-                setDimensions({ width: fit(window.innerWidth), height: fit(window.innerHeight - navHeight), ratio });
+                setDimensions({ width: fit(fullWidth), height: fit(window.innerHeight - navHeight), ratio });
             } else if (viewMode === "document") {
                 setDimensions({ width: 0, height: fit(window.innerHeight - navHeight), ratio });
             } else {
                 const canvasPercentage = 100 - splitRatio;
                 setDimensions({ 
-                    width: fit((window.innerWidth * canvasPercentage) / 100),
+                    width: fit((fullWidth * canvasPercentage) / 100),
                     height: fit(window.innerHeight - navHeight),
                     ratio
                 });
@@ -126,7 +132,7 @@ export function Canvas({
         updateDimensions();
         window.addEventListener("resize", updateDimensions);
         return () => window.removeEventListener("resize", updateDimensions);
-    }, [viewMode, splitRatio, stageBarHeight]);
+    }, [viewMode, splitRatio, stageBarHeight, panelShown]);
 
     const [backgroundColor, setBackgroundColor] = useState<string>("#ffffff");
 
@@ -158,6 +164,7 @@ export function Canvas({
         if (interviewTrack) setViewMode("both");
     }, [interviewTrack]);
 
+    const workspaceRef = useRef<HTMLDivElement>(null);
     const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
 
 
@@ -169,7 +176,7 @@ export function Canvas({
     useEffect(() => {
         const handleMouseMove = (e: MouseEvent) => {
             if (!isResizingSplit) return;
-            const newRatio = (e.clientX / window.innerWidth) * 100;
+            const newRatio = (e.clientX / (workspaceRef.current?.clientWidth || window.innerWidth)) * 100;
             // Constrain between 20% and 80% to prevent squishing layout
             setSplitRatio(Math.max(20, Math.min(80, newRatio)));
         };
@@ -361,12 +368,22 @@ export function Canvas({
         reader.readAsDataURL(file);
     };
 
+    /** The board without the toolbar and the voice buttons, for placing the editor. */
+    const boardArea = () => {
+        const board = canvasRef.current?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+        return { left: board.left + 8, top: board.top + 8, right: board.right - (viewMode === "both" ? 128 : 8), bottom: board.bottom - 88 };
+    };
+
     return (
         <div style={{ "--stage-bar": `${stageBarHeight}px` } as React.CSSProperties} className="flex flex-col w-screen h-screen overflow-hidden bg-[#121212]">
             {live && interview && (
-                <StageBar live={live} track={interview.track} canControl={canControl(interview.role)} onStage={setStage} />
+                <StageBar live={live} track={interview.track} canControl={canUsePanel} onStage={setStage}
+                    tools={canUsePanel ? { label: panelTitle(interview.mode), open: panelOpen, onToggle: () => setPanelOpen(!panelOpen) } : undefined}
+                />
             )}
-            <div className="relative flex w-full flex-1 min-h-0">
+            <div className="flex w-full flex-1 min-h-0">
+            {/* contain keeps the floating buttons inside this area, clear of the stage bar and the panel */}
+            <div ref={workspaceRef} className={`relative flex flex-1 min-w-0 ${stageBarHeight ? "[contain:layout]" : ""}`}>
             {/* View Mode Toggle (Top Left - Vertical Layout to prevent Toolbar overlap) */}
             <div className="absolute top-4 left-4 z-[60] flex flex-col bg-[#1e1e1e] border border-[#2a2a2a] rounded-xl p-1 shadow-xl gap-1 bg-[#1e1e1e]/90 backdrop-blur">
                 <button 
@@ -590,7 +607,7 @@ export function Canvas({
                         onChatToggle={() => setChatOpen(!chatOpen)}
                     />
 
-                    {(selectedTool === "class" || selectedTool === "connector") && (
+                    {!umlTarget && (selectedTool === "class" || selectedTool === "connector") && (
                         <UmlOptions
                             tool={selectedTool}
                             classKind={classKind}
@@ -605,6 +622,7 @@ export function Canvas({
                         <UmlEditor
                             key={umlTarget.shape.id}
                             target={umlTarget}
+                            area={boardArea()}
                             onSave={(id, content) => drawerRef.current?.updateUml(id, content) ?? false}
                             onDelete={(id) => drawerRef.current?.deleteShape(id)}
                             onClose={closeUmlEditor}
@@ -646,7 +664,8 @@ export function Canvas({
             
             {/* Global Draggable Floating Timer */}
             {!stageBarHeight && <Timer />}
-            <InterviewerPanel roomId={roomId} status={panelStatus} {...(isLld && { diagramText, codeText })} />
+            </div>
+            <InterviewerPanel roomId={roomId} status={panelStatus} open={panelOpen} onClose={() => setPanelOpen(false)} {...(isLld && { diagramText, codeText })} />
             </div>
         </div>
     );

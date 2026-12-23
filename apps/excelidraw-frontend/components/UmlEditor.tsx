@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Trash2 } from "lucide-react";
 import type { UmlTarget } from "@/draw";
 import { changedFields } from "@/draw/edits";
@@ -17,8 +18,10 @@ const inputClasses = "w-full px-2 py-1.5 rounded-md border border-gray-300 bg-wh
 const labelClasses = "block text-xs font-medium text-gray-600 mb-1";
 
 /** Edits one class box or connector. Clicking anywhere else saves, Escape cancels. */
-export function UmlEditor({ target, onSave, onDelete, onClose }: {
+export function UmlEditor({ target, area, onSave, onDelete, onClose }: {
     target: UmlTarget;
+    /** The free part of the board, in window coordinates. */
+    area: { left: number; top: number; right: number; bottom: number };
     /** Gets only the fields that were changed here. Returns false when the shape is no longer on the board. */
     onSave: (id: string, content: Partial<ClassContent> | Partial<ConnectorContent>) => boolean;
     onDelete: (id: string) => void;
@@ -79,17 +82,21 @@ export function UmlEditor({ target, onSave, onDelete, onClose }: {
 
     const style = window.innerWidth < 768 ? undefined : {
         width: PANEL_WIDTH,
-        left: Math.max(8, Math.min(target.clientX + 24, window.innerWidth - PANEL_WIDTH - 8)),
-        top: Math.max(8, Math.min(target.clientY - 24, window.innerHeight - PANEL_HEIGHT - 8))
+        // Right of the click, or left of it when there is no room
+        left: Math.max(area.left, target.clientX + 24 + PANEL_WIDTH <= area.right
+            ? target.clientX + 24
+            : Math.min(target.clientX - 24, area.right) - PANEL_WIDTH),
+        top: Math.max(area.top, Math.min(target.clientY - 24, area.bottom - PANEL_HEIGHT))
     };
 
-    return (
+    // In the body, so that it is above every floating button
+    return createPortal(
         <div
             ref={panelRef}
             role="dialog"
             aria-label={isClass ? "Edit class" : "Edit connector"}
             style={style}
-            className={`fixed z-[70] bg-white rounded-xl shadow-2xl border border-gray-200 p-3 space-y-3 max-h-[80vh] overflow-y-auto ${style ? "" : "inset-x-2 bottom-2"}`}
+            className={`fixed z-[80] bg-white rounded-xl shadow-2xl border border-gray-200 p-3 space-y-3 max-h-[80vh] overflow-y-auto ${style ? "" : "inset-x-2 bottom-2"}`}
         >
             {isClass ? (
                 <>
@@ -154,6 +161,7 @@ export function UmlEditor({ target, onSave, onDelete, onClose }: {
                     {gone ? "Close" : "Done"}
                 </button>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 }

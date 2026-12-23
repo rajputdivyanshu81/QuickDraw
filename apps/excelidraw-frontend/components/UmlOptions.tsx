@@ -18,7 +18,7 @@ export function UmlOptions({ tool, classKind, onClassKind, relation, onRelation,
 
     return (
         <div className={`fixed z-50 bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl border border-gray-200 p-1.5 ${vertical
-            ? "right-20 top-1/2 -translate-y-1/2"
+            ? "right-32 top-1/2 -translate-y-1/2"
             : "bottom-[164px] left-20 right-2 md:bottom-auto md:top-20 md:left-1/2 md:right-auto md:-translate-x-1/2"}`}>
             <div className={`flex gap-1 ${vertical ? "flex-col" : "overflow-x-auto no-scrollbar"}`}>
                 {options.map(option => (

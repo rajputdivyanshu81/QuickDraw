@@ -19,7 +19,7 @@ export function Timer() {
     // Initialize position to top right of screen on mount
     useEffect(() => {
         if (typeof window !== "undefined") {
-            setPosition({ x: window.innerWidth - 250, y: 80 });
+            setPosition({ x: Math.max(10, window.innerWidth - 390), y: 80 });
         }
     }, []);
 

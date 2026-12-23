@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { ClipboardList, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useInterviewsApi, useLoad, type InterviewStatus } from "@/hooks/useInterviews";
 import { canControl, type AiReview, type HumanReview, type InterviewDetails } from "@/lib/interviews-api";
 import { AiReviewRequest } from "./AiReviewRequest";
@@ -18,11 +18,15 @@ interface InterviewerPanelProps {
     roomId: string;
     /** From useInterviewStatus. The room already loads it, so the panel does not ask again. */
     status: InterviewStatus;
+    open: boolean;
+    onClose: () => void;
     /** The class diagram as text. Leave out both this and codeText to hide "Get AI feedback". */
     diagramText?: string;
     /** The candidate's code. */
     codeText?: string;
 }
+
+export const panelTitle = (mode: "company" | "solo") => (mode === "solo" ? "Practice tools" : "Interviewer tools");
 
 /**
  * Tools for the person running the interview, inside the room. Candidates, guests and
@@ -31,41 +35,26 @@ interface InterviewerPanelProps {
 export function InterviewerPanel(props: InterviewerPanelProps) {
     const { userId } = useAuth();
     const { details, refresh, patch } = props.status;
-    const [open, setOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
-    const openButton = useRef<HTMLButtonElement>(null);
-    const closeButton = useRef<HTMLButtonElement>(null);
 
     if (!userId || !details || !canControl(details.interview.role)) return null;
 
-    const title = details.interview.mode === "solo" ? "Practice tools" : "Interviewer tools";
-
-    const toggle = (next: boolean) => {
-        setOpen(next);
-        // The clicked button is about to disappear, so move focus to its partner.
-        requestAnimationFrame(() => (next ? closeButton : openButton).current?.focus());
+    const { open } = props;
+    const title = panelTitle(details.interview.mode);
+    const close = () => {
+        props.onClose();
+        // The clicked button is about to disappear, so move focus to the one that opens the panel.
+        document.getElementById("iv-panel-toggle")?.focus();
     };
 
     return (
         // The board listens on window for Ctrl+Z, Delete and Space. Without this,
         // undoing a word in the notes would also undo the candidate's drawing.
         <div className="iv iv-room" onKeyDown={(e) => e.stopPropagation()}>
-            <button
-                ref={openButton}
-                type="button"
-                className="iv-panel-open"
-                hidden={open}
-                aria-expanded={open}
-                aria-controls="iv-panel"
-                onClick={() => toggle(true)}
-            >
-                <ClipboardList size={18} aria-hidden="true" /> {title}
-            </button>
-
             {/* Hidden rather than removed, so closing the panel keeps unsaved work. */}
             <aside id="iv-panel" className="iv-panel" aria-labelledby="iv-panel-title" hidden={!open}>
                 <header className="iv-panel-head">
                     <h2 id="iv-panel-title">{title}</h2>
-                    <button ref={closeButton} type="button" className="iv-icon-btn" aria-label={`Close ${title.toLowerCase()}`} onClick={() => toggle(false)}>
+                    <button type="button" className="iv-icon-btn" aria-label={`Close ${title.toLowerCase()}`} onClick={close}>
                         <X size={20} aria-hidden="true" />
                     </button>
                 </header>
@@ -78,7 +67,7 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
 }
 
 /** Mounted only once the server has said this person runs the interview. */
-function Tools({ roomId, diagramText, codeText, userId, details, refresh, patch }: InterviewerPanelProps & {
+function Tools({ roomId, diagramText, codeText, userId, details, refresh, patch }: Pick<InterviewerPanelProps, "roomId" | "diagramText" | "codeText"> & {
     userId: string;
     details: InterviewDetails;
     refresh: InterviewStatus["refresh"];

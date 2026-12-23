@@ -50,19 +50,19 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
     };
 
     const containerClasses = vertical
-        ? "fixed right-4 top-1/2 transform -translate-y-1/2 bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl p-3 flex flex-col items-center gap-3 border border-gray-200 z-50 h-auto max-h-[80vh] overflow-y-auto no-scrollbar"
-        : `fixed bottom-6 md:bottom-auto md:top-4 left-1/2 md:left-[72px] md:right-4 md:mx-auto transform -translate-x-1/2 md:translate-x-0 bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl md:rounded-full px-2 py-1.5 md:px-3 md:py-2 flex items-center gap-1.5 md:gap-4 border border-gray-200 z-50 w-[95vw] md:w-fit max-w-full md:max-w-[calc(100vw-88px)] no-scrollbar ${downloadOpen ? 'overflow-visible' : 'overflow-x-auto'}`;
+        ? `fixed right-4 top-[72px] bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl p-2 flex flex-col items-center gap-2 border border-gray-200 z-50 h-auto max-h-[calc(100%-176px)] no-scrollbar ${downloadOpen ? "overflow-visible" : "overflow-y-auto"}`
+        : `fixed bottom-6 md:bottom-auto md:top-4 left-1/2 md:left-[72px] md:right-4 md:mx-auto transform -translate-x-1/2 md:translate-x-0 bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl md:rounded-full px-2 py-1.5 md:px-3 md:py-2 flex items-center gap-1.5 md:gap-4 border border-gray-200 z-50 w-[95vw] md:w-fit max-w-full md:max-w-[calc(100%-88px)] no-scrollbar ${downloadOpen ? 'overflow-visible' : 'overflow-x-auto'}`;
 
     const toolsWrapperClasses = vertical
-        ? "flex flex-col gap-1.5 border-b border-gray-200 pb-3 shrink-0"
+        ? "grid grid-cols-2 gap-1 border-b border-gray-200 pb-2 shrink-0 [&>button]:!p-1.5"
         : "flex items-center gap-1 md:gap-2 border-r border-gray-200 pr-1.5 md:pr-2 shrink-0";
 
     const colorsWrapperClasses = vertical
-        ? "flex flex-col items-center gap-1.5 pb-3 border-b border-gray-200 w-full shrink-0"
+        ? "flex flex-wrap justify-center gap-1 pb-2 border-b border-gray-200 w-[76px] shrink-0 [&>button]:!w-5 [&>button]:!h-5"
         : "flex items-center gap-1 md:gap-2 border-r border-gray-200 pr-1.5 md:pr-2 shrink-0";
 
     const actionsWrapperClasses = vertical
-        ? "flex flex-col items-center gap-2 shrink-0"
+        ? "grid grid-cols-2 gap-1 shrink-0 [&_button]:!px-2"
         : "flex items-center gap-1 md:gap-2 shrink-0";
 
     return (
