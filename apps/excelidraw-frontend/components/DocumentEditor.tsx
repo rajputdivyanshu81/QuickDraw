@@ -223,7 +223,7 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
     return (
         <div data-paper className="w-full h-full bg-[#121212] flex flex-col p-6 border-r border-[#2a2a2a] relative z-10">
             <div data-keep className="flex justify-between items-center mb-4 shrink-0 pl-16">
-                <h2 className="text-gray-300 font-semibold text-lg flex items-center gap-2.5 max-w-[80%]">
+                <h2 data-keep className="text-gray-300 font-semibold text-lg flex items-center gap-2.5 max-w-[80%]">
                     <div className="bg-indigo-950/60 border border-indigo-500/30 p-2 rounded-xl text-indigo-400 shadow-lg shadow-indigo-500/10 flex items-center justify-center animate-pulse shrink-0">
                         <Sparkles className="w-4.5 h-4.5" />
                     </div> 

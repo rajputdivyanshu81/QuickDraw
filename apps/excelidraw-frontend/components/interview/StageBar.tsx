@@ -56,12 +56,12 @@ export function StageBar({ live, track, roundMinutes, canControl, onStage: setSt
 
     return (
         <section aria-label="Interview progress" className={`flex items-center gap-3 px-3 shrink-0 bg-[#1a1a1a] border-b border-[#2a2a2a] text-gray-300 ${callView ? "h-11 overflow-x-auto no-scrollbar" : "flex-wrap py-2"}`}>
-            <ol className="flex items-center gap-1">
+            <ol className="flex shrink-0 items-center gap-1">
                 {steps.map((step, i) => {
                     const isCurrent = step.id === live.stage;
                     const look = isCurrent
                         ? "bg-indigo-600 text-white"
-                        : done || i < at ? "text-gray-400" : "text-gray-500";
+                        : done || i < at ? "text-gray-300" : "text-gray-400";
                     return (
                         <li key={step.id} aria-current={isCurrent ? "step" : undefined}>
                             {canControl ? (
@@ -74,17 +74,17 @@ export function StageBar({ live, track, roundMinutes, canControl, onStage: setSt
                                     {step.label}
                                 </button>
                             ) : (
-                                <span className={`${buttonClass} ${look}`}>{step.label}</span>
+                                <span className={`${buttonClass} ${callView?.on ? "!text-sm" : ""} ${look}`}>{step.label}</span>
                             )}
                         </li>
                     );
                 })}
             </ol>
 
-            <p className="text-xs text-gray-400 whitespace-nowrap hidden xl:block">{current.goal}</p>
+            <p className={`hidden min-w-0 truncate xl:block ${callView?.on ? "text-base text-gray-100" : "text-xs text-gray-400"}`} title={current.goal}>{current.goal}</p>
             {live.stage === "EXTEND" && reveal}
 
-            <div className={`ml-auto flex items-center gap-2 ${callView ? "" : "flex-wrap"}`}>
+            <div className={`ml-auto flex shrink-0 items-center gap-2 ${callView ? "" : "flex-wrap"}`}>
                 {left !== null && (
                     <span role="timer" aria-label="Time left in this stage" className={`font-mono tabular-nums ${paused ? "opacity-60" : ""} ${callView?.on ? "text-2xl font-bold" : "text-sm"} ${left === 0 ? "text-red-400" : left <= 60 ? "text-amber-400" : "text-gray-100"}`}>
                         {formatSeconds(left)}

@@ -150,6 +150,7 @@ export function Canvas({
     const [umlTarget, setUmlTarget] = useState<UmlTarget | null>(null);
     const closeUmlEditor = useCallback(() => setUmlTarget(null), []);
     const [sequenceTarget, setSequenceTarget] = useState<SequenceTarget | null>(null);
+    const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
     // The classes on the board when the editor opened, offered while typing
     const boardClasses = useMemo(
         () => sequenceTarget ? drawerRef.current?.shapes().filter((s) => s.type === "class") ?? [] : [],
@@ -210,7 +211,6 @@ export function Canvas({
     };
 
     const workspaceRef = useRef<HTMLDivElement>(null);
-    const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
 
 
     const handleResizerMouseDown = (e: React.MouseEvent) => {
@@ -481,7 +481,7 @@ export function Canvas({
                     tools={canUsePanel ? { label: panelTitle(interview.mode), open: panelOpen, onToggle: () => setPanelOpen(!panelOpen) } : undefined}
                 />
             )}
-            {details && interview && <RequirementStrip key={String(waiting)} followUps={interview.followUps} large={callView.on} />}
+            {details && interview && !live?.endedAt && <RequirementStrip key={String(waiting)} followUps={interview.followUps} large={callView.on} />}
             <div className="flex w-full flex-1 min-h-0">
             {/* contain keeps the floating buttons inside this area, clear of the stage bar and the panel */}
             <div ref={workspaceRef} className={`relative flex flex-1 min-w-0 ${stageBarHeight ? "[contain:layout]" : ""}`}>

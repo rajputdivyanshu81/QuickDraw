@@ -96,3 +96,18 @@ Milestones 1 to 6 stay behind the LLD `status` setting. The page currently says 
 - **Attack checks:** a third account is refused by HTTP, WebSocket and voice; the candidate's network traffic contains no notes, scores or answer keys; a script pasted into notes does not run.
 - **Nothing broken:** an old room and an HLD problem still open and save.
 - Signed-in walkthroughs and the voice test need real Clerk, LiveKit, Deepgram and Groq accounts.
+
+## Interviews over a call, and practice
+
+This part came later and changes some of the above. [ADR 017](../decisions/017-interviews-over-a-call.md) has the reasons.
+
+| | Practice (`solo`) | Interviewer (`company`) |
+|---|---|---|
+| Problem | Visible at once | Hidden from the candidate until Start |
+| Length | 45, 60, 90 minutes or no timer | 45, 60 or 90 minutes |
+| When stuck | "I'm stuck" gives one hint at a time | The interviewer gives hints and records them |
+| Private notes, guide | None. Model answer after Finish | Interviewers only, also in their own window |
+| After Finish | Score yourself, read the answer, try again. Still editable | Candidate's work is read-only. Report and scorecards |
+
+- **Questions:** built in (`packages/common`) or written by the user at `/interviews/questions`.
+- **Release order:** the migration `20261224000000_add_interview_setup`, then `http-backend` and `ws-backend`, then the site.

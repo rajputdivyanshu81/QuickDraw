@@ -141,6 +141,10 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
     }, [sync, socket]);
 
     const active = files.find(file => file.id === activeId) ?? files[0] ?? null;
+    const tabsRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        tabsRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }, [active?.id]);
     const stopped = status === "too_large" || status === "invalid";
     const editable = !!sync?.loaded && !stopped && !readOnly;
 
@@ -245,8 +249,9 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
 
     return (
         <section aria-label="Code editor" className="flex flex-col h-full w-full min-h-0 bg-[#121212] text-gray-200">
-            <div className="flex items-center gap-2 border-b border-[#2a2a2a] px-2 py-1.5 shrink-0">
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 p-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#2a2a2a] px-2 py-1.5 shrink-0">
+                {/* The wide minimum moves the buttons to a second row before file names get cut off */}
+                <div ref={tabsRef} className="flex flex-auto basis-48 items-center gap-1 overflow-x-auto no-scrollbar min-w-[min(12rem,100%)] p-0.5">
                     {files.map(file => file.id === active?.id && renaming ? (
                         <input
                             key={file.id}
