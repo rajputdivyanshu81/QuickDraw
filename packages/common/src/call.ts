@@ -36,9 +36,11 @@ export interface Recording {
     startedAt: string;
     endedAt: string;
     keptUntil: string;
-    /** May this person share and delete it? `shared` is only sent to them. */
+    /** May this person share and delete it? `shared` and `audience` are only sent to them. */
     canManage: boolean;
     shared?: boolean;
+    /** Who can watch it once it is shared: the candidate, or everyone who can open the room */
+    audience?: 'candidate' | 'room';
 }
 
 export interface RecordingList {

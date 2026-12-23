@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
 import { Menu, X } from "lucide-react";
@@ -8,7 +9,9 @@ import { DOCS_URL } from "@/config/links";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Logo } from "./Logo";
-import PracticeModal from "./PracticeModal";
+
+// Holds every problem, so it only loads when someone opens it.
+const PracticeModal = dynamic(() => import("./PracticeModal"), { ssr: false });
 
 /** `grade` is the colour of the section behind the bar. */
 export default function Navbar({ grade = "theme" }: { grade?: string }) {

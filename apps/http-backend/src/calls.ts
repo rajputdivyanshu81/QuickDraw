@@ -142,7 +142,7 @@ function titleOf({ id, slug, visibility, track, interview }: RoomRow): string {
     if (interview && track) return `${track} ${isCompany ? 'interview' : 'practice'}`;
     if (interview && isCompany) return 'Interview';
     // Rooms we named ourselves have a random id in them
-    return /[0-9a-f]{8}-[0-9a-f]{4}/i.test(slug) ? `Room ${id}` : slug;
+    return /[0-9a-f]{8}-[0-9a-f]{4}|^(room|hld|lld)-[0-9a-z]{10,}$/i.test(slug) ? `Room ${id}` : slug;
 }
 
 const view = (row: RecordingRow, room: RoomRow, host: boolean): Recording => ({
@@ -153,7 +153,7 @@ const view = (row: RecordingRow, room: RoomRow, host: boolean): Recording => ({
     endedAt: row.endedAt.toISOString(),
     keptUntil: new Date(row.endedAt.getTime() + KEPT_MS).toISOString(),
     canManage: host,
-    ...(host && { shared: row.shared })
+    ...(host && { shared: row.shared, audience: interviewMode(room.visibility) === 'company' ? 'candidate' as const : 'room' as const })
 });
 
 const isKept = ({ endedAt }: { endedAt: Date }) => endedAt.getTime() + KEPT_MS > Date.now();

@@ -1,21 +1,26 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { PRACTICE_TRACKS, TrackId } from "@/config/practice-tracks";
+import { ROUNDS, type TrackId } from "@/config/rounds";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
+
+// Holds every problem, so it only loads when someone opens it.
+const PracticeModal = dynamic(() => import("./PracticeModal"), { ssr: false });
 
 export default function PracticeTracks() {
     const [trackId, setTrackId] = useState<TrackId>("hld");
+    const [showAll, setShowAll] = useState(false);
     const { createRoom, isCreating, error } = useCreateRoom();
-    const track = PRACTICE_TRACKS.find((t) => t.id === trackId)!;
+    const track = ROUNDS.find((t) => t.id === trackId)!;
     const isSoon = track.status === "soon";
 
     return (
         <div className="qd-slab qd-sheet qd-practice">
             <div className="qd-switch" role="group" aria-label="Interview round">
-                {PRACTICE_TRACKS.map((t) => (
+                {ROUNDS.map((t) => (
                     <button key={t.id} type="button" aria-pressed={t.id === trackId} onClick={() => setTrackId(t.id)}>
                         <strong>{t.label}</strong> {t.name}
                     </button>
@@ -23,7 +28,7 @@ export default function PracticeTracks() {
             </div>
             <p>{track.summary}{isSoon && <span className="qd-badge">Coming soon</span>}</p>
             <ul className="qd-problems">
-                {track.problems.map((p) => (
+                {track.featured.map((p) => (
                     <li key={p.id}>
                         <button
                             type="button"
@@ -37,8 +42,10 @@ export default function PracticeTracks() {
                     </li>
                 ))}
             </ul>
+            <p><button type="button" className="qd-btn qd-btn-quiet" onClick={() => setShowAll(true)}>See all {track.total} {track.label} problems</button></p>
             {error && <p role="alert" className="qd-error">{error}</p>}
             <p className="qd-practice-foot">Want an AI interviewer and feedback too? <Link href="/settings">Add your own AI key</Link></p>
+            {showAll && <PracticeModal round={trackId} onClose={() => setShowAll(false)} />}
         </div>
     );
 }

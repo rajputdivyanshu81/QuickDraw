@@ -89,6 +89,7 @@
 
 /* Home */
 .iv-section { margin-top: 56px; }
+.iv-columns > .iv-section { margin-top: 0; }
 .iv-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 360px); gap: 32px clamp(32px, 6vw, 96px); align-items: end; }
 .iv-hero h1 { overflow-wrap: anywhere; }
 .iv-hero-when { margin-bottom: 6px; color: var(--marigold); font-size: 18px; font-weight: 600; }

@@ -285,7 +285,8 @@ html[data-theme="light"] .qd-steps li[data-tone="chalk"] { background: #0e2a2f; 
 .qd-modal-filters input { flex: 1; min-width: 0; height: 42px; background: none; border: 0; font: inherit; outline: none; }
 .qd-modal-filters label:focus-within { border-color: var(--vermilion); }
 .qd-modal-filters select { height: 46px; padding: 0 12px; background: var(--board); border: 1px solid var(--line); font: inherit; }
-.qd-modal-list { margin-top: 12px; }
+.qd-modal .qd-modal-count { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.qd-modal-list { margin-top: 4px; }
 .qd-modal-list li { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--line); }
 .qd-modal-list li:last-child { border: 0; }
 .qd-modal-list h3 { font-size: 19px; font-weight: 700; }

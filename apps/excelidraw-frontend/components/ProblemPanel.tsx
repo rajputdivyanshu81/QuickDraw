@@ -6,6 +6,7 @@ import { LLD_PROBLEMS } from "@/config/lld-problems";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
 import { PROBLEMS_OF, type Round } from "@/lib/room-screen";
 import { BriefPanel } from "./interview/BriefPanel";
+import { ProblemOptions } from "./ProblemOptions";
 
 /** Looks like BriefPanel, for problems with other parts. */
 function Sheet({ title, difficulty, description, children }: { title: string; difficulty: string; description: string; children: ReactNode }) {
@@ -86,7 +87,7 @@ export function ProblemPanel({ round, problemId, onProblem, onNotes }: {
             <div className="shrink-0 border-b border-rule px-4 py-2.5">
                 <select aria-label="Problem" value={problemId ?? ""} onChange={(e) => onProblem(e.target.value || null)} className="rm-field w-full">
                     <option value="">Our own problem</option>
-                    {PROBLEMS_OF[round].map((p) => <option key={p.id} value={p.id}>{p.title} ({p.difficulty})</option>)}
+                    <ProblemOptions problems={PROBLEMS_OF[round]} />
                 </select>
                 <p className="mt-1.5 text-[13px] text-muted">Only you see this choice. To show others the same problem, send them the link from Share.</p>
             </div>

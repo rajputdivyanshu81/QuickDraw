@@ -42,7 +42,8 @@ vi.mock('@clerk/backend', () => ({
 const SIMPLE = 1, COMPANY = 2, OTHER = 3;
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const ago = (ms: number) => new Date(Date.now() - ms);
-const ns = (at: Date) => at.getTime() * 1e6;
+/** Half a millisecond more, because numbers this large are not exact. */
+const ns = (at: Date) => at.getTime() * 1e6 + 5e5;
 const refusal = (status: number, message = 'no', code?: number) =>
     Object.assign(new Error(message), { metadata: { responseCode: status }, code });
 const timeout = () => Object.assign(new Error('PRIVATE-timeout'), { metadata: {} });
@@ -510,7 +511,7 @@ describe('the list of recordings', () => {
             recordings: [{
                 id: 100, roomId: COMPANY, title: 'Backend round', startedAt: startedAt.toISOString(),
                 endedAt: new Date(startedAt.getTime() + 30 * MINUTE).toISOString(),
-                keptUntil: new Date(startedAt.getTime() + 30 * MINUTE + 14 * DAY).toISOString(), canManage: true, shared: false
+                keptUntil: new Date(startedAt.getTime() + 30 * MINUTE + 14 * DAY).toISOString(), canManage: true, shared: false, audience: 'candidate'
             }],
             processing: [], incomplete: false
         });

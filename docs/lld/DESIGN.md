@@ -78,7 +78,7 @@ The working prompt is in `PROMPT.md`.
 1. **Foundation:** access checks, new tables, notes sanitising, migration baseline, ADR 009.
 2. **Class diagrams:** tools, connectors, editing, undo, PNG/PDF/PowerPoint export, paste fix.
 3. **Shared code editor.**
-4. **LLD workspace:** eight problems, tabs, stages, shared timer.
+4. **LLD workspace:** 33 problems, tabs, stages, shared timer.
 5. **AI interviewer and review.** Solo practice is complete here.
 6. **Company interviews:** invites, interviewer panel, scorecard, report.
 7. **Release:** full walkthroughs, landing page and docs match reality.

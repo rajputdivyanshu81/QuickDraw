@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PRACTICE_TRACKS, type PracticeTrack } from "@/config/practice-tracks";
 import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import type { QuestionChoice, Track } from "@/lib/interviews-api";
+import { ProblemOptions } from "../ProblemOptions";
 import { ErrorNote } from "./ErrorNote";
 
 const lldTrack = PRACTICE_TRACKS.find((t) => t.id === "lld")!;
@@ -92,9 +93,7 @@ export function QuestionPicker({ picker, none, returnTo = "/interviews" }: {
                                 ))}
                             </optgroup>
                         )}
-                        <optgroup label="Built in">
-                            {track.problems.map((p) => <option key={p.id} value={p.id}>{p.title} ({p.difficulty})</option>)}
-                        </optgroup>
+                        <ProblemOptions problems={track.problems} />
                     </select>
                     <p id={`${id}-about`} className="iv-hint">
                         {builtIn?.description ?? mine?.question.description}

@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { RECORDING_DAYS, type Recording, type RecordingList as Recorded } from "@repo/common/call";
 import { useInterviewsApi, useLoad, useRefresh } from "@/hooks/useInterviews";
 import { formatDate } from "@/lib/interview-labels";
@@ -20,21 +22,29 @@ type Loaded = ReturnType<typeof useRecordings>;
 /** The server has no video service, so there is nothing to show and nothing to try again. */
 const isOff = (error: unknown) => error instanceof InterviewApiError && error.status === 501;
 
-/** Everything this person may watch. */
+/** The page with the recordings of one room. Anyone who may watch them can open it. */
+const roomPath = (roomId: number | string) => `/interviews/recordings?room=${roomId}`;
+
+/** Everything this person may watch, or only one room when the address names it. */
 export function Recordings() {
-    const recordings = useRecordings();
+    const room = useSearchParams().get("room");
+    const roomId = room && /^\d{1,10}$/.test(room) ? room : undefined;
+    const recordings = useRecordings(roomId);
     const { data, error, reload } = recordings;
     return (
         <>
             <h1>Recordings</h1>
             <p className="iv-lead">Each one is kept for {RECORDING_DAYS} days. Download those you want to keep longer.</p>
+            {roomId && <p><Link className="iv-link" href="/interviews/recordings">See all your recordings</Link></p>}
             {!data && error === null && <p role="status" className="iv-empty">Looking for recordings…</p>}
-            {error !== null && (isOff(error) ? <p className="iv-empty">{errorMessage(error)}</p> : <ErrorNote error={error} onRetry={reload} returnTo="/interviews/recordings" />)}
+            {error !== null && (isOff(error) ? <p className="iv-empty">{errorMessage(error)}</p> : <ErrorNote error={error} onRetry={reload} returnTo={roomId ? roomPath(roomId) : "/interviews/recordings"} />)}
             {data && (
                 <>
                     <Incomplete recordings={recordings} />
                     {data.recordings.length === 0 && data.processing.length === 0 && !data.incomplete && (
-                        <p className="iv-empty">No recordings yet. An interviewer can record from the call in a room. The video shows up here a few minutes after the recording stops.</p>
+                        <p className="iv-empty">{roomId
+                            ? "There is nothing here for you. The recording may not be shared, or its time is over."
+                            : "No recordings yet. The host can record from the call in a room. The video shows up here a few minutes after the recording stops."}</p>
                     )}
                     {byRoom(data).map(({ roomId, title }) => (
                         <section key={roomId} aria-labelledby={`iv-recordings-${roomId}`} className="iv-section">
@@ -103,11 +113,23 @@ function RecordingList({ recordings: { data, setData, reload }, roomId }: { reco
     );
 }
 
+/** Someone in an ordinary room is not a member of it, so their own list cannot show the recording. */
+function CopyLink({ roomId }: { roomId: number }) {
+    const url = new URL(roomPath(roomId), window.location.origin).href;
+    const [state, setState] = useState<"copied" | "blocked" | null>(null);
+    if (state === "blocked") return <input className="iv-input" readOnly autoFocus value={url} aria-label="Link to the shared recordings" onFocus={(e) => e.target.select()} />;
+    return (
+        <button type="button" className="iv-link" onClick={() => navigator.clipboard.writeText(url).then(() => setState("copied"), () => setState("blocked"))}>
+            {state === "copied" ? "Link copied" : "Copy link"}
+        </button>
+    );
+}
+
 type Doing = "watch" | "download" | "share" | "delete";
 
 function Item({ recording, onChange, reload }: { recording: Recording; onChange: (changed: Recording | null) => void; reload: () => Promise<unknown> }) {
     const api = useInterviewsApi();
-    const { id, startedAt, endedAt, keptUntil, canManage, shared = false } = recording;
+    const { id, startedAt, endedAt, keptUntil, canManage, shared = false, audience } = recording;
     const [doing, setDoing] = useState<Doing | null>(null);
     const [error, setError] = useState<unknown>(null);
     const [confirming, setConfirming] = useState(false);
@@ -172,7 +194,8 @@ function Item({ recording, onChange, reload }: { recording: Recording; onChange:
             {video && <Player url={video} label={`Recording of ${when}`} renew={async () => (await api.recordingLink(id)).url} />}
             {canManage && (
                 <div className="iv-sharing">
-                    <Switch label="Share with the candidate" description="They can watch and download it until it is deleted." checked={shared} disabled={doing !== null} onChange={share} />
+                    <Switch label={audience === "room" ? "Share with the room" : "Share with the candidate"} description={audience === "room" ? "Everyone who is signed in and has the link can watch and download it." : "They find it under Recordings, and can watch and download it."} checked={shared} disabled={doing !== null} onChange={share} />
+                    {shared && <CopyLink roomId={recording.roomId} />}
                     {confirming
                         ? (
                             <span className="iv-row">
