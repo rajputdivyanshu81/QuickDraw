@@ -17,7 +17,7 @@
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   },
   "keywords": [],
   "author": "",
