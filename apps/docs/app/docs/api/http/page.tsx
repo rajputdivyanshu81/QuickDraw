@@ -20,9 +20,9 @@ export default function HttpApiPage() {
     {
       method: 'GET',
       path: '/chats/:roomId',
-      desc: 'Fetch the last 1000 messages/strokes for a specific room.',
+      desc: 'Fetch messages/strokes for a specific room, oldest first, 1000 at a time. While nextCursor is not null, call again with ?after=nextCursor to get the next page.',
       auth: true,
-      response: { messages: 'array' }
+      response: { messages: 'array', nextCursor: 'number | null' }
     },
     {
       method: 'POST',

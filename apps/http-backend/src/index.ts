@@ -21,6 +21,8 @@ console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
 console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
 
 const MAX_DOCUMENT_LENGTH = 10_000_000;
+const CHAT_PAGE_SIZE = 1000;
+const MAX_ROW_ID = 2_147_483_647; // ids are 32-bit integers
 
 /** Looks up the caller's access to a room. `middleware` must have run first. */
 function roomAccess(req: Request, key: string) {
@@ -70,24 +72,34 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
             return;
         }
 
+        // Oldest first, one page at a time. The caller asks again with `after` set
+        // to `nextCursor` until there is none.
+        const after = Number(req.query.after ?? 0);
+        if (!Number.isInteger(after) || after < 0 || after > MAX_ROW_ID) {
+            res.status(400).json({ message: "after must be a row id" });
+            return;
+        }
+
         const messages = await prismaClient.chat.findMany({
             where: {
-                roomId: access.roomId
+                roomId: access.roomId,
+                id: { gt: after }
             },
             orderBy: {
                 id: "asc"
             },
-            take: 1000
+            take: CHAT_PAGE_SIZE
         });
 
+        const last = messages[messages.length - 1];
         res.json({
-            messages
+            messages,
+            nextCursor: messages.length === CHAT_PAGE_SIZE && last ? last.id : null
         })
     } catch (e) {
-        console.log(e);
-        res.json({
-            messages: []
-        })
+        // Not an empty list: that would look like the end of the board
+        console.error(e);
+        res.status(500).json({ message: "Error fetching drawings" });
     }
 })
 
@@ -323,6 +335,55 @@ app.post("/generate-ppt", async (req: Request, res: Response) => {
                                 h: lh * scaleY,
                                 line: { color, width: 1.5 },
                                 flipV: (el.startX < el.endX) !== (el.startY < el.endY),
+                            });
+                            break;
+                        case "arrow":
+                            slide.addShape(pres.ShapeType.line, {
+                                x: Math.min(el.startX, el.endX) * scaleX,
+                                y: Math.min(el.startY, el.endY) * scaleY,
+                                w: Math.abs(el.endX - el.startX) * scaleX,
+                                h: Math.abs(el.endY - el.startY) * scaleY,
+                                line: { color, width: 1.5, endArrowType: "triangle" },
+                                flipH: el.startX > el.endX,
+                                flipV: el.startY > el.endY,
+                            });
+                            break;
+                        // Lines and arrowheads of UML connectors, and the dividers in class boxes
+                        case "path": {
+                            const xs = el.points.map((p: any) => p.x);
+                            const ys = el.points.map((p: any) => p.y);
+                            const left = Math.min(...xs);
+                            const top = Math.min(...ys);
+                            slide.addShape("custGeom" as any, { // the library's types leave this name out
+                                x: left * scaleX,
+                                y: top * scaleY,
+                                // PowerPoint does not draw custom shapes with no width or height
+                                w: Math.max((Math.max(...xs) - left) * scaleX, 0.001),
+                                h: Math.max((Math.max(...ys) - top) * scaleY, 0.001),
+                                points: [
+                                    ...el.points.map((p: any) => ({ x: (p.x - left) * scaleX, y: (p.y - top) * scaleY })),
+                                    ...(el.closed ? [{ close: true as const }] : []),
+                                ],
+                                line: { color, width: 1.25, dashType: el.dashed ? "dash" : "solid" },
+                                fill: el.fill === "color" ? { color } : el.fill === "background" ? shapeFill : undefined,
+                            });
+                            break;
+                        }
+                        case "label":
+                            slide.addText(el.text, {
+                                x: el.x * scaleX,
+                                y: el.y * scaleY,
+                                w: el.width * scaleX,
+                                h: el.height * scaleY,
+                                fontSize: Math.max(1, el.fontSize * Math.min(scaleX, scaleY) * 72),
+                                fontFace: "Consolas",
+                                bold: el.bold === true,
+                                italic: el.italic === true,
+                                align: el.align,
+                                valign: "middle",
+                                margin: 0,
+                                wrap: false,
+                                color,
                             });
                             break;
                         case "text":
