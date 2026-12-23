@@ -24,6 +24,10 @@ export const TOOL_KEYS: Partial<Record<Tool, { key: string; label: string }>> = 
 };
 export const VIEWS: PanelView[] = ["Brief", "Notes", "Code", "Board", "Split"];
 
+/** The panel keys that do something, when the text beside the board has these parts. */
+export const viewKeys = (tabs: readonly PanelView[]) =>
+    VIEWS.flatMap((view, i) => (view === "Board" || view === "Split" || tabs.includes(view) ? [{ view, key: `Alt+${i + 1}` }] : []));
+
 const toolFor = new Map(Object.entries(TOOL_KEYS).map(([tool, { key }]) => [key.toLowerCase(), tool as Tool]));
 
 /** What a key press means. While someone is typing, only the panel keys work. */

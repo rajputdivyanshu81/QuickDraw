@@ -14,14 +14,17 @@ import { ChatSidebar } from "./ChatSidebar";
 import { DocumentEditor } from "./DocumentEditor";
 import { NoticeArea } from "./Notice";
 import { PPTBuilder, type Slide } from "./PPTBuilder";
+import { ProblemPanel } from "./ProblemPanel";
 import { RoomRail, type RoomView } from "./RoomRail";
+import { ScreenBar } from "./ScreenBar";
 import { Timer } from "./Timer";
 import { Toolbar, type Tool } from "./Toolbar";
-import { VoiceChat } from "./VoiceChat";
 import { VoiceInterviewer } from "./VoiceInterviewer";
 import { MARGIN as SEQUENCE_EDITOR_GAP, MAX_HEIGHT as SEQUENCE_EDITOR_HEIGHT, SequenceEditor } from "./SequenceEditor";
 import { UmlEditor } from "./UmlEditor";
 import { UmlOptions } from "./UmlOptions";
+import { CallButton } from "./call/CallButton";
+import { useRoomCall } from "./call/call-context";
 import { BriefPanel } from "./interview/BriefPanel";
 import { RevealButton } from "./interview/FollowUps";
 import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
@@ -33,7 +36,8 @@ import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
 import { diagramToCode } from "@/lib/diagram-to-code";
 import { diagramToText } from "@/lib/diagram-to-text";
-import { isTyping, shortcutFor, type PanelView } from "@/lib/shortcuts";
+import { aiFits, readScreen, tabLabel, tabsFor, textName, writeScreen, type Round, type Screen, type ScreenChoice, type TextTab } from "@/lib/room-screen";
+import { isTyping, shortcutFor, viewKeys, type PanelView } from "@/lib/shortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
 import { PointerRing } from "./PointerRing";
 import { useCallView } from "@/hooks/useCallView";
@@ -50,7 +54,6 @@ type SidePanelName = "tools" | "chat" | "slides" | "assistant";
 const SPLIT = { min: 20, max: 80 };
 
 const NOTE_HEADINGS = ["In scope", "Out of scope", "Rules and assumptions", "Errors and edge cases", "Scenarios to check"] as const;
-const LLD_TABS = ["Brief", "Notes", "Code"] as const;
 
 export function Canvas({
     roomId,
@@ -87,10 +90,6 @@ export function Canvas({
         }
     }, [token]);
 
-    const searchParams = useSearchParams();
-    const problemId = searchParams.get("problemId");
-
-    const [viewMode, setViewMode] = useState<RoomView>(problemId || status.details?.interview.track ? "both" : "canvas");
     const [dimensions, setDimensions] = useState({ width: 0, height: 0, ratio: 1 });
     const [splitRatio, setSplitRatio] = useState(50);
 
@@ -98,6 +97,50 @@ export function Canvas({
     const { details, refresh: refreshInterview, patch: patchInterview } = status;
     const interview = details?.interview;
     const { live, setStage, setPaused, announce } = useInterviewStage(roomId, socket, interview);
+    const track = interview?.track;
+    // The server enforces this. A candidate sees nothing of the problem before the start.
+    const isCandidate = interview?.role === "CANDIDATE";
+    const waiting = isCandidate && !interview.startedAt;
+
+    // What this person has beside the board. An interview with a round decides it for everyone.
+    const searchParams = useSearchParams();
+    const [choice, setChoice] = useState(() => readScreen(searchParams));
+    /** Kept while they look at another screen. Only the one in view is in the address. */
+    const [problems, setProblems] = useState<Partial<Record<Screen, string | null>>>({ [choice.screen]: choice.problemId });
+    const choose = (next: ScreenChoice) => {
+        setChoice(next);
+        setProblems((all) => ({ ...all, [next.screen]: next.problemId }));
+        window.history.replaceState(null, "", `${window.location.pathname}${writeScreen(window.location.search, next)}${window.location.hash}`);
+    };
+    // Not before the server has answered, or the switch would show for a moment in every interview
+    const canSwitch = !waiting && !track && (!!interview || status.refused);
+    const { screen } = choice;
+    const isLldScreen = track ? track === "LLD" : screen === "lld";
+    const tabs = tabsFor(track, screen);
+
+    // Each screen remembers how it was left
+    const layout = track || waiting ? "interview" : screen;
+    const [views, setViews] = useState<Record<Screen | "interview", RoomView>>({ board: "canvas", hld: "both", lld: "both", dsa: "both", interview: "both" });
+    const viewMode = views[layout];
+    const setViewMode = (view: RoomView) => setViews((all) => ({ ...all, [layout]: view }));
+    const [openTabs, setOpenTabs] = useState<Partial<Record<Screen | "interview", TextTab>>>({});
+    // The question can still change to another round, which may not have the tab that was open
+    const tab = tabs.find((name) => name === openTabs[layout]) ?? tabs[0]!;
+    const setTab = (name: TextTab) => setOpenTabs((all) => ({ ...all, [layout]: name }));
+    const switchScreen = (to: Screen) => {
+        choose({ screen: to, problemId: problems[to] ?? null });
+        // Otherwise it would look like the board after "Board only"
+        if (to !== "board") setViews((all) => ({ ...all, [to]: "both" }));
+    };
+
+    // Opened when first needed. After that only hidden, so nothing typed is lost and the code keeps syncing.
+    const needsNotes = !waiting && (tabs.length > 1 || viewMode !== "canvas");
+    const needsCode = !waiting && tabs.includes("Code");
+    const [opened, setOpened] = useState({ notes: false, code: false });
+    if ((needsNotes && !opened.notes) || (needsCode && !opened.code)) {
+        setOpened({ notes: opened.notes || needsNotes, code: opened.code || needsCode });
+    }
+
     // Tell the others in the room at once, instead of when they next ask
     const panelStatus = {
         ...status,
@@ -114,6 +157,22 @@ export function Canvas({
     // The self-check and the model answer are in the panel
     const practiceDone = canUsePanel && interview.mode === "solo" && !!live?.endedAt;
     useEffect(() => { if (practiceDone) setPanel("tools"); }, [practiceDone]);
+    // The question is chosen in the panel
+    const needsQuestion = canUsePanel && interview.mode === "company" && !track && !interview.cancelledAt && !interview.endedAt;
+    useEffect(() => { if (needsQuestion) setPanel("tools"); }, [needsQuestion]);
+
+    // The videos beside the room make it narrower than the window, so breakpoints of the window do not fit
+    const roomRef = useRef<HTMLDivElement>(null);
+    const [roomWidth, setRoomWidth] = useState<"phone" | "narrow" | "wide">("wide");
+    useLayoutEffect(() => {
+        const room = roomRef.current!;
+        const measure = () => setRoomWidth(room.clientWidth < 768 ? "phone" : room.clientWidth < 1280 ? "narrow" : "wide");
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(room);
+        return () => observer.disconnect();
+    }, []);
+    const stacked = roomWidth === "phone";
 
     useEffect(() => {
         const board = boardRef.current;
@@ -152,16 +211,15 @@ export function Canvas({
     const getTokenRef = useRef(getToken);
     getTokenRef.current = getToken;
 
-    const isLld = interview?.track === "LLD";
-    const [tab, setTab] = useState<(typeof LLD_TABS)[number]>("Brief");
-    // The server enforces both. A candidate sees nothing of the problem before the start
-    // and can only look after the end.
-    const isCandidate = interview?.role === "CANDIDATE";
-    const waiting = isCandidate && !interview.startedAt;
+    // For what follows the interview and not the screen
+    const isLld = track === "LLD";
+    // The server enforces this too. After the end a candidate can only look.
     const locked = isCandidate && (!!live?.endedAt
         || (!!interview.workLocksAt && Date.parse(interview.workLocksAt) <= Date.now()));
     const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
-    const callView = useCallView(!!interview, isCandidate && interview.mode === "company");
+    // With our own video nobody needs to share this window
+    const call = useRoomCall();
+    const callView = useCallView(!!interview, isCandidate && interview.mode === "company" && (!call.available || call.external));
     // A shared screen is always light
     const { resolvedTheme } = useTheme();
     const light = callView.on || resolvedTheme === "light";
@@ -182,12 +240,6 @@ export function Canvas({
         if (outdated) void refreshInterview();
     }, [outdated, refreshInterview]);
 
-    // An interview starts with the brief beside the board
-    const interviewTrack = interview?.track;
-    useEffect(() => {
-        if (interviewTrack) setViewMode("both");
-    }, [interviewTrack]);
-
     // Marks the Brief tab when a requirement appears while another tab is open
     const followUpsShown = interview?.followUps.length ?? 0;
     const [followUpsSeen, setFollowUpsSeen] = useState(0);
@@ -196,15 +248,14 @@ export function Canvas({
         if (briefOpen) setFollowUpsSeen(followUpsShown);
     }, [briefOpen, followUpsShown]);
 
-    const inInterview = !!interviewTrack;
+    const inInterview = !!interview;
     const [helpOpen, setHelpOpen] = useState(false);
     const showView = useRef((_: PanelView) => {});
     showView.current = (view) => {
         if (view === "Board") return setViewMode("canvas");
         if (view === "Split") return setViewMode("both");
-        // Ordinary rooms and system design have one document instead of tabs
-        if (isLld) setTab(view);
-        else if (view !== "Notes") return;
+        if (waiting || !tabs.includes(view)) return;
+        setTab(view);
         if (viewMode === "canvas") setViewMode("both");
     };
 
@@ -398,15 +449,29 @@ export function Canvas({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sequenceTarget]);
 
+    const panelOf = (name: TextTab) => ({
+        id: `panel-${name}`,
+        hidden: tab !== name,
+        className: "h-full",
+        ...(tabs.length > 1 && { role: "tabpanel", "aria-labelledby": `tab-${name}` }),
+    });
+
+    // In a company interview the question can change until the start, and a tab that has not heard of it would
+    // write the old brief back. `startedAt` comes in the same answer as `problemId`, so then it is the right one.
+    // Not `live`, which the socket tells first.
+    const briefInNotes = track === "HLD" && (interview?.mode === "solo" || interview?.startedAt) ? interview?.problemId ?? undefined : undefined;
+
     const problem = interview?.question ?? LLD_PROBLEMS.find((p) => p.id === interview?.problemId);
 
     return (
         // The editors that open over the board are added to #room, so they get its colors too
         <div
+            ref={roomRef}
             id="room"
+            data-width={roomWidth}
             data-theme={callView.on ? "light" : undefined}
             style={{ "--call-zoom": callView.on ? callView.size / 16 : undefined } as React.CSSProperties}
-            className="flex h-dvh w-screen flex-col overflow-hidden bg-board text-paper"
+            className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-board text-paper"
         >
             {callView.on && <PointerRing />}
             {live && interview && (
@@ -428,13 +493,14 @@ export function Canvas({
                     tools={canUsePanel ? { label: panelTitle(interview.mode), ...toggle("tools") } : undefined}
                 />
             )}
+            {canSwitch && <ScreenBar screen={screen} onScreen={switchScreen} />}
             {details && interview && !live?.endedAt && <RequirementStrip key={String(waiting)} followUps={interview.followUps} large={callView.on} />}
 
             <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
                 <RoomRail
                     view={viewMode}
                     onView={setViewMode}
-                    textLabel={isLld ? "Text" : "Notes"}
+                    textLabel={textName(tabs)}
                     onHelp={() => setHelpOpen(true)}
                     themed={!callView.on}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
@@ -443,32 +509,33 @@ export function Canvas({
                             roomId={roomId}
                             aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
                             bringsKey={interview?.mode !== "company" || canControl(interview.role)}
+                            offered={waiting || aiFits(track, screen)}
                             {...(isLld && { diagramText, codeText })}
                         />
                     </div>}
-                    // The meeting carries the voice
-                    talk={<div className={callView.on ? "hidden" : "contents"}>
-                        <button type="button" title="Toggle Room Chat" aria-pressed={panel === "chat"} onClick={toggle("chat").onToggle} className="rm-rail-item">
+                    talk={<>
+                        {/* People watching a shared screen should not read the chat */}
+                        {!callView.on && <button type="button" title="Toggle Room Chat" aria-pressed={panel === "chat"} onClick={toggle("chat").onToggle} className="rm-rail-item">
                             <MessageSquare />Chat{unread > 0 && <span className="rm-badge" aria-label={`${unread} new`}>{unread}</span>}
-                        </button>
-                        <VoiceChat roomId={roomId} socket={socket} userId={myUserInfo.userId} userName={myUserInfo.name} />
+                        </button>}
+                        <CallButton />
                         {!(live && interview) && <Timer />}
-                    </div>}
+                    </>}
                 />
 
                 {/* The text and the board. One above the other on a phone. */}
-                <div ref={workspaceRef} className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-                    {/* In an LLD interview the text is hidden, not removed, so the code keeps syncing. */}
-                    {(viewMode !== "canvas" || (isLld && !waiting)) && (
-                        <div
-                            style={{ "--text-width": `${splitRatio}%` } as React.CSSProperties}
-                            className={`min-h-0 min-w-0 shrink-0 overflow-hidden ${
-                                viewMode === "canvas" ? "hidden" : viewMode === "document" ? "h-full w-full" : "h-1/2 w-full border-b border-line md:h-full md:w-[var(--text-width)] md:border-b-0"}`}
-                        >
-                            {waiting ? <WaitingPanel /> : isLld ? (
-                                <div className="flex h-full flex-col">
-                                    <div role="tablist" aria-label="Interview" className="rm-bar">
-                                        {LLD_TABS.map((name, i) => (
+                <div ref={workspaceRef} className={`flex min-h-0 min-w-0 flex-1 ${stacked ? "flex-col" : "flex-row"}`}>
+                    {/* Hidden, not removed, and the same parts in every screen, so switching loses nothing */}
+                    <div
+                        style={{ width: viewMode === "both" && !stacked ? `${splitRatio}%` : "100%" }}
+                        className={`min-h-0 min-w-0 shrink-0 overflow-hidden ${
+                            viewMode === "canvas" ? "hidden" : viewMode === "both" && stacked ? "h-1/2 border-b border-line" : "h-full"}`}
+                    >
+                        {waiting ? <WaitingPanel /> : (
+                            <div className="flex h-full flex-col">
+                                {tabs.length > 1 && (
+                                    <div role="tablist" aria-label={track ? "Interview" : "Beside the board"} className="rm-bar">
+                                        {tabs.map((name, i) => (
                                             <button
                                                 key={name}
                                                 type="button"
@@ -479,43 +546,63 @@ export function Canvas({
                                                 tabIndex={tab === name ? 0 : -1}
                                                 onClick={() => setTab(name)}
                                                 onKeyDown={(e) => {
-                                                    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? LLD_TABS.length - 1 : 0;
+                                                    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? tabs.length - 1 : 0;
                                                     if (!step) return;
-                                                    const target = LLD_TABS[(i + step) % LLD_TABS.length]!;
+                                                    const target = tabs[(i + step) % tabs.length]!;
                                                     setTab(target);
                                                     document.getElementById(`tab-${target}`)?.focus();
                                                 }}
                                                 className="rm-tab !h-9"
                                             >
-                                                {name}
+                                                {tabLabel(name, !!track)}
                                                 {name === "Brief" && followUpsShown > followUpsSeen && (
                                                     <span className="bg-marigold px-1.5 py-0.5 text-xs text-board">New</span>
                                                 )}
                                             </button>
                                         ))}
                                     </div>
-                                    {/* The board listens on window for Ctrl+Z, Delete and Space */}
-                                    <div className="min-h-0 flex-1" onKeyDown={(e) => e.stopPropagation()}>
-                                        <div role="tabpanel" id="panel-Brief" aria-labelledby="tab-Brief" hidden={tab !== "Brief"} className="h-full">
-                                            <BriefPanel problem={problem} followUps={interview.followUps} />
-                                        </div>
-                                        <div role="tabpanel" id="panel-Notes" aria-labelledby="tab-Notes" hidden={tab !== "Notes"} className="h-full">
-                                            <DocumentEditor roomId={roomId} readOnly={locked} template={NOTE_HEADINGS} />
-                                        </div>
-                                        <div role="tabpanel" id="panel-Code" aria-labelledby="tab-Code" hidden={tab !== "Code"} className="h-full">
-                                            {/* A new copy on locking or unlocking shows exactly what the server has */}
+                                )}
+                                {/* The board listens on window for Ctrl+Z, Delete and Space */}
+                                <div className="min-h-0 flex-1" onKeyDown={(e) => e.stopPropagation()}>
+                                    <div {...panelOf("Brief")}>
+                                        {tabs.includes("Brief") && (track
+                                            ? <BriefPanel problem={problem} followUps={interview!.followUps} />
+                                            : <ProblemPanel
+                                                round={screen as Round}
+                                                problemId={choice.problemId}
+                                                onProblem={(problemId) => choose({ screen, problemId })}
+                                                onNotes={() => {
+                                                    setTab("Notes");
+                                                    // The button that was pressed is gone
+                                                    document.getElementById("tab-Notes")?.focus();
+                                                }}
+                                            />)}
+                                    </div>
+                                    <div {...panelOf("Notes")}>
+                                        {opened.notes && (
+                                            <DocumentEditor
+                                                key={roomId}
+                                                roomId={roomId}
+                                                problemId={briefInNotes}
+                                                readOnly={locked}
+                                                tabbed={tabs.length > 1}
+                                                template={isLldScreen ? NOTE_HEADINGS : undefined}
+                                            />
+                                        )}
+                                    </div>
+                                    <div {...panelOf("Code")}>
+                                        {/* A new copy on locking or unlocking shows exactly what the server has */}
+                                        {opened.code && (
                                             <CodeEditor key={String(locked)} readOnly={locked} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
-                                                outline={(language) => diagramToCode(drawerRef.current?.shapes() ?? [], language)} />
-                                        </div>
+                                                outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
+                                        )}
                                     </div>
                                 </div>
-                            ) : (
-                                <DocumentEditor roomId={roomId} problemId={interview?.problemId ?? undefined} readOnly={locked} />
-                            )}
-                        </div>
-                    )}
+                            </div>
+                        )}
+                    </div>
 
-                    {viewMode === "both" && (
+                    {viewMode === "both" && !stacked && (
                         <div
                             role="separator"
                             aria-orientation="vertical"
@@ -533,7 +620,7 @@ export function Canvas({
                                 if (e.key === "ArrowLeft") resizeSplit(splitRatio - 5);
                                 else if (e.key === "ArrowRight") resizeSplit(splitRatio + 5);
                             }}
-                            className="hidden w-[7px] shrink-0 cursor-col-resize touch-none select-none border-x border-line bg-board hover:bg-accent focus-visible:bg-accent focus-visible:outline-none active:bg-accent md:block"
+                            className="w-[7px] shrink-0 cursor-col-resize touch-none select-none border-x border-line bg-board hover:bg-accent focus-visible:bg-accent focus-visible:outline-none active:bg-accent"
                         />
                     )}
 
@@ -617,7 +704,7 @@ export function Canvas({
                 <InterviewerPanel roomId={roomId} status={panelStatus} live={live} open={panel === "tools"} onClose={closePanel} {...(isLld && { diagramText, codeText })} />
                 <NoticeArea />
             </div>
-            {helpOpen && <ShortcutHelp interview={inInterview} onClose={() => setHelpOpen(false)} />}
+            {helpOpen && <ShortcutHelp interview={inInterview} panels={viewKeys(waiting ? [] : tabs).map(({ view, key }) => [view === "Board" || view === "Split" ? view : tabLabel(view, !!track), key])} onClose={() => setHelpOpen(false)} />}
         </div>
     );
 }

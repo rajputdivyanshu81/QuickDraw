@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
-import { TOOL_KEYS, VIEWS } from "@/lib/shortcuts";
+import { TOOL_KEYS } from "@/lib/shortcuts";
 
 function Keys({ title, rows }: { title: string; rows: [string, string][] }) {
     return (
@@ -19,7 +19,12 @@ function Keys({ title, rows }: { title: string; rows: [string, string][] }) {
     );
 }
 
-export function ShortcutHelp({ interview, onClose }: { interview: boolean; onClose: () => void }) {
+export function ShortcutHelp({ interview, panels, onClose }: {
+    interview: boolean;
+    /** What each panel is called here, and its keys. */
+    panels: [string, string][];
+    onClose: () => void;
+}) {
     // The native dialog traps focus and closes on Escape
     const dialog = useRef<HTMLDialogElement>(null);
     useEffect(() => { dialog.current?.showModal(); }, []);
@@ -44,7 +49,7 @@ export function ShortcutHelp({ interview, onClose }: { interview: boolean; onClo
                             ["Show everything", "Shift+1"], ["Undo", "Ctrl+Z"], ["Redo", "Ctrl+Y"], ["Move the board", "Space + drag"],
                             [interview ? "Back to Select" : "Reset the view", "Esc"], ["This list", "?"],
                         ]} />
-                        <Keys title="Panels" rows={VIEWS.filter((v) => interview || (v !== "Brief" && v !== "Code")).map((v) => [v, `Alt+${VIEWS.indexOf(v) + 1}`])} />
+                        <Keys title="Panels" rows={panels} />
                     </div>
                 </div>
             </div>

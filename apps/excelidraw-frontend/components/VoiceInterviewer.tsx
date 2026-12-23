@@ -25,6 +25,11 @@ interface VoiceInterviewerProps {
    * Leave it out in solo rooms. The server checks this too.
    */
   aiAvailable?: boolean;
+  /**
+   * false where the AI would talk about something else. It only takes the button away:
+   * a call that is running or starting stays until someone ends it.
+   */
+  offered?: boolean;
   /** Whether this person's own AI key runs the call. False for the candidate in a company interview. */
   bringsKey?: boolean;
   /** The class diagram as text. Sent to the AI while the call is open. */
@@ -40,7 +45,7 @@ export function VoiceInterviewer(props: VoiceInterviewerProps) {
 }
 
 /** A button in the rail, and the call itself in a small panel beside it. */
-function Interviewer({ roomId, aiAvailable, bringsKey = true, diagramText, codeText }: VoiceInterviewerProps) {
+function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, diagramText, codeText }: VoiceInterviewerProps) {
   const [token, setToken] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -82,6 +87,7 @@ function Interviewer({ roomId, aiAvailable, bringsKey = true, diagramText, codeT
 
   const hasWorkspace = diagramText !== undefined || codeText !== undefined;
   const inCall = token !== null && url !== null;
+  if (!offered && !inCall && !isConnecting && !error) return null;
 
   return (
     <>
@@ -112,7 +118,7 @@ function Interviewer({ roomId, aiAvailable, bringsKey = true, diagramText, codeT
       )}
 
       {inCall && (
-        <div hidden={!showUI} className="rm-float fixed bottom-4 left-3 z-[62] w-80 p-4 md:left-[77px]">
+        <div hidden={!showUI} className="rm-float absolute bottom-4 left-3 z-[62] w-80 p-4 md:left-[77px]">
           <LiveKitRoom
             serverUrl={url}
             token={token}

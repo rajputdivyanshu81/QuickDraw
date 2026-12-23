@@ -148,3 +148,30 @@ it('candidate in a company interview: joins without a key and never sends theirs
     expect(inCall()).toBe(true);
     expect(keyMessages()).toEqual([]);
 });
+
+it('not offered on this screen: no button, but it comes back', async () => {
+    await show({ offered: false });
+    expect(box.innerHTML).toBe('');
+    await show({ offered: true });
+    expect(box.querySelector('button')).not.toBe(null);
+});
+
+it('not offered on this screen: a running call goes on and can still be opened', async () => {
+    await show();
+    await start();
+    const call = box.querySelector('[data-testid=call]');
+    await show({ offered: false });
+    expect(box.querySelector('[data-testid=call]')).toBe(call);
+    expect(box.querySelector('button')).not.toBe(null);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('not offered on this screen: a call that is starting still starts', async () => {
+    let answer = (_: unknown) => { };
+    fetchMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await show();
+    await start();
+    await show({ offered: false });
+    await act(async () => answer({ ok: true, json: async () => ({ token: 't', url: 'wss://x' }) }));
+    expect(inCall()).toBe(true);
+});

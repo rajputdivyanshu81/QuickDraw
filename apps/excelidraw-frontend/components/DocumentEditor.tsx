@@ -4,7 +4,6 @@ import { useAuth } from "@clerk/nextjs";
 import axios from "axios";
 import { HTTP_BACKEND } from "@/config";
 import { ChevronDown, Code, List, ListOrdered, SquareCode } from "lucide-react";
-import { useSearchParams } from "next/navigation";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
 import { sanitizeNotes } from "@/lib/sanitize-notes";
 import { Popover } from "./Popover";
@@ -16,10 +15,19 @@ const STYLES = [
     { tag: "h3", name: "Heading 3", look: "!text-[15px] !font-bold" },
 ];
 
-export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = false, template }: {
+const EMPTY = "<div><br></div>";
+const POLL_MS = 2500;
+
+export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = false, template }: {
     roomId: string;
+    /**
+     * The system design problem of an interview. Its brief is put at the top of the notes, for everyone.
+     * Pass it only while it cannot change: a tab with an old one would write the old brief back.
+     */
     problemId?: string;
     readOnly?: boolean;
+    /** Shown under a tab, which already says "Notes". */
+    tabbed?: boolean;
     /** Headings the button in the bar adds. Leave out to hide it. */
     template?: readonly string[];
 }) {
@@ -30,10 +38,15 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
     const [saved, setSaved] = useState(false);
     const editorRef = useRef<HTMLDivElement>(null);
     const lastPushedContent = useRef("");
+    /** Typed here and not saved yet. Nothing from the server may replace it. */
     const isLocalChange = useRef(false);
+    /** Goes up with every change here, so an answer that was asked for before it is thrown away. */
+    const edits = useRef(0);
+    const newest = useRef("");
+    // Typing before the notes arrive would replace what is saved
+    const [loaded, setLoaded] = useState(false);
+    const editable = loaded && !readOnly;
 
-    const searchParams = useSearchParams();
-    const problemId = roomProblemId ?? searchParams.get("problemId");
     const problem = problemId ? SYSTEM_DESIGN_PROBLEMS.find(p => p.id === problemId) : null;
 
     const getSpecCardHTML = () => {
@@ -48,70 +61,38 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
             + "</div>";
     };
 
-    // Initial fetch
-    useEffect(() => {
-        let mounted = true;
-        const fetchDoc = async () => {
-            try {
-                const token = await getToken();
-                if (!token) return;
-                
-                const res = await axios.get(`${HTTP_BACKEND}/document/${roomId}`, {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
-                if (mounted) {
-                    let htmlContent = res.data.document || "<div><br></div>";
-                    if (problem && !htmlContent.includes('contenteditable="false"')) {
-                        htmlContent = getSpecCardHTML() + "<div>// Write your system design notes or API designs here...<br></div>" + (htmlContent === "<div><br></div>" ? "" : htmlContent);
-                        // Sync back to database immediately
-                        if (!readOnly) axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: htmlContent }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.error(e));
-                    }
-                    setContent(htmlContent);
-                    lastPushedContent.current = htmlContent;
-                    if (editorRef.current && editorRef.current.innerHTML !== htmlContent) {
-                        editorRef.current.innerHTML = sanitizeNotes(htmlContent);
-                    }
-                }
-            } catch (e) {
-                console.error("Failed to fetch document", e);
-            }
-        };
-        fetchDoc();
-        return () => { mounted = false; };
-    }, [roomId, getToken, problem]);
+    const pull = useRef(async () => {});
+    pull.current = async () => {
+        if (isLocalChange.current) return;
+        const asked = edits.current;
+        try {
+            const token = await getToken();
+            if (!token) return;
+            const headers = { Authorization: `Bearer ${token}` };
+            const res = await axios.get(`${HTTP_BACKEND}/document/${roomId}`, { headers });
+            if (asked !== edits.current || !editorRef.current) return;
 
-    // Polling
-    useEffect(() => {
-        const interval = setInterval(async () => {
-            if (isLocalChange.current) return;
-            
-            try {
-                const token = await getToken();
-                if (!token) return;
-
-                const res = await axios.get(`${HTTP_BACKEND}/document/${roomId}`, {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
-                
-                let remoteContent = res.data.document || "<div><br></div>";
-                if (problem && !remoteContent.includes('contenteditable="false"')) {
-                    remoteContent = getSpecCardHTML() + "<div>// Write your system design notes or API designs here...<br></div>" + (remoteContent === "<div><br></div>" ? "" : remoteContent);
-                    // Sync back to database immediately
-                    if (!readOnly) axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: remoteContent }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.error(e));
-                }
-                if (remoteContent !== content && remoteContent !== lastPushedContent.current) {
-                    setContent(remoteContent);
-                    lastPushedContent.current = remoteContent;
-                    if (editorRef.current) {
-                        editorRef.current.innerHTML = sanitizeNotes(remoteContent);
-                    }
-                }
-            } catch (e) {
-                console.error("Failed to poll document", e);
+            let html: string = res.data.document || EMPTY;
+            if (problem && !html.includes('contenteditable="false"')) {
+                html = getSpecCardHTML() + "<div>// Write your system design notes or API designs here...<br></div>" + (html === EMPTY ? "" : html);
+                // Sync back to database immediately
+                if (!readOnly) axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: html }, { headers }).catch(e => console.error(e));
             }
-        }, 2500);
-        return () => clearInterval(interval);
-    }, [roomId, getToken, content]);
+            setLoaded(true);
+            if (html === newest.current || html === lastPushedContent.current) return;
+            newest.current = html;
+            lastPushedContent.current = html;
+            setContent(html);
+            editorRef.current.innerHTML = sanitizeNotes(html);
+        } catch (e) {
+            console.error("Failed to load the notes", e);
+        }
+    };
+    useEffect(() => {
+        void pull.current();
+        const timer = setInterval(() => void pull.current(), POLL_MS);
+        return () => clearInterval(timer);
+    }, [roomId, problemId]);
 
     // Debounced save
     useEffect(() => {
@@ -129,7 +110,8 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
                     headers: { Authorization: `Bearer ${token}` }
                 });
                 lastPushedContent.current = content;
-                isLocalChange.current = false;
+                // Something typed while this was on its way is saved next
+                if (newest.current === content) isLocalChange.current = false;
                 setSaveFailed(false);
                 setSaved(true);
             } catch (e) {
@@ -145,7 +127,9 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
 
     const handleInput = () => {
         if (editorRef.current) {
-            setContent(editorRef.current.innerHTML);
+            edits.current++;
+            newest.current = editorRef.current.innerHTML;
+            setContent(newest.current);
             isLocalChange.current = true;
         }
     };
@@ -214,13 +198,13 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
     return (
         <div className="flex h-full w-full flex-col">
             {/* Pressing a button must not take the selection out of the notes */}
-            <div onMouseDown={(e) => e.preventDefault()} onClickCapture={selectNotes} className={`rm-bar ${template ? "!border-rule" : ""}`}>
-                {!template && <h2 className="rm-title px-2">Notes</h2>}
-                {!readOnly && (
+            <div onMouseDown={(e) => e.preventDefault()} onClickCapture={selectNotes} className={`rm-bar ${tabbed ? "!border-rule" : ""}`}>
+                {!tabbed && <h2 className="rm-title px-2">Notes</h2>}
+                {editable && (
                     <>
                         {template
                             ? <button type="button" onClick={addTemplate} title={template.join(", ")} className="rm-icon px-2.5">Add headings</button>
-                            : <span className="rm-sep" />}
+                            : !tabbed && <span className="rm-sep" />}
                         <Popover title="Text style" className="rm-icon px-2.5" panelClassName="rm-menu w-44" button={<>Style<ChevronDown className="!h-4 !w-4" /></>}>
                             {(close) => STYLES.map(({ tag, name, look }) => (
                                 <button key={tag} type="button" onClick={() => { formatBlock(tag); close(); }} className={look}>{name}</button>
@@ -242,7 +226,8 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
                 role="textbox"
                 aria-multiline="true"
                 aria-label="Notes"
-                contentEditable={!readOnly}
+                contentEditable={editable}
+                aria-busy={!loaded}
                 suppressContentEditableWarning
                 onInput={handleInput}
                 className="notes min-h-0 w-full flex-1 overflow-y-auto px-6 pb-20 pt-5 text-base outline-none [contain:paint]"

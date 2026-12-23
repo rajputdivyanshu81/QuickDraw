@@ -135,7 +135,7 @@
   .rm-ink { display: grid; place-items: center; height: 34px; }
   .rm-ink > span { width: 20px; height: 20px; }
 
-  /* Docked at the right edge. On narrow screens it lies over the board. */
+  /* Docked at the right edge. In a narrow room it lies over the board. */
   .rm-panel {
     display: flex; flex-direction: column; flex-shrink: 0; width: 344px; min-height: 0;
     border-left: 1px solid var(--line); background: var(--board); color: var(--paper);
@@ -158,9 +158,8 @@
     background: var(--paper); color: var(--board);
   }
 
-  @media (max-width: 1279px) {
-    .rm-panel { position: absolute; inset: 0 0 0 auto; z-index: 61; width: min(344px, 100%); box-shadow: -5px 0 0 var(--slab); }
-  }
+  /* Canvas measures the room, because the videos beside it make it narrower than the window */
+  :where(#room:is([data-width="phone"], [data-width="narrow"])) .rm-panel { position: absolute; inset: 0 0 0 auto; z-index: 61; width: min(344px, 100%); box-shadow: -5px 0 0 var(--slab); }
   @media (max-width: 767px) {
     .rm-rail { flex-direction: row; width: 100%; height: 55px; padding: 0 6px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
     .rm-rail hr { width: 1px; height: 28px; margin: 0 4px; border: 0; border-left: 1px solid var(--rule); }

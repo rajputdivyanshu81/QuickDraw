@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { TOOL_KEYS, shortcutFor } from "./shortcuts";
+import { TOOL_KEYS, shortcutFor, viewKeys } from "./shortcuts";
 
 const press = (key: string, more: object = {}, typing = false) =>
     shortcutFor({ key, code: "", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...more }, typing);
@@ -42,4 +42,12 @@ it("only switches panels while someone is typing", () => {
     expect(press("6", { code: "Digit6", altKey: true })).toBeNull();
     // AltGr types characters on many keyboards
     expect(press("3", { code: "Digit3", altKey: true, ctrlKey: true }, true)).toBeNull();
+});
+
+it("lists only the panel keys that do something, and each does what the list says", () => {
+    expect(viewKeys(["Notes"]).map((v) => v.key)).toEqual(["Alt+2", "Alt+4", "Alt+5"]);
+    expect(viewKeys(["Brief", "Notes", "Code"])).toHaveLength(5);
+    for (const { view, key } of viewKeys(["Brief", "Notes", "Code"])) {
+        expect(press("", { code: `Digit${key.at(-1)}`, altKey: true })).toEqual({ view });
+    }
 });
