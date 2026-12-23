@@ -10,6 +10,8 @@
   color-scheme: dark;
   --board: #0e2a2f;
   --board-raised: #1a3f46;
+  --card: #14343a;
+  --field: #0a2125;
   --line: #5e807f;
   --rule: #2b525a;
   --paper: #e6ede4;
@@ -30,6 +32,8 @@
   color-scheme: light;
   --board: #e6ede4;
   --board-raised: #d6e0d6;
+  --card: #f1f5ef;
+  --field: #ffffff;
   --line: #6c8683;
   --rule: #b7c7bc;
   --paper: #0e2a2f;

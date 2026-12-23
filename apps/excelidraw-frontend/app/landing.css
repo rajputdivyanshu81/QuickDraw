@@ -43,8 +43,9 @@ html:not([data-theme="light"]) .qd[data-grade="theme"], html:not([data-theme="li
 .qd h1, .qd h2 { font-stretch: 122%; font-weight: 680; letter-spacing: -.03em; }
 .qd h2 { font-size: clamp(30px, 4.2vw, 64px); }
 .qd p { text-wrap: pretty; }
-.qd a { color: inherit; text-underline-offset: 4px; }
-.qd button { font: inherit; color: inherit; cursor: pointer; }
+/* :where() keeps these weaker than any class, so the order the stylesheets load in does not matter. */
+:where(.qd) a { color: inherit; text-underline-offset: 4px; }
+:where(.qd) button { font: inherit; color: inherit; cursor: pointer; }
 .qd button:disabled { cursor: not-allowed; opacity: .55; }
 .qd :focus-visible { outline: 3px solid var(--marigold); outline-offset: 2px; }
 .qd section[id] { scroll-margin-top: calc(var(--nav) + 8px); }
@@ -172,7 +173,7 @@ html:not([data-theme="light"]) .qd[data-grade="theme"], html:not([data-theme="li
 .qd-drawboard-paper { position: relative; background-image: radial-gradient(rgb(14 42 47 / .22) 1.2px, transparent 1.4px); background-size: 20px 20px; }
 .qd-drawboard-paper svg { display: block; width: 100%; height: min(36svh, 22vw); min-height: 200px; padding: 12px; }
 .qd-drawboard-paper:not([data-play]) :is(.qd-ink, .qd-note) { animation-play-state: paused; }
-.qd-drawboard-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.qd-drawboard-canvas { position: absolute; inset: 0; pointer-events: none; }
 .qd-drawboard-canvas.is-drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
 .qd-drawboard-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 6px 14px 6px 6px; border-top: 1px solid #0e2a2f; font-weight: 600; }
 .qd-toolbar { display: flex; align-items: center; gap: 2px; }
@@ -213,6 +214,7 @@ html[data-theme="light"] .qd-steps li[data-tone="chalk"] { background: #0e2a2f; 
   background-image: linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to right, var(--line) 1px, transparent 1px);
   background-size: 50px 100%, 10px 50%; background-repeat: repeat-x;
 }
+.qd-ticks-up { background-position: left bottom; border-bottom: 1px solid var(--line); transform-origin: left; }
 
 @media (prefers-reduced-motion: no-preference) {
   .qd-pair:not([data-play]) .qd-typed { visibility: hidden; }
@@ -222,12 +224,14 @@ html[data-theme="light"] .qd-steps li[data-tone="chalk"] { background: #0e2a2f; 
   .qd-flow { animation: qd-flow 2.8s linear infinite; }
   .qd-steps:not([data-play]) li { transform: scaleY(0); }
   .qd-steps[data-play] li { animation: qd-step .42s cubic-bezier(.2, .7, .1, 1) var(--from) backwards; }
+  .qd-ticks-up { animation: qd-rule .7s cubic-bezier(.2, .7, .1, 1) backwards; }
 }
 @keyframes qd-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 @keyframes qd-caret { from { left: 0; opacity: 1; } to { opacity: 1; } }
 @keyframes qd-wait { from, to { opacity: 0; } }
 @keyframes qd-flow { from { offset-distance: 0%; } to { offset-distance: 100%; } }
 @keyframes qd-step { from { transform: scaleY(0); } }
+@keyframes qd-rule { from { transform: scaleX(0); } }
 
 /* Practice */
 .qd-practice { font-size: 16px; }

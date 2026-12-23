@@ -41,18 +41,20 @@ const CLERK_LOOK = {
   variables: {
     colorPrimary: "var(--vermilion)",
     colorPrimaryForeground: "var(--on-accent)",
-    colorBackground: "var(--board)",
+    colorBackground: "var(--card)",
     colorForeground: "var(--paper)",
-    colorMuted: "var(--board-raised)",
     colorMutedForeground: "var(--muted)",
     colorNeutral: "var(--paper)",
-    colorInput: "var(--board-raised)",
+    colorInput: "var(--field)",
     colorInputForeground: "var(--paper)",
-    colorBorder: "var(--line)",
     colorRing: "var(--marigold)",
     colorDanger: "var(--warn)",
     borderRadius: "0",
     fontFamily: "var(--font-archivo), system-ui, sans-serif",
+  },
+  elements: {
+    cardBox: { border: "1px solid var(--line)", boxShadow: "none" },
+    footerActionLink: { color: "var(--ink-red)" },
   },
 };
 
