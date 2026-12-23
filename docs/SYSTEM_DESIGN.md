@@ -26,3 +26,14 @@ QuickDraw follows a **Distributed Event-Sourced** architecture. The system is de
 - **JWT Handshake**: Every WebSocket connection is authenticated using a Clerk JWT.
 - **Room Isolation**: Logic in `ws-backend` ensures users only receive messages for rooms they have joined.
 - **Data Integrity**: Schemas enforce relationships between Users, Rooms, and Shapes.
+
+## Shared Code Events
+
+See ADR 010. Binary Yjs data is sent as base64.
+
+| Event | From browser | From server |
+|---|---|---|
+| `code_sync` | `stateVector`: what this tab already has | `update`: what it lacks, `stateVector`: what the server has, `awareness`: other cursors |
+| `code_update` | `update`: new edits | The same, to everyone else in the room |
+| `code_awareness` | `update`: this tab's cursor and name | The same, to everyone else; also sent when someone leaves |
+| `code_error` | | `reason`: `unavailable` (sync again), `invalid` or `too_large` (edit refused) |

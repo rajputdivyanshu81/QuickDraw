@@ -23,6 +23,25 @@ const roomKey = z
 const shapeId = z.string().regex(/^[A-Za-z0-9-]{1,64}$/);
 const userKey = z.string().min(1).max(200);
 
+/** Largest code document a room may store, and so the largest single update. */
+export const MAX_CODE_BYTES = 1024 * 1024;
+const MAX_STATE_VECTOR_BYTES = 64 * 1024;
+const MAX_AWARENESS_BYTES = 4 * 1024;
+
+/** Base64 holding at most maxBytes. The length is checked first, so huge strings are never scanned. */
+const base64 = (maxBytes: number) =>
+    z.string().superRefine((value, ctx) => {
+        const maxLength = Math.ceil(maxBytes / 3) * 4;
+        const fail = (message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+        if (value.length > maxLength) return fail("too_large");
+        const padding = value.indexOf("=");
+        const valid = value.length > 0
+            && value.length % 4 === 0
+            && !/[^A-Za-z0-9+/=]/.test(value)
+            && (padding === -1 || /^={1,2}$/.test(value.slice(padding)));
+        if (!valid) fail("invalid");
+    });
+
 /**
  * Every message a browser may send over the WebSocket. Shapes and voice signals
  * keep fields not listed here, so new shape types are not silently cut down.
@@ -58,7 +77,11 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
         roomId: roomKey,
         x: z.number(),
         y: z.number()
-    })
+    }),
+    // Shared code editor. The payloads are Yjs binary formats; the server decodes and checks them.
+    z.object({ type: z.literal("code_sync"), roomId: roomKey, stateVector: base64(MAX_STATE_VECTOR_BYTES) }),
+    z.object({ type: z.literal("code_update"), roomId: roomKey, update: base64(MAX_CODE_BYTES) }),
+    z.object({ type: z.literal("code_awareness"), roomId: roomKey, update: base64(MAX_AWARENESS_BYTES) })
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;

@@ -3,6 +3,7 @@ import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
+import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
 export const wss = new WebSocketServer({ port });
@@ -20,6 +21,22 @@ interface User {
 }
 
 const users: User[] = [];
+
+const codeRooms = new CodeRooms(prismaClient);
+
+let stopping: Promise<void> | undefined;
+/** Disconnects everyone and saves code that is still only in memory. */
+export function shutdown(): Promise<void> {
+  stopping ??= (async () => {
+    wss.close();
+    for (const client of wss.clients) client.close(1001);
+    await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);
+  })();
+  return stopping;
+}
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => void shutdown().finally(() => process.exit(0)));
+}
 
 /** Sends to everyone in the room. Each client gets back the room key it joined with. */
 function broadcast(roomId: number, payload: Record<string, unknown>, except?: WebSocket) {
@@ -70,6 +87,9 @@ wss.on('connection', async function connection(ws, request) {
   }
   const queryParams = new URLSearchParams(url.split('?')[1]);
   const token = queryParams.get('token') || "";
+  // Without a listener, one malformed frame would take down the whole server
+  ws.on('error', error => console.warn("WebSocket error:", error.message));
+
   // 1. Immediately register the message handler so we don't lose the initial 'join_room' message
   const messageQueue: any[] = [];
   let isReady = false;
@@ -163,6 +183,7 @@ wss.on('connection', async function connection(ws, request) {
     });
 
     ws.on('close', () => {
+      codeRooms.leave(ws); // before the lookup below, which does not find older tabs
       const index = users.findIndex(u => u.ws === ws);
       if (index !== -1) {
         const user = users[index];
@@ -207,6 +228,11 @@ wss.on('connection', async function connection(ws, request) {
       const result = ClientMessageSchema.safeParse(parsedData);
       if (!result.success) {
         console.warn("Ignored invalid WS message from", userId, result.error.issues[0]?.path.join("."));
+        // Edits that build on a refused one would be lost too, so the editor has to know
+        if (parsedData?.type === "code_update" && typeof parsedData.roomId === "string") {
+          const reason = result.error.issues.some(i => i.message === "too_large") ? "too_large" : "invalid";
+          ws.send(JSON.stringify({ type: "code_error", roomId: parsedData.roomId, reason }));
+        }
         return;
       }
       await processMessage(result.data);
@@ -229,6 +255,7 @@ wss.on('connection', async function connection(ws, request) {
 
     if (event.type === "leave_room") {
       joined.delete(event.roomId);
+      codeRooms.leave(ws, event.roomId);
       const user = users.find(u => u.ws === ws);
       user?.rooms.forEach((key, id) => {
         if (key === event.roomId) user.rooms.delete(id);
@@ -308,6 +335,20 @@ wss.on('connection', async function connection(ws, request) {
 
       case "laser_pointer":
         broadcast(roomId, { type: "laser_pointer", userId, name, x: event.x, y: event.y }, ws);
+        return;
+
+      case "code_sync":
+        // The tab may have closed or left while access was being checked
+        if (ws.readyState !== WebSocket.OPEN || !joined.has(event.roomId)) return;
+        await codeRooms.sync(ws, roomId, event.roomId, event.stateVector);
+        return;
+
+      case "code_update":
+        codeRooms.update(ws, roomId, event.roomId, event.update);
+        return;
+
+      case "code_awareness":
+        codeRooms.awareness(ws, roomId, event.update);
         return;
     }
   }
