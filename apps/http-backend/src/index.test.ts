@@ -144,3 +144,16 @@ it('puts class diagrams and arrows on slides', async () => {
     expect(slide).toContain('tailEnd type="triangle"');
     expect(slide).not.toContain('NaN');
 });
+
+it('says the server is not ready, not that the login is wrong, when the database is down', async () => {
+    const ask = (user: string) => fetch(`${base}/document/1`, { headers: { authorization: user } });
+    db.user.upsert.mockRejectedValueOnce(new Error('Invalid prisma invocation: secret-host'));
+    const down = await ask('waking-user');
+    expect(down.status).toBe(503);
+    expect(await down.text()).not.toContain('secret-host');
+    expect((await ask('waking-user')).status).not.toBe(503);
+
+    const wrong = await ask('');
+    expect(wrong.status).toBe(403);
+    expect(await wrong.json()).toEqual({ message: 'Unauthorized' });
+});

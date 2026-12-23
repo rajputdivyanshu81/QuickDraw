@@ -11,6 +11,7 @@ import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
 import { answerNotesFor } from './lld-answers.js';
+import { groqModel } from "./groq.js";
 import { createReviewRouter } from './review-routes.js';
 
 dotenv.config();
@@ -222,7 +223,7 @@ GUARDRAILS:
                 },
                 body: JSON.stringify({
                     messages: [systemPrompt, ...messages],
-                    model: "llama-3.3-70b-versatile"
+                    ...groqModel()
                 }),
                 signal: controller.signal
             });

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { groqModel } from './groq.js';
 
 export const REVIEW_CATEGORIES = [
     'requirements', 'classDesign', 'relationships', 'solidPatterns', 'codeQuality', 'extensibility'
@@ -11,7 +12,6 @@ export const MAX_CODE_CHARS = 30_000;
 export const MAX_NOTES_CHARS = 6_000;
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
 const TIMEOUT_MS = 30_000;
 const MAX_ATTEMPTS = 2;
 
@@ -181,7 +181,7 @@ async function askGroq(messages: { role: string; content: string }[]): Promise<s
         const response = await fetch(GROQ_URL, {
             method: 'POST',
             headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: GROQ_MODEL, messages, temperature: 0.2, response_format: { type: 'json_object' } }),
+            body: JSON.stringify({ ...groqModel(), messages, temperature: 0.2, response_format: { type: 'json_object' } }),
             signal: AbortSignal.timeout(TIMEOUT_MS)
         });
         // Groq answers 400 with this code when the model's own output was not JSON

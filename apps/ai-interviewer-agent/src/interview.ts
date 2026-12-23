@@ -65,6 +65,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   console.log(`Starting AI ${info.track} interview for ${participant.identity}`);
 
   const { instructions, greeting } = promptFor(info.track, info.problemId);
+  const model = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
   const options = {
     instructions,
     stt: new deepgram.STT({ apiKey: process.env.DEEPGRAM_API_KEY }),
@@ -72,7 +73,9 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     llm: new openai.LLM({
       baseURL: 'https://api.groq.com/openai/v1',
       apiKey: process.env.GROQ_API_KEY,
-      model: 'llama-3.1-8b-instant',
+      model,
+      // These models think before answering, and here every pause is heard. Others refuse the option.
+      ...(model.startsWith('openai/gpt-oss') && { reasoningEffort: 'low' as const }),
     }),
   };
   const isLld = info.track === 'LLD';

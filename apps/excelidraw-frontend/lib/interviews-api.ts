@@ -105,6 +105,7 @@ const FALLBACKS: Record<number, string> = {
     410: "This invite link is not valid. It may have expired or been used.",
     429: "Too many attempts. Wait a minute and try again.",
     502: "QuickDraw isn't responding right now. Try again in a moment.",
+    503: "QuickDraw is starting up. Try again in a moment.",
 };
 const SERVER_MESSAGE_IS_CLEARER = new Set([400, 403, 409, 410, 429, 502]);
 
