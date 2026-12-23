@@ -11,10 +11,10 @@ export default function Footer() {
 
     return (
         <footer>
-            <div className="qd-closing">
+            <div className="qd-closing" data-grade="red">
                 <h2>The board is empty. Your move.</h2>
                 <div>
-                    <button type="button" className="qd-btn qd-btn-dark" disabled={isCreating} onClick={() => createRoom()}>
+                    <button type="button" className="qd-btn" disabled={isCreating} onClick={() => createRoom()}>
                         {isCreating ? "Creating…" : "Create a room"}
                     </button>
                     <a href={CALL_URL} {...external}>Schedule a call</a>

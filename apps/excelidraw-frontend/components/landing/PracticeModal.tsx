@@ -32,6 +32,7 @@ export default function PracticeModal({ onClose }: { onClose: () => void }) {
         <dialog
             ref={dialogRef}
             className="qd-modal"
+            data-grade="theme"
             aria-labelledby="modal-title"
             onCancel={(e) => { e.preventDefault(); onClose(); }}
             onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}

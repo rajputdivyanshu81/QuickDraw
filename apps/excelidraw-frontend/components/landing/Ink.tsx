@@ -1,8 +1,8 @@
 /** A stroke that draws itself. `at` is the delay in seconds. */
-export function Ink({ d, at = 0, tone = "violet", width = 2.5 }: {
+export function Ink({ d, at = 0, tone = "teal", width = 2.5 }: {
     d: string;
     at?: number;
-    tone?: "violet" | "orange" | "paper";
+    tone?: "teal" | "red" | "paper";
     width?: number;
 }) {
     return (
@@ -22,7 +22,7 @@ export function Note({ x, y, children, at = 0, tone = "paper", size = 18, anchor
     y: number;
     children: React.ReactNode;
     at?: number;
-    tone?: "violet" | "orange" | "paper";
+    tone?: "teal" | "red" | "paper";
     size?: number;
     anchor?: "start" | "middle" | "end";
 }) {

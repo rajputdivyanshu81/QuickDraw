@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { AIHelp } from "@/components/AIHelp";
-import { Geist, Geist_Mono, Inter, Shantell_Sans } from "next/font/google";
+import { Archivo, Geist, Geist_Mono, Inter, Martian_Mono, Shantell_Sans } from "next/font/google";
 import "./globals.css";
 import { ClerkProvider } from '@clerk/nextjs'
+import { ThemeProvider } from 'next-themes';
 import { PageAnalytics } from '@/components/PageAnalytics';
 
 const geistSans = Geist({
@@ -25,6 +26,17 @@ const shantell = Shantell_Sans({
   subsets: ["latin"],
 });
 
+const archivo = Archivo({
+  variable: "--font-archivo",
+  subsets: ["latin"],
+  axes: ["wdth"],
+});
+
+const martian = Martian_Mono({
+  variable: "--font-martian",
+  subsets: ["latin"],
+});
+
 export const metadata: Metadata = {
   title: "QuickDraw: a shared whiteboard, ready for system design interviews",
   description: "Sketch anything together on a free shared whiteboard with voice, chat and notes. Practise HLD and LLD, or interview candidates live.",
@@ -39,10 +51,13 @@ export default function RootLayout({
     <ClerkProvider>
       <html lang="en" suppressHydrationWarning>
         <body
-          className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} ${shantell.variable} antialiased`}
+          className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} ${shantell.variable} ${archivo.variable} ${martian.variable} antialiased`}
         >
-          <AIHelp />
-          {children}
+          {/* Rooms are always dark, so the theme only sets an attribute that .qd pages read. */}
+          <ThemeProvider attribute="data-theme" defaultTheme="dark" enableSystem={false} enableColorScheme={false}>
+            <AIHelp />
+            {children}
+          </ThemeProvider>
           <PageAnalytics />
         </body>
       </html>
