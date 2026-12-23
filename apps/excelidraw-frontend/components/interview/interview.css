@@ -72,7 +72,7 @@
 .iv-scores > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 5px 0; max-width: 520px; }
 .iv-scores dd { display: inline-flex; align-items: center; gap: 10px; min-width: 210px; color: var(--iv-muted); font-size: 15px; }
 .iv-pips { display: inline-flex; gap: 4px; }
-.iv-pips i { width: 14px; height: 14px; border: 2px solid var(--iv-edge); border-radius: 50%; }
+.iv-pips i { width: 14px; height: 14px; print-color-adjust: exact; border: 2px solid var(--iv-edge); border-radius: 50%; }
 .iv-pips i.is-on { background: var(--iv-accent); border-color: var(--iv-accent); }
 .iv-sharing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 16px; font-size: 15px; }
 .iv-sharing .iv-alert { flex-basis: 100%; margin: 0; }
