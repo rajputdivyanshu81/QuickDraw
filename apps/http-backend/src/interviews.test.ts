@@ -6,8 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AiReviewSchema } from '@repo/common/interview';
 
 const db = vi.hoisted(() => {
-    const names = ['user', 'room', 'interview', 'interviewReview', 'interviewNote', 'roomInvite', 'roomMember'];
-    const methods = ['findUnique', 'findFirst', 'findMany', 'create', 'update', 'updateMany', 'upsert', 'deleteMany'];
+    const names = ['user', 'room', 'interview', 'interviewReview', 'interviewNote', 'roomInvite', 'roomMember', 'interviewQuestion', 'codeDocument'];
+    const methods = ['findUnique', 'findFirst', 'findMany', 'create', 'update', 'updateMany', 'upsert', 'deleteMany', 'count'];
     const models: any = Object.fromEntries(
         names.map(n => [n, Object.fromEntries(methods.map(m => [m, vi.fn()]))])
     );
@@ -35,10 +35,15 @@ const aiScores = {
     codeQuality: null, extensibility: rating
 };
 
+const own = {
+    title: 'Coffee machine', difficulty: 'Easy', description: 'Design one', requirements: ['Makes coffee'], constraints: [],
+    followUps: [{ prompt: 'Add tea', lookFor: 'PRIVATE-look' }], notes: 'PRIVATE-own'
+};
+
 // Rows are complete and `select` is ignored, so a route that passes a row straight
 // through leaks a PRIVATE marker and fails.
 const user = (id: string) => ({ id, name: `Name ${id}`, email: 'PRIVATE-email', password: 'PRIVATE-password' });
-let rooms: any[], members: any[], interviews: any[], reviews: any[], invites: any[], notes: any[];
+let rooms: any[], members: any[], interviews: any[], reviews: any[], invites: any[], notes: any[], questions: any[];
 
 /** The parts of a Prisma `where` that these routes use. */
 function matches(row: any, where: any = {}): boolean {
@@ -46,6 +51,7 @@ function matches(row: any, where: any = {}): boolean {
         if (key === 'OR') return want.some((w: any) => matches(row, w));
         if (want instanceof Object && 'gt' in want) return row[key] > want.gt;
         if (want instanceof Object && 'lt' in want) return row[key] < want.lt;
+        if (want instanceof Object && 'not' in want) return row[key] !== want.not;
         return row[key] === want;
     });
 }
@@ -87,7 +93,7 @@ beforeEach(() => {
         .map(([userId, role]) => ({ roomId: COMPANY, userId, role, user: user(userId!) }));
     interviews = rooms.map(r => ({
         id: r.id * 10, roomId: r.id, stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null,
-        aiEnabled: false, revealedHints: 0, createdAt: new Date(0)
+        aiEnabled: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null
     }));
     const review = (id: number, interviewId: number, author: string, authorId: string | null, shared: boolean, s: any, summary: string) =>
         ({ id, interviewId, author, authorId, shared, scores: s, summary, createdAt: new Date(0), user: authorId && user(authorId) });
@@ -109,8 +115,28 @@ beforeEach(() => {
         invite('elsewhere', 'e', 'CANDIDATE', { roomId: OTHER })
     ];
 
+    questions = [{ id: 1, ownerId: 'owner', content: own, updatedAt: new Date(0) }, { id: 2, ownerId: 'owner', content: { title: 'Half' }, updatedAt: new Date(0) }];
+    db.interviewQuestion.findFirst.mockImplementation(async ({ where }: any) => questions.find(q => matches(q, where)) ?? null);
+    db.interviewQuestion.findMany.mockImplementation(async ({ where }: any) => questions.filter(q => matches(q, where)));
+    db.interviewQuestion.count.mockImplementation(async ({ where }: any) => questions.filter(q => matches(q, where)).length);
+    db.interviewQuestion.create.mockImplementation(async ({ data }: any) => {
+        const row = { id: 9, updatedAt: new Date(0), ...data }; questions.push(row); return row;
+    });
+    db.interviewQuestion.updateMany.mockImplementation(updateMany(() => questions));
+    db.interviewQuestion.deleteMany.mockImplementation(async ({ where }: any) => {
+        const before = questions.length;
+        questions = questions.filter(q => !matches(q, where));
+        return { count: before - questions.length };
+    });
+    db.codeDocument.findUnique.mockResolvedValue({ state: Buffer.from('code') });
+    db.roomMember.deleteMany.mockImplementation(async ({ where }: any) => {
+        const before = members.length;
+        members = members.filter(m => !matches(m, where));
+        return { count: before - members.length };
+    });
+
     db.room.findUnique.mockImplementation(async ({ where, select }: any) =>
-        fullRoom(rooms.find(r => matches(r, where)), select.members.where.userId));
+        fullRoom(rooms.find(r => matches(r, where)), select.members?.where.userId));
     db.room.create.mockImplementation(async ({ data }: any) => ({
         id: 99, interview: {
             ...interviews[0], ...data.interview.create, roomId: 99,
@@ -121,7 +147,7 @@ beforeEach(() => {
     db.interview.findMany.mockImplementation(async ({ where, take, select }: any) => {
         const uid = select.room.select.members.where.userId;
         return interviews.filter(i => (!where.id || i.id < where.id.lt))
-            .map(i => fullInterview(i, uid))
+            .map(i => ({ ...fullInterview(i, uid), reviews: reviews.filter(r => r.interviewId === i.id && matches(r, select.reviews.where)) }))
             .filter(i => i.room.adminId === uid || i.room.members.length)
             .sort((a, b) => b.id - a.id).slice(0, take);
     });
@@ -166,8 +192,8 @@ beforeEach(() => {
     });
 });
 
-async function call(who: string, method: string, path: string, body?: unknown, root = base) {
-    const res = await fetch(`${root}/interviews${path}`, {
+async function call(who: string, method: string, path: string, body?: unknown, root = base, at = 'interviews') {
+    const res = await fetch(`${root}/${at}${path}`, {
         method,
         headers: { Authorization: who && `Bearer ${who}`, 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body)
@@ -188,7 +214,10 @@ const routes: [string, string, unknown, number, number, number, number, number, 
     ['DELETE', '/invites/good', undefined, 200, 200, 403, 403, 409, 403],
     ['GET', '/notes', undefined, 200, 200, 403, 403, 409, 403],
     ['PUT', '/notes', { body: 'n' }, 200, 200, 403, 403, 409, 403],
-    ['PUT', '/scorecard', card, 200, 200, 403, 403, 409, 403],
+    ['PUT', '/scorecard', card, 200, 200, 403, 403, 200, 403],
+    ['DELETE', '/members/cand', undefined, 200, 200, 403, 403, 409, 403],
+    ['POST', '/again', undefined, 201, 201, 403, 403, 201, 403],
+    ['POST', '/clues', { stage: 'CLARIFY', current: 0 }, 409, 409, 403, 403, 200, 403],
     ['PUT', '/reviews/1/share', { shared: true }, 200, 200, 403, 403, 409, 403],
     ['POST', '/hints', { current: 0 }, 200, 200, 403, 403, 200, 403],
     ['PUT', '/ai', { enabled: true }, 200, 200, 403, 403, 200, 403]
@@ -196,7 +225,7 @@ const routes: [string, string, unknown, number, number, number, number, number, 
 const writes = () => [
     db.interview.update, db.interview.updateMany, db.interviewReview.create, db.interviewReview.update,
     db.interviewReview.updateMany, db.interviewNote.upsert, db.roomInvite.create, db.roomInvite.updateMany,
-    db.roomInvite.deleteMany, db.roomMember.create
+    db.roomInvite.deleteMany, db.roomMember.create, db.roomMember.deleteMany, db.room.create
 ];
 
 describe.each(routes)('%s /:roomId%s', (method, path, body, owner, int, cand, outsider, soloOwner, guest) => {
@@ -210,7 +239,8 @@ describe.each(routes)('%s /:roomId%s', (method, path, body, owner, int, cand, ou
         if (['cand', 'outsider', 'guest'].includes(who)) {
             expect(res.text).not.toMatch(/PRIVATE-|tokenHash|"notes"|"members"|lookFor|SpotFinder/);
         }
-        expect(res.text).not.toMatch(/PRIVATE-(email|password|json|doc|other)|tokenHash/);
+        expect(res.text).not.toMatch(/PRIVATE-(email|password|json|other)|tokenHash/);
+        if (path !== '/report') expect(res.text).not.toContain('PRIVATE-doc');
     });
 });
 
@@ -225,8 +255,8 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 });
 
 describe('what each role sees', () => {
-    const publicKeys = ['aiEnabled', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'problemId', 'revealedHints', 'role', 'roomId',
-        'stage', 'stageEndsAt', 'startedAt', 'track', 'workLocksAt'];
+    const publicKeys = ['aiEnabled', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
+        'role', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
         const { body } = await call('cand', 'GET', '/2');
@@ -273,12 +303,27 @@ describe('what each role sees', () => {
         expect(body.notes).toMatchObject([{ authorId: 'int', authorName: 'Name int', body: 'PRIVATE-note' }]);
         expect(body.reviews.map((r: any) => r.id)).toEqual([1, 2]);
         expect(body.reviews[0].scores).toEqual(scores);
+        expect(body).toMatchObject({ scoreFirst: false, document: 'PRIVATE-doc', code: Buffer.from('code').toString('base64') });
+    });
+
+    it('an interviewer sees what others think only after scoring, the owner always', async () => {
+        reviews[0].authorId = 'other';
+        notes.push({ ...notes[0], id: 2, authorId: 'other', body: 'PRIVATE-colleague' });
+        for (const path of ['/2', '/2/report', '/2/notes']) {
+            expect((await call('int', 'GET', path)).text).not.toMatch(/PRIVATE-(review|colleague)/);
+            if (path !== '/2/notes') expect((await call('int', 'GET', path)).body.scoreFirst).toBe(true);
+            expect((await call('owner', 'GET', path)).text).toMatch(/PRIVATE-(review|colleague)/);
+        }
+        await call('int', 'PUT', '/2/scorecard', card);
+        expect((await call('int', 'GET', '/2/report')).text).toMatch(/PRIVATE-review[^]*|PRIVATE-colleague/);
+        expect((await call('int', 'GET', '/2/report')).body.reviews).toHaveLength(3);
     });
 
     it('lists my interviews with public fields and my role', async () => {
         const mine = await call('cand', 'GET', '');
         expect(mine.body.interviews).toMatchObject([{ roomId: COMPANY, role: 'CANDIDATE' }]);
-        expect(Object.keys(mine.body.interviews[0]).sort()).toEqual(publicKeys);
+        expect(Object.keys(mine.body.interviews[0]).sort()).toEqual([...publicKeys, 'ownScore'].sort());
+        expect(mine.body.interviews[0].ownScore).toBeNull();
         expect(mine.text).not.toMatch(/PRIVATE-/);
         expect(db.interview.findMany.mock.calls[0]![0].where.room).toEqual({
             OR: [{ adminId: 'cand' }, { members: { some: { userId: 'cand' } } }]
@@ -322,6 +367,102 @@ describe('creating', () => {
             expect((await call('u', 'POST', '', body)).status).toBe(400);
             expect(db.room.create).not.toHaveBeenCalled();
         });
+});
+
+describe('own questions', () => {
+    const ask = (who: string, method: string, path = '', body?: unknown) => call(who, method, path, body, base, 'questions');
+    const create = (extra = {}, who = 'owner') => call(who, 'POST', '', { mode: 'company', track: 'LLD', questionId: 1, ...extra });
+
+    it('are private to their author', async () => {
+        expect((await ask('', 'GET')).status).toBe(403);
+        expect((await ask('owner', 'GET')).body.questions).toMatchObject([
+            { id: 1, missing: [], question: own }, { id: 2, missing: ['a description', 'at least one requirement'] }
+        ]);
+        expect((await ask('int', 'GET')).body).toEqual({ questions: [] });
+        expect((await ask('int', 'PUT', '/1', own)).status).toBe(404);
+        expect((await ask('int', 'DELETE', '/1')).status).toBe(404);
+        expect((await create({}, 'int')).status).toBe(404);
+        expect(questions).toHaveLength(2);
+    });
+
+    it('can be saved empty, finished later and deleted', async () => {
+        const made = await ask('owner', 'POST', '', {});
+        expect(made).toMatchObject({ status: 201, body: { id: 9, missing: ['a title', 'a description', 'at least one requirement'] } });
+        expect((await ask('owner', 'PUT', '/9', own)).body).toMatchObject({ id: 9, missing: [], question: own });
+        expect((await ask('owner', 'PUT', '/9', { title: 'x'.repeat(121) })).status).toBe(400);
+        expect((await ask('owner', 'DELETE', '/9')).status).toBe(200);
+        expect((await ask('owner', 'DELETE', '/abc')).status).toBe(404);
+    });
+
+    it('a finished one is copied into the interview, a draft is refused', async () => {
+        const res = await create({ roundMinutes: 90 });
+        expect(res).toMatchObject({ status: 201, body: { interview: { problemId: 'own-question', roundMinutes: 90, question: { title: own.title } } } });
+        expect(res.text).not.toContain('PRIVATE-');
+        expect(db.room.create.mock.calls[0]![0].data.interview.create.setup).toEqual({ roundMinutes: 90, question: own });
+        expect(await create({ questionId: 2 })).toMatchObject({
+            status: 409, body: { message: 'This question is still a draft. It needs a description and at least one requirement.' }
+        });
+        for (const bad of [{ problemId: 'parking-lot' }, { track: 'HLD' }, { roundMinutes: 0 }, { roundMinutes: 50 }]) {
+            expect((await create(bad)).status).toBe(400);
+        }
+        expect((await create({ questionId: undefined, problemId: 'own-question' })).status).toBe(400);
+        expect(db.room.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('the candidate sees the brief after the start, and never the private part', async () => {
+        rooms.find(r => r.id === COMPANY).problemId = 'own-question';
+        const row = interviews.find(i => i.roomId === COMPANY);
+        row.setup = { roundMinutes: 45, question: own };
+        for (const path of ['/2', '']) expect((await call('cand', 'GET', path)).text).not.toMatch(/Coffee|Add tea|PRIVATE-/);
+        row.startedAt = new Date();
+        const seen = await call('cand', 'GET', '/2');
+        expect(seen.body.interview).toMatchObject({ question: { title: own.title, requirements: own.requirements }, followUps: [], followUpCount: 1 });
+        expect(seen.text).not.toMatch(/Add tea|PRIVATE-/);
+        await call('int', 'POST', '/2/hints', { current: 0 });
+        expect((await call('cand', 'GET', '/2')).body.interview.followUps).toEqual(['Add tea']);
+        expect((await call('cand', 'GET', '/2')).text).not.toContain('PRIVATE-');
+        expect((await call('int', 'GET', '/2/guide')).body).toEqual({ guide: null, ownGuide: { notes: own.notes, followUps: own.followUps } });
+        await call('int', 'POST', '/2/again');
+        expect(db.room.create.mock.calls[0]![0].data).toMatchObject({
+            adminId: 'int', problemId: 'own-question', visibility: 'PRIVATE', interview: { create: { setup: row.setup } }
+        });
+    });
+});
+
+describe('practice', () => {
+    it('gives one clue at a time, only to the person practising', async () => {
+        const clue = (current: number) => call('owner', 'POST', '/1/clues', { stage: 'CLARIFY', current });
+        const first = await clue(0);
+        expect(first.body.shown).toHaveLength(1);
+        expect((await clue(0)).body).toEqual(first.body); // a second click
+        expect((await clue(1)).body.shown).toHaveLength(2);
+        expect((await call('owner', 'GET', '/1')).body.interview.clues.CLARIFY.shown).toHaveLength(2);
+        expect((await call('guest', 'GET', '/1')).body.interview.clues).toBeUndefined();
+        expect((await call('owner', 'GET', '/2')).body.interview.clues).toBeUndefined();
+    });
+
+    it('unlocks the model answer after finishing', async () => {
+        interviews.find(i => i.roomId === SOLO).endedAt = new Date();
+        expect((await call('owner', 'GET', '/1/guide')).body.guide.entities).toBeDefined();
+        expect((await call('guest', 'GET', '/1/guide')).status).toBe(403);
+    });
+
+    it('keeps the score you gave yourself', async () => {
+        await call('owner', 'PUT', '/1/scorecard', card);
+        const mine = (await call('owner', 'GET', '')).body.interviews.find((i: any) => i.roomId === SOLO);
+        expect(mine.ownScore).toBeCloseTo(16 / 7);
+        expect((await call('owner', 'GET', '/1/report')).body.reviews).toHaveLength(2);
+    });
+});
+
+describe('removing a person', () => {
+    it('an interviewer can remove candidates only, and nobody the owner', async () => {
+        expect((await call('int', 'DELETE', '/2/members/owner')).status).toBe(404);
+        expect((await call('owner', 'DELETE', '/2/members/owner')).status).toBe(404);
+        expect((await call('int', 'DELETE', '/2/members/int')).status).toBe(404);
+        expect((await call('owner', 'DELETE', '/2/members/int')).status).toBe(200);
+        expect((await call('int', 'GET', '/2')).status).toBe(403);
+    });
 });
 
 describe('invites', () => {

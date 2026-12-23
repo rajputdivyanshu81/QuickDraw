@@ -1,18 +1,20 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import type { NextFunction, Request, Response } from 'express';
+import type { Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, CreateInterviewSchema, CreateInviteSchema,
-    InterviewNoteSchema, ListInterviewsSchema, RevealHintSchema, ScorecardSchema, ScoresSchema,
-    ShareReviewSchema
+    AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, ClueSchema, CreateInterviewSchema, CreateInviteSchema,
+    InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID, RevealHintSchema, ScorecardSchema, ScoresSchema,
+    ShareReviewSchema, type Setup
 } from '@repo/common/interview';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
-import { getLldAnswer, getRevealedFollowUps } from './lld-answers.js';
+import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
+import { cluesFor, problemOf, readCluesUsed, readSetup } from './problem.js';
+import { loadReadyQuestion } from './questions.js';
 
 interface InterviewsRouterOptions {
     /** Called each time the AI is switched off. Remove it from the live call here. */
@@ -21,44 +23,12 @@ interface InterviewsRouterOptions {
 
 const PAGE_SIZE = 50;
 
-class HttpError extends Error {
-    constructor(readonly status: number, message: string) {
-        super(message);
-    }
-}
-
-type Handler = (req: Request, res: Response) => Promise<unknown>;
-
-/** Express 4 ignores rejected promises. Only HttpError messages reach the caller. */
-const handle = (fn: Handler) => async (req: Request, res: Response, _next: NextFunction) => {
-    try {
-        res.json(await fn(req, res));
-    } catch (e) {
-        if (e instanceof HttpError) {
-            res.status(e.status).json({ message: e.message });
-            return;
-        }
-        console.error('Interview request failed:', e);
-        res.status(500).json({ message: 'Something went wrong' });
-    }
-};
-
-const userIdOf = (req: Request) => (req as Request & { userId: string }).userId;
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const errorCode = (e: unknown) => (e as { code?: unknown } | null)?.code;
 
-function parse<T>(
-    schema: { safeParse(input: unknown): { success: true; data: T } | { success: false } },
-    input: unknown
-): T {
-    const result = schema.safeParse(input);
-    if (!result.success) throw new HttpError(400, 'Incorrect inputs');
-    return result.data;
-}
-
 const interviewFields = {
     id: true, roomId: true, stage: true, stageEndsAt: true, startedAt: true, endedAt: true,
-    aiEnabled: true, revealedHints: true, createdAt: true,
+    aiEnabled: true, revealedHints: true, createdAt: true, pausedSeconds: true, setup: true, cluesUsed: true,
     room: { select: { track: true, problemId: true, visibility: true } }
 } as const;
 
@@ -107,48 +77,64 @@ async function enterAsCompanyInterviewer(req: Request): Promise<Viewer> {
     return viewer;
 }
 
-/** Only LLD problems have follow-ups. The text of ones not yet revealed stays here. */
-function followUpsOf({ room: { track, problemId } }: InterviewRow, revealed: number) {
-    const id = track === 'LLD' && problemId ? problemId : '';
-    return {
-        followUps: getRevealedFollowUps(id, revealed),
-        followUpCount: getLldAnswer(id)?.followUps.length ?? 0
-    };
+/** The text of follow-ups that are not revealed yet stays here. */
+function followUpsOf(interview: InterviewRow, revealed: number) {
+    const { followUps } = problemOf(interview);
+    return { followUps: followUps.slice(0, Math.max(0, revealed)).map(f => f.prompt), followUpCount: followUps.length };
 }
+
+const CLUE_STAGES = ['CLARIFY', 'ENTITIES', 'DIAGRAM', 'CODE', 'EXTEND'] as const;
 
 /** Safe for everyone who may enter the room, including candidates and guests. */
 function publicView(interview: InterviewRow, role: RoomAccessRole) {
     // An invite is often opened days early. Nothing about the problem goes out before the start.
     const secret = candidatePhase(role, interview) === 'waiting';
+    const mode = interviewMode(interview.room.visibility);
+    const used = readCluesUsed(interview.cluesUsed);
     return {
         roomId: interview.roomId,
-        mode: interviewMode(interview.room.visibility),
+        mode,
         role,
         track: interview.room.track,
         problemId: secret ? null : interview.room.problemId,
+        question: secret ? null : problemOf(interview).brief,
+        roundMinutes: readSetup(interview.setup).roundMinutes,
         stage: interview.stage,
         stageEndsAt: interview.stageEndsAt,
         startedAt: interview.startedAt,
         endedAt: interview.endedAt,
+        pausedSeconds: interview.pausedSeconds,
         workLocksAt: workLocksAt(interview),
         aiEnabled: interview.aiEnabled,
         revealedHints: interview.revealedHints,
         ...(secret ? { followUps: [], followUpCount: 0 } : followUpsOf(interview, interview.revealedHints)),
+        // Only for the person practising. In a company interview they would be answers.
+        ...(mode === 'solo' && role === 'OWNER' && {
+            clues: Object.fromEntries(CLUE_STAGES.map(stage => {
+                const all = cluesFor(interview, stage, interview.revealedHints);
+                return [stage, { shown: all.slice(0, used[stage] ?? 0), total: all.length }];
+            }))
+        }),
         createdAt: interview.createdAt
     };
 }
 
-/** Which reviews this viewer may read. null means none. */
-function readableReviews({ role, mode }: Viewer) {
-    if (role === 'CANDIDATE') return { shared: true };
-    if (!canControlInterview(role)) return null;
-    // In solo practice the owner is the person being reviewed.
-    return mode === 'solo' ? { author: 'AI' as const } : {};
+/**
+ * True while an interviewer has not scored yet. Reading what the others think first would
+ * colour their own opinion. The owner sees everything.
+ */
+async function mustScoreFirst({ role, mode, userId, interview }: Viewer): Promise<boolean> {
+    if (role !== 'INTERVIEWER' || mode !== 'company') return false;
+    const own = await prismaClient.interviewReview.findFirst({
+        where: { interviewId: interview.id, author: 'HUMAN', authorId: userId }, select: { id: true }
+    });
+    return !own;
 }
 
-async function loadReviews(viewer: Viewer) {
-    const filter = readableReviews(viewer);
-    if (!filter) return [];
+/** Leaves out other people's scorecards while `scoreFirst` is true. */
+async function loadReviews(viewer: Viewer, scoreFirst: boolean) {
+    if (viewer.role !== 'CANDIDATE' && !canControlInterview(viewer.role)) return [];
+    const filter = viewer.role === 'CANDIDATE' ? { shared: true } : scoreFirst ? { author: 'AI' as const } : {};
 
     const rows = await prismaClient.interviewReview.findMany({
         where: { interviewId: viewer.interview.id, ...filter },
@@ -171,6 +157,11 @@ async function loadReviews(viewer: Viewer) {
     });
 }
 
+function averageScore(scores: unknown): number | null {
+    const values = Object.values(pickScores('HUMAN', scores)) as number[];
+    return values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : null;
+}
+
 /** `scores` is free-form JSON in the database, so copy out only known rubric items. */
 function pickScores(author: 'HUMAN' | 'AI', scores: unknown): Record<string, unknown> {
     const source = (scores ?? {}) as Record<string, unknown>;
@@ -188,9 +179,9 @@ function pickScores(author: 'HUMAN' | 'AI', scores: unknown): Record<string, unk
     );
 }
 
-async function loadNotes(viewer: Viewer) {
+async function loadNotes(viewer: Viewer, scoreFirst: boolean) {
     const rows = await prismaClient.interviewNote.findMany({
-        where: { interviewId: viewer.interview.id },
+        where: { interviewId: viewer.interview.id, ...(scoreFirst && { authorId: viewer.userId }) },
         orderBy: { id: 'asc' },
         select: { authorId: true, body: true, updatedAt: true, author: { select: { name: true } } }
     });
@@ -280,6 +271,32 @@ async function saveScorecard(
     }
 }
 
+interface NewInterview {
+    mode: 'company' | 'solo';
+    track: 'HLD' | 'LLD';
+    problemId: string;
+    aiEnabled: boolean;
+    setup: Setup;
+}
+
+async function createInterview(userId: string, { mode, track, problemId, aiEnabled, setup }: NewInterview) {
+    // One nested write, so the room, owner and interview are saved together or not at all.
+    const room = await prismaClient.room.create({
+        data: {
+            // Not "interview-...": the voice route strips that prefix from room names.
+            slug: `${track.toLowerCase()}-${randomUUID()}`,
+            adminId: userId,
+            track,
+            problemId,
+            visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
+            members: { create: { userId, role: 'OWNER' } },
+            interview: { create: { aiEnabled, setup } }
+        },
+        select: { id: true, interview: { select: interviewFields } }
+    });
+    return { interview: publicView(room.interview!, 'OWNER') };
+}
+
 export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRouterOptions = {}): Router {
     const router = Router();
     router.use(middleware);
@@ -297,22 +314,26 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.post('/', handle(async (req, res) => {
         const input = parse(CreateInterviewSchema, req.body);
         const userId = userIdOf(req);
-        // One nested write, so the room, owner and interview are saved together or not at all.
-        const room = await prismaClient.room.create({
-            data: {
-                // Not "interview-...": the voice route strips that prefix from room names.
-                slug: `${input.track.toLowerCase()}-${randomUUID()}`,
-                adminId: userId,
-                track: input.track,
-                problemId: input.problemId,
-                visibility: input.mode === 'company' ? 'PRIVATE' : 'LINK',
-                members: { create: { userId, role: 'OWNER' } },
-                interview: { create: { aiEnabled: input.aiEnabled } }
-            },
-            select: { id: true, interview: { select: interviewFields } }
+        const question = input.questionId === undefined ? undefined : await loadReadyQuestion(userId, input.questionId);
+        const created = await createInterview(userId, {
+            mode: input.mode, track: input.track, aiEnabled: input.aiEnabled,
+            problemId: question ? OWN_QUESTION_ID : input.problemId!,
+            setup: { roundMinutes: input.roundMinutes, ...(question && { question }) }
         });
         res.status(201);
-        return { interview: publicView(room.interview!, 'OWNER') };
+        return created;
+    }));
+
+    // The next candidate gets the same problem and rules, in a new empty room.
+    router.post('/:roomId/again', handle(async (req, res) => {
+        const { interview, mode } = await enterAsController(req);
+        const { track, problemId } = interview.room;
+        if (!track || !problemId) throw new HttpError(409, 'This room has no problem to use again');
+        const created = await createInterview(userIdOf(req), {
+            mode, track, problemId, aiEnabled: interview.aiEnabled, setup: readSetup(interview.setup)
+        });
+        res.status(201);
+        return created;
     }));
 
     router.get('/', handle(async req => {
@@ -327,6 +348,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
             take: PAGE_SIZE + 1,
             select: {
                 ...interviewFields,
+                // Scores someone gave themselves after practising
+                reviews: { where: { author: 'HUMAN', authorId: userId }, select: { scores: true }, take: 1 },
                 room: {
                     select: {
                         ...interviewFields.room.select,
@@ -338,9 +361,10 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         });
         const page = rows.slice(0, PAGE_SIZE);
         return {
-            interviews: page.map(row => publicView(
-                row, row.room.adminId === userId ? 'OWNER' : row.room.members[0]?.role ?? 'GUEST'
-            )),
+            interviews: page.map(row => {
+                const item = publicView(row, row.room.adminId === userId ? 'OWNER' : row.room.members[0]?.role ?? 'GUEST');
+                return { ...item, ownScore: averageScore(row.reviews[0]?.scores) };
+            }),
             nextBefore: rows.length > PAGE_SIZE ? page[page.length - 1]!.id : null
         };
     }));
@@ -356,19 +380,28 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const interview = publicView(viewer.interview, viewer.role);
         // A room opens with just this, and loads the rest afterwards.
         if (req.query.only === 'interview') return { interview };
+        const scoreFirst = await mustScoreFirst(viewer);
         const [reviews, members] = await Promise.all([
-            loadReviews(viewer),
+            loadReviews(viewer, scoreFirst),
             canControlInterview(viewer.role) ? loadMembers(viewer.roomId) : undefined
         ]);
-        return { interview, reviews, ...(members && { members }) };
+        return { interview, reviews, ...(members && { members, scoreFirst }) };
     }));
 
     router.get('/:roomId/report', handle(async req => {
         const viewer = await enterAsController(req);
-        const [members, notes, reviews] = await Promise.all([
-            loadMembers(viewer.roomId), loadNotes(viewer), loadReviews(viewer)
+        const scoreFirst = await mustScoreFirst(viewer);
+        const [members, notes, reviews, code, room] = await Promise.all([
+            loadMembers(viewer.roomId), loadNotes(viewer, scoreFirst), loadReviews(viewer, scoreFirst),
+            prismaClient.codeDocument.findUnique({ where: { roomId: viewer.roomId }, select: { state: true } }),
+            prismaClient.room.findUnique({ where: { id: viewer.roomId }, select: { document: true } })
         ]);
-        return { interview: publicView(viewer.interview, viewer.role), members, notes, reviews };
+        return {
+            interview: publicView(viewer.interview, viewer.role), members, notes, reviews, scoreFirst,
+            // Yjs state, which the browser can read
+            code: code ? Buffer.from(code.state).toString('base64') : null,
+            document: room?.document ?? ''
+        };
     }));
 
     router.post('/:roomId/invites', handle(async (req, res) => {
@@ -389,10 +422,41 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         return { id: invite.id, role: invite.role, expiresAt: invite.expiresAt, token };
     }));
 
-    // The answer key. In solo practice the owner is the candidate, so this is company only.
+    // The answer key. Someone practising alone gets it once they have finished.
     router.get('/:roomId/guide', handle(async req => {
-        const { interview: { room } } = await enterAsCompanyInterviewer(req);
-        return { guide: room.track === 'LLD' && room.problemId ? getLldAnswer(room.problemId) ?? null : null };
+        const viewer = await enterAsController(req);
+        if (viewer.mode === 'solo' && !viewer.interview.endedAt) throw new HttpError(409, 'Finish your practice first');
+        const { answer, followUps, ownNotes, brief } = problemOf(viewer.interview);
+        return { guide: answer ?? null, ownGuide: brief ? { notes: ownNotes, followUps } : null };
+    }));
+
+    router.post('/:roomId/clues', handle(async req => {
+        const viewer = await enterAsController(req);
+        if (viewer.mode !== 'solo') throw new HttpError(409, 'Clues are only for practice');
+        const { stage, current } = parse(ClueSchema, req.body);
+        const all = cluesFor(viewer.interview, stage, viewer.interview.revealedHints);
+        const used = readCluesUsed(viewer.interview.cluesUsed);
+        // A second click or another tab gets what is already there
+        const count = (used[stage] ?? 0) === current ? Math.min(current + 1, all.length) : used[stage] ?? 0;
+        if (count !== (used[stage] ?? 0)) {
+            await prismaClient.interview.update({
+                where: { id: viewer.interview.id }, data: { cluesUsed: { ...used, [stage]: count } }, select: { id: true }
+            });
+        }
+        return { shown: all.slice(0, count), total: all.length };
+    }));
+
+    // Afterwards the caller sends `member_removed` over the socket, which closes the room for that person.
+    router.delete('/:roomId/members/:userId', handle(async req => {
+        const viewer = await enterAsCompanyInterviewer(req);
+        const { count } = await prismaClient.roomMember.deleteMany({
+            where: {
+                roomId: viewer.roomId, userId: req.params.userId as string,
+                role: viewer.role === 'OWNER' ? { not: 'OWNER' } : 'CANDIDATE'
+            }
+        });
+        if (count === 0) throw new HttpError(404, 'You cannot remove this person');
+        return { success: true };
     }));
 
     router.get('/:roomId/invites', handle(async req => {
@@ -419,7 +483,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     }));
 
     router.get('/:roomId/notes', handle(async req => {
-        return { notes: await loadNotes(await enterAsCompanyInterviewer(req)) };
+        const viewer = await enterAsCompanyInterviewer(req);
+        return { notes: await loadNotes(viewer, await mustScoreFirst(viewer)) };
     }));
 
     router.put('/:roomId/notes', handle(async req => {
@@ -436,7 +501,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     }));
 
     router.put('/:roomId/scorecard', handle(async req => {
-        const viewer = await enterAsCompanyInterviewer(req);
+        // In practice you score yourself
+        const viewer = await enterAsController(req);
         const review = await saveScorecard(viewer, parse(ScorecardSchema, req.body));
         return { id: review.id, shared: review.shared };
     }));
@@ -444,10 +510,7 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.put('/:roomId/reviews/:reviewId/share', handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
         const { shared } = parse(ShareReviewSchema, req.body);
-        const reviewId = Number(req.params.reviewId);
-        if (!Number.isInteger(reviewId) || reviewId < 1 || reviewId > 2147483647) {
-            throw new HttpError(404, 'Review not found');
-        }
+        const reviewId = rowId(req.params.reviewId as string, 'Review not found');
         const { count } = await prismaClient.interviewReview.updateMany({
             where: {
                 id: reviewId,

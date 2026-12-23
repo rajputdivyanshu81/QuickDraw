@@ -43,6 +43,8 @@ export interface InterviewState {
     endedAt: string | null;
     aiEnabled: boolean;
     revealedHints: number;
+    /** Seconds left while the timer is paused, otherwise null. */
+    pausedSeconds: number | null;
     /** The server's clock, because a browser's own may be wrong. */
     serverNow: string;
 }
@@ -115,6 +117,10 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
         stage: z.enum(INTERVIEW_STAGES),
         minutes: z.number().min(0.5).max(180).optional()
     }),
+    // Stops the countdown, or carries on from where it stopped.
+    z.object({ type: z.literal("interview_pause"), roomId: roomKey, paused: z.boolean() }),
+    // Sent after someone was removed. The server looks up their access again and closes the room for them.
+    z.object({ type: z.literal("member_removed"), roomId: roomKey, userId: userKey }),
     // Asks for the current interview state. From an interviewer it also tells everyone else,
     // for changes made over HTTP: the AI switch and revealed follow-ups.
     z.object({ type: z.literal("interview_refresh"), roomId: roomKey }),

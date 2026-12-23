@@ -113,7 +113,7 @@ describe('route', () => {
     beforeAll(async () => {
         Object.assign(process.env, { CLERK_SECRET_KEY: 'x' });
         const { createReviewRouter } = await import('./review-routes.js');
-        server = express().use(express.json()).use(createReviewRouter(id => `notes for ${id}`)).listen(0);
+        server = express().use(express.json()).use(createReviewRouter()).listen(0);
         base = `http://localhost:${(server.address() as AddressInfo).port}`;
     });
     afterAll(() => { server.close(); vi.unstubAllGlobals(); });
@@ -151,7 +151,7 @@ describe('route', () => {
         expect(db.interviewReview.create.mock.calls[0]![0].data).not.toHaveProperty('authorId');
         const sent = JSON.parse(groq.mock.calls[0]![1].body);
         expect(groq.mock.calls[0]![1].headers.Authorization).toBe(`Bearer ${ai.apiKey}`);
-        expect(sent.messages[0].content).toContain('notes for parking-lot');
+        expect(sent.messages[0].content).toContain('The smallest size that fits, on the lowest floor that has one.');
         expect(sent.messages[1].content).toContain('One entrance\nonly');
     });
 

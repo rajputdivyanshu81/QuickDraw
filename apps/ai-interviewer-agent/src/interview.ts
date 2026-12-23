@@ -91,7 +91,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   if (await leaveIfOff()) return;
   console.log(`Starting AI ${info.track} interview for ${participant.identity}`);
 
-  const { instructions, greeting } = promptFor(info.track, info.problemId);
+  const { instructions, greeting } = promptFor(info.track, info.problemId, info.brief);
   const options = {
     instructions,
     stt: new deepgram.STT({ apiKey: process.env.DEEPGRAM_API_KEY }),

@@ -11,7 +11,7 @@ import dotenv from "dotenv";
 import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
-import { answerNotesFor } from './lld-answers.js';
+import { createQuestionsRouter } from './questions.js';
 import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
 
@@ -193,6 +193,7 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 
 
 
+app.use("/questions", createQuestionsRouter());
 app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
 app.use(createAiRouter());
@@ -455,7 +456,7 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
     }
 });
 
-app.use(createReviewRouter(answerNotesFor));
+app.use(createReviewRouter());
 
 const PORT = process.env.PORT || 3001;
 if (process.env.NODE_ENV !== "test") {

@@ -22,6 +22,7 @@ model User {
   invitesCreated      RoomInvite[]
   reviews             InterviewReview[]
   interviewNotes      InterviewNote[]
+  interviewQuestions  InterviewQuestion[]
 }
 
 model Payment {
@@ -119,10 +120,28 @@ model Interview {
   endedAt       DateTime?
   aiEnabled     Boolean         @default(false)
   revealedHints Int             @default(0)
+  /// Seconds left when the timer was paused. Empty while it runs.
+  pausedSeconds Int?
+  /// The round length, and a copy of the question when it is not a built-in one. See SetupSchema.
+  setup         Json?
+  /// Practice only: how many clues were used in each stage.
+  cluesUsed     Json?
   createdAt     DateTime        @default(now())
   room          Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
   notes         InterviewNote[]
   reviews       InterviewReview[]
+}
+
+/// A question someone wrote for their own interviews. Private to them, and may be an unfinished draft.
+model InterviewQuestion {
+  id        Int      @id @default(autoincrement())
+  ownerId   String
+  content   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
 }
 
 /// Visible to the author and other interviewers. Never sent to candidates.

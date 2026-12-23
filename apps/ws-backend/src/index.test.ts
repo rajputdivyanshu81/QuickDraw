@@ -216,6 +216,66 @@ it('an older tab of the same user still saves', async () => {
     expect(db.chat.create).toHaveBeenCalledTimes(1);
 });
 
+it('every window of one person stays live', async () => {
+    const room = await connect('owner'), desk = await connect('owner'), friend = await connect('friend');
+    await join(room, '1'); await join(desk, '1'); await join(friend, '1');
+    reset();
+    friend.send(draw('1'));
+    for (const c of [room, desk]) await until(() => expect(c.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
+});
+
+describe('voice with two windows', () => {
+    const left = { type: 'voice_left', roomId: '1', userId: 'owner' };
+    async function call() {
+        const talking = await connect('owner'), other = await connect('owner'), friend = await connect('friend');
+        for (const c of [talking, other, friend]) await join(c, '1');
+        reset();
+        talking.send({ type: 'voice_ready', roomId: '1' });
+        await until(() => expect(friend.got).toContainEqual(expect.objectContaining({ type: 'voice_ready' })));
+        return { talking, other, friend };
+    }
+
+    it('signals go to the window in the call, and no window hears itself', async () => {
+        const { talking, other, friend } = await call();
+        friend.send({ type: 'voice_signal', roomId: '1', targetUserId: 'owner', signal: { type: 'offer' } });
+        await until(() => expect(talking.got).toContainEqual(expect.objectContaining({ type: 'voice_signal' })));
+        await settle(other);
+        expect(withoutPings(other)).toEqual([]);
+    });
+
+    it('closing the other window does not end the call, closing this one does', async () => {
+        const { talking, other, friend } = await call();
+        other.ws.close();
+        await pause(100);
+        await settle(friend);
+        expect(friend.got).not.toContainEqual(left);
+        talking.ws.close();
+        await until(() => expect(friend.got).toContainEqual(left));
+    });
+});
+
+it('removing someone closes the room in all their windows', async () => {
+    const o = await connect('owner'), a = await connect('cand'), b = await connect('cand');
+    await join(o, '2'); await join(a, '2'); await join(b, 'secret');
+    // Still a member, so nothing happens. A candidate cannot ask for it either.
+    o.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+    await settle(o);
+    rooms[1]!.members = [];
+    a.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+    await settle(a);
+    expect(a.got.concat(b.got).filter(m => m.type === 'room_denied')).toEqual([]);
+
+    o.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+    await until(() => expect(a.got).toContainEqual({ type: 'room_denied', roomId: '2', reason: 'denied' }));
+    await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: 'secret', reason: 'denied' }));
+    reset();
+    a.send(draw('2'));
+    o.send(draw('2', 'xyz'));
+    await settle(a); await settle(o);
+    expect(db.chat.create).toHaveBeenCalledTimes(1);
+    expect(withoutPings(a)).toEqual([]);
+});
+
 it('a tab that closes while logging in does not replace the live one', async () => {
     const live = await connect('owner'), friend = await connect('friend');
     await join(live, '1'); await join(friend, '1');
@@ -285,7 +345,7 @@ it('survives a malformed frame from someone who is not logged in', async () => {
 describe('interview stage and timer', () => {
     let row: any;
     beforeEach(() => {
-        row = { stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, revealedHints: 0 };
+        row = { stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, revealedHints: 0, pausedSeconds: null };
         db.interview.findUnique.mockImplementation(async () => row && { ...row });
         db.interview.update.mockImplementation(async ({ data }: any) => ({ ...(row = { ...row, ...data }) }));
     });
@@ -306,6 +366,35 @@ describe('interview stage and timer', () => {
         await until(() => expect(states(c)).toHaveLength(2));
         expect(states(c)[1]).toMatchObject({ stage: 'DONE', stageEndsAt: null, startedAt: started });
         expect(states(c)[1].endedAt).toBeTruthy();
+    });
+
+    it('pausing keeps the time that was left, and a second click changes nothing', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        const pauseTimer = (paused: boolean) => ({ type: 'interview_pause', roomId: '2', paused });
+        o.send(pauseTimer(true)); // no timer yet
+        o.send(stage('CODE', 10));
+        await until(() => expect(states(c).at(-1)?.stage).toBe('CODE'));
+        c.send(pauseTimer(true));
+        await settle(c);
+        expect(states(c).at(-1).pausedSeconds).toBeNull();
+
+        o.send(pauseTimer(true));
+        await until(() => expect(states(c).at(-1).stageEndsAt).toBeNull());
+        const left = states(c).at(-1).pausedSeconds;
+        expect(left).toBeGreaterThan(590);
+        o.send(pauseTimer(true));
+        await settle(o);
+        expect(states(c).at(-1).pausedSeconds).toBe(left);
+
+        o.send(pauseTimer(false));
+        await until(() => expect(states(c).at(-1).pausedSeconds).toBeNull());
+        const s = states(c).at(-1);
+        expect(Date.parse(s.stageEndsAt) - Date.parse(s.serverNow)).toBe(left * 1000);
+
+        o.send(pauseTimer(true));
+        o.send(stage('EXTEND', 5));
+        await until(() => expect(states(c).at(-1)).toMatchObject({ stage: 'EXTEND', pausedSeconds: null }));
     });
 
     it('finishing locks the work for the candidate only, and reopening unlocks it', async () => {

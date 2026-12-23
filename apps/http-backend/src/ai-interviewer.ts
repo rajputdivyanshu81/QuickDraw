@@ -2,6 +2,7 @@ import { RoomServiceClient, ServerError } from 'livekit-server-sdk';
 import { prismaClient } from '@repo/db/client';
 import type { RoomAccessRole } from '@repo/db/access';
 import { loadCandidatePhase } from '@repo/db/interview-access';
+import { problemOf } from './problem.js';
 
 export const AI_OFF_MESSAGE = 'The AI interviewer is off for this interview';
 
@@ -36,7 +37,7 @@ export type AiInterviewerSetup =
 export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole): Promise<AiInterviewerSetup> {
     const room = await prismaClient.room.findUnique({
         where: { id: roomId },
-        select: { track: true, problemId: true, visibility: true }
+        select: { track: true, problemId: true, visibility: true, interview: { select: { setup: true } } }
     });
     if (!room) return { allowed: false };
 
@@ -63,10 +64,12 @@ export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole)
         }
     }
 
+    // An own question is not built into the agent. Only what the candidate reads goes in here.
+    const { brief } = problemOf({ setup: room.interview?.setup, room });
     if (!isPrivate && room.track !== 'LLD') return { allowed: true };
     return {
         allowed: true,
-        metadata: JSON.stringify({ track: room.track, problemId: room.problemId, private: isPrivate, role })
+        metadata: JSON.stringify({ track: room.track, problemId: room.problemId, private: isPrivate, role, ...(brief && { brief }) })
     };
 }
 

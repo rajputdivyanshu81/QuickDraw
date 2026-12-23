@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
 import { middleware } from './middleware.js';
+import { answerNotes } from './problem.js';
 import { requireAiSettings } from './ai-provider.js';
 import { sendAiError } from './ai-routes.js';
 import { MAX_CODE_CHARS, MAX_DIAGRAM_CHARS, reviewWork, ReviewError } from './review.js';
@@ -27,8 +28,7 @@ export function notesToText(html: string): string {
         .trim();
 }
 
-/** `getAnswerNotes` returns private interviewer notes for a problem. They are sent to the AI, never to the browser. */
-export function createReviewRouter(getAnswerNotes: (problemId: string) => string | undefined = () => undefined): Router {
+export function createReviewRouter(): Router {
     const router: Router = Router();
 
     const limiter = rateLimit({
@@ -55,7 +55,7 @@ export function createReviewRouter(getAnswerNotes: (problemId: string) => string
 
             const room = await prismaClient.room.findUnique({
                 where: { id: access.roomId },
-                select: { track: true, problemId: true, visibility: true, document: true }
+                select: { track: true, problemId: true, visibility: true, document: true, interview: { select: { setup: true } } }
             });
             if (!room) {
                 res.status(404).json({ message: 'Room not found' });
@@ -84,7 +84,8 @@ export function createReviewRouter(getAnswerNotes: (problemId: string) => string
                 requireAiSettings(req.body.ai),
                 { ...body.data, notes: notesToText(room.document ?? '') },
                 room.problemId,
-                room.problemId ? getAnswerNotes(room.problemId) : undefined
+                // Private: these go to the AI, never to the browser
+                answerNotes({ setup: room.interview?.setup, room })
             );
 
             // Solo rooms have no Interview row until their first review.
