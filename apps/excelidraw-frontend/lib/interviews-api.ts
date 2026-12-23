@@ -192,6 +192,9 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         create: (input: { mode: "company" | "solo"; track: Track; problemId: string; aiEnabled: boolean }) =>
             request<{ interview: Interview }>("POST", "", input),
         get: (roomId: number | string) => request<InterviewDetails>("GET", room(roomId)),
+        /** Faster than `get`: no reviews or members. */
+        getInterview: (roomId: number | string) =>
+            request<{ interview: LiveInterview }>("GET", `${room(roomId)}?only=interview`),
         report: (roomId: number | string) => request<Report>("GET", `${room(roomId)}/report`),
 
         listInvites: (roomId: number | string) => request<{ invites: Invite[] }>("GET", `${room(roomId)}/invites`),

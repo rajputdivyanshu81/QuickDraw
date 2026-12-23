@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import axios from "axios";
 import { HTTP_BACKEND } from "@/config";
+import { writeCache } from "./useInterviews";
 
 interface CreateRoomOptions {
     prefix?: "room" | "hld" | "lld";
@@ -20,7 +21,7 @@ function uniqueRoomName(prefix: string) {
 /** Creates a room and opens it. Signed-out visitors go to sign-up instead. */
 export function useCreateRoom() {
     const router = useRouter();
-    const { getToken, isLoaded, isSignedIn } = useAuth();
+    const { getToken, isLoaded, isSignedIn, userId } = useAuth();
     const [isCreating, setIsCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -45,7 +46,9 @@ export function useCreateRoom() {
                     { mode: "solo", track: "LLD", problemId },
                     { headers: { Authorization: `Bearer ${token}` } }
                 );
-                router.push(`/canvas/${res.data.interview.roomId}`);
+                const { interview } = res.data;
+                writeCache(`interview:${interview.roomId}:${userId}`, interview);
+                router.push(`/canvas/${interview.roomId}`);
                 return;
             }
             const res = await axios.post(
@@ -64,7 +67,7 @@ export function useCreateRoom() {
         } finally {
             setIsCreating(false);
         }
-    }, [getToken, isLoaded, isSignedIn, router]);
+    }, [getToken, isLoaded, isSignedIn, router, userId]);
 
     return { createRoom, isCreating, error };
 }

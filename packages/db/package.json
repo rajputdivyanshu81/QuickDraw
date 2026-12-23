@@ -5,6 +5,7 @@
   "exports": {
     "./client": "./src/index.ts",
     "./access": "./src/access.ts",
+    "./user-sync": "./src/user-sync.ts",
     "./interview-access": "./src/interview-access.ts"
   },
   "scripts": {

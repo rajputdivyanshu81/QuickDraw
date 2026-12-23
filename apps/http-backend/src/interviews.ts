@@ -8,7 +8,7 @@ import {
     ShareReviewSchema
 } from '@repo/common/interview';
 import { prismaClient } from '@repo/db/client';
-import { getRoomAccess } from '@repo/db/access';
+import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { canControlInterview, interviewMode } from '@repo/db/interview-access';
 import { getLldAnswer, getRevealedFollowUps } from './lld-answers.js';
@@ -77,11 +77,17 @@ interface Viewer {
 
 async function enter(req: Request): Promise<Viewer> {
     const userId = userIdOf(req);
-    const access = await getRoomAccess(prismaClient, userId, req.params.roomId as string);
+    const roomKey = req.params.roomId as string;
+    const parsed = parseRoomKey(roomKey);
+    // Both at once to save a round trip. Nothing is returned until access is confirmed.
+    const [access, byId] = await Promise.all([
+        getRoomAccess(prismaClient, userId, roomKey),
+        parsed && 'id' in parsed ? findInterview(parsed.id) : null
+    ]);
     if (access.status === 'missing') throw new HttpError(404, 'Interview not found');
     if (access.status === 'denied') throw new HttpError(403, 'You do not have access to this interview');
 
-    const interview = await findInterview(access.roomId);
+    const interview = parsed && 'id' in parsed ? byId : await findInterview(access.roomId);
     if (!interview) throw new HttpError(404, 'Interview not found');
     return {
         userId, roomId: access.roomId, role: access.role, interview,
@@ -344,11 +350,14 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
 
     router.get('/:roomId', handle(async req => {
         const viewer = await enter(req);
-        return {
-            interview: publicView(viewer.interview, viewer.role),
-            reviews: await loadReviews(viewer),
-            ...(canControlInterview(viewer.role) ? { members: await loadMembers(viewer.roomId) } : {})
-        };
+        const interview = publicView(viewer.interview, viewer.role);
+        // A room opens with just this, and loads the rest afterwards.
+        if (req.query.only === 'interview') return { interview };
+        const [reviews, members] = await Promise.all([
+            loadReviews(viewer),
+            canControlInterview(viewer.role) ? loadMembers(viewer.roomId) : undefined
+        ]);
+        return { interview, reviews, ...(members && { members }) };
     }));
 
     router.get('/:roomId/report', handle(async req => {

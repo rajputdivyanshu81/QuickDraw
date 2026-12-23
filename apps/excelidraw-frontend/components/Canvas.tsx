@@ -21,7 +21,7 @@ import { useAuth } from "@clerk/nextjs";
 import { BriefPanel } from "./interview/BriefPanel";
 import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { StageBar } from "./interview/StageBar";
-import { useInterviewStatus } from "@/hooks/useInterviews";
+import type { InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
 import { diagramToText } from "@/lib/diagram-to-text";
@@ -41,11 +41,13 @@ const LLD_TABS = ["Brief", "Notes", "Code"] as const;
 export function Canvas({
     roomId,
     socket,
-    token
+    token,
+    interviewStatus: status
     }: {
     socket: WebSocket;
     roomId: string;
     token: string;
+    interviewStatus: InterviewStatus;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [selectedTool, setSelectedTool] = useState<Tool>("rect");
@@ -86,16 +88,15 @@ export function Canvas({
         setTimeout(() => setCopied(false), 2000);
     };
 
-    const [viewMode, setViewMode] = useState<"canvas" | "document" | "both">(problemId ? "both" : "canvas");
+    const [viewMode, setViewMode] = useState<"canvas" | "document" | "both">(problemId || status.details?.interview.track ? "both" : "canvas");
     const [dimensions, setDimensions] = useState({ width: 0, height: 0, ratio: 1 });
     const [splitRatio, setSplitRatio] = useState(50);
     const [isResizingSplit, setIsResizingSplit] = useState(false);
 
     // Ordinary rooms have no interview, so all of this stays empty for them.
-    const status = useInterviewStatus(roomId);
     const { details, refresh: refreshInterview, patch: patchInterview } = status;
-    const { live, setStage, announce } = useInterviewStage(roomId, socket);
     const interview = details?.interview;
+    const { live, setStage, announce } = useInterviewStage(roomId, socket, interview);
     // Tell the others in the room at once, instead of when they next ask
     const panelStatus = {
         ...status,
@@ -152,11 +153,11 @@ export function Canvas({
     const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
 
     // The socket says that something changed. The text of a follow-up comes over HTTP.
-    const revealedHints = live?.revealedHints;
-    const liveAi = live?.aiEnabled;
+    const outdated = !!live && !!interview
+        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled);
     useEffect(() => {
-        if (revealedHints !== undefined) void refreshInterview();
-    }, [revealedHints, liveAi, refreshInterview]);
+        if (outdated) void refreshInterview();
+    }, [outdated, refreshInterview]);
 
     // An interview starts with the brief beside the board
     const interviewTrack = interview?.track;

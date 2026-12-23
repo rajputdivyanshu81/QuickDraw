@@ -38,6 +38,19 @@ export function secondsLeft(stageEndsAt: string | null, offset: number, now: num
     return Math.max(0, Math.ceil((Date.parse(stageEndsAt) - (now + offset)) / 1000));
 }
 
+/** What the server will answer, so a click shows at once. Its answer replaces this. */
+export function withStage<T extends InterviewState & { offset: number }>(state: T, stage: InterviewStage, minutes: number | undefined, now: number): T {
+    const serverNow = now + state.offset;
+    const iso = new Date(serverNow).toISOString();
+    return {
+        ...state,
+        stage,
+        stageEndsAt: minutes && stage !== "DONE" ? new Date(serverNow + minutes * 60_000).toISOString() : null,
+        startedAt: state.startedAt ?? iso,
+        endedAt: stage === "DONE" ? iso : null,
+    };
+}
+
 export function formatSeconds(seconds: number): string {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }

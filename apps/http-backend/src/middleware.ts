@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { verifyToken } from '@clerk/backend';
 import { prismaClient } from '@repo/db/client';
+import { syncUser } from '@repo/db/user-sync';
 
 interface CustomRequest extends Request {
     userId?: string;
@@ -39,22 +40,7 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
         const email = (decoded as any).email || (decoded as any).email_address || `${decoded.sub}@clerk.com`;
         const name = (decoded as any).name || (decoded as any).first_name || "User";
 
-        // Sync user to local DB if not exists
-        // Note: For a production app, use webhooks for syncing. 
-        // This is a simplified version for development.
-        await prismaClient.user.upsert({
-            where: { id: decoded.sub },
-            update: {
-                email,
-                name
-            },
-            create: {
-                id: decoded.sub,
-                email,
-                password: "", // Not used with Clerk
-                name
-            }
-        });
+        await syncUser(prismaClient, { id: decoded.sub, email, name });
 
         req.userId = decoded.sub;
         next();

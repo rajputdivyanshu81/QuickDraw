@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { syncUser } from "@repo/db/user-sync";
 import { canControlInterview } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
@@ -159,19 +160,7 @@ wss.on('connection', async function connection(ws, request) {
   }
 
   try {
-    await prismaClient.user.upsert({
-      where: { id: userId },
-      update: {
-        email: userData.email,
-        name: userData.name
-      },
-      create: {
-        id: userId,
-        email: userData.email,
-        name: userData.name,
-        password: ""
-      }
-    });
+    await syncUser(prismaClient, { id: userId, email: userData.email, name: userData.name });
 
     // Closed while logging in. Registering it now would push out the user's live tab.
     if (ws.readyState !== WebSocket.OPEN) return;

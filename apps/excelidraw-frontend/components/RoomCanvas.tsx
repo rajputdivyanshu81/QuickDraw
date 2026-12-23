@@ -2,6 +2,7 @@
 import { useEffect, useState, Suspense } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { Canvas } from "./Canvas";
+import { useInterviewStatus } from "@/hooks/useInterviews";
 import { WS_URL } from "@/config";
 import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
 
@@ -12,6 +13,8 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
     const [status, setStatus] = useState<RoomSocketStatus>("connecting");
     const [token, setToken] = useState<string | null>(null);
     const [everLive, setEverLive] = useState(false);
+    // Asked for here, so it loads while the drawing server connects
+    const interviewStatus = useInterviewStatus(roomId);
 
     useEffect(() => {
         if (!isLoaded || !isSignedIn) return;
@@ -69,7 +72,7 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
                 </div>
             }>
                 {/* RoomSocket has everything the board, chat and voice use from a WebSocket */}
-                <Canvas roomId={roomId} socket={socket as unknown as WebSocket} token={token} />
+                <Canvas roomId={roomId} socket={socket as unknown as WebSocket} token={token} interviewStatus={interviewStatus} />
             </Suspense>
         </div>
     );

@@ -17,4 +17,6 @@ The board, code editor, brief, stages and AI interviewer were built separately. 
 ## Consequences
 - **Pros**: One layout for solo practice and company interviews, with no second board or socket.
 - **Cons**: The layout needs a wide screen. On a phone the panels are best used one at a time.
-- An interview room makes one extra HTTP request when it opens, and another every 15 seconds.
+- An interview room makes two extra HTTP requests when it opens, and another every 15 seconds. The first asks only for what the stage bar needs.
+- The tab keeps the last interview it saw in `sessionStorage`, so a reload can lay out the room before the server answers. It affects only the layout. The server still checks every request.
+- `syncUser` in `packages/db` saves a signed-in user at most once every 10 minutes per server process, instead of on every request.

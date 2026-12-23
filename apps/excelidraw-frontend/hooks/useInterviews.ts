@@ -44,6 +44,21 @@ export function useLoad<T>(load: () => Promise<T>) {
 
 const POLL_MS = 15_000;
 
+function readCache(key: string): LiveInterview | null {
+    try {
+        return JSON.parse(sessionStorage.getItem(key) ?? "null");
+    } catch {
+        return null;
+    }
+}
+
+export function writeCache(key: string, interview: LiveInterview | null) {
+    try {
+        if (interview) sessionStorage.setItem(key, JSON.stringify(interview));
+        else sessionStorage.removeItem(key);
+    } catch { /* storage is full or blocked, so the next load just waits for the server */ }
+}
+
 export type InterviewStatus = ReturnType<typeof useInterviewStatus>;
 
 /**
@@ -53,8 +68,20 @@ export type InterviewStatus = ReturnType<typeof useInterviewStatus>;
  */
 export function useInterviewStatus(roomId: string) {
     const api = useInterviewsApi();
+    const { userId } = useAuth();
+    const cacheKey = `interview:${roomId}:${userId}`;
     const [details, setDetails] = useState<InterviewDetails | null>(null);
     const newest = useRef(0);
+
+    // A reload shows what this tab last saw at once. The server's answer replaces it.
+    // It only affects the layout: the server checks every request again.
+    useEffect(() => {
+        const interview = userId ? readCache(cacheKey) : null;
+        if (interview) setDetails((current) => current ?? { interview, reviews: [] });
+    }, [cacheKey, userId]);
+    useEffect(() => {
+        if (details && userId) writeCache(cacheKey, details.interview);
+    }, [cacheKey, details, userId]);
 
     const refresh = useCallback(async () => {
         const id = ++newest.current;
@@ -64,12 +91,16 @@ export function useInterviewStatus(roomId: string) {
             return true;
         } catch (e) {
             const refused = e instanceof InterviewApiError && !e.session && (e.status === 403 || e.status === 404);
-            if (refused && id === newest.current) setDetails(null);
+            if (refused && id === newest.current) {
+                setDetails(null);
+                writeCache(cacheKey, null);
+            }
             return !refused;
         }
-    }, [api, roomId]);
+    }, [api, cacheKey, roomId]);
 
     useEffect(() => {
+        if (!userId) return; // Clerk is still loading
         let timer: ReturnType<typeof setTimeout>;
         let stopped = false;
         const poll = async () => {
@@ -77,13 +108,18 @@ export function useInterviewStatus(roomId: string) {
             const again = document.hidden || await refresh();
             if (again && !stopped) timer = setTimeout(poll, POLL_MS);
         };
+        // The stage bar needs only this, so it does not wait for reviews and members.
+        const first = newest.current;
+        api.getInterview(roomId).then(({ interview }) => {
+            if (!stopped && newest.current <= first + 1) setDetails((current) => ({ reviews: [], ...current, interview }));
+        }, () => { /* the full request below reports it */ });
         void poll();
         return () => {
             stopped = true;
             newest.current++;
             clearTimeout(timer);
         };
-    }, [refresh]);
+    }, [api, refresh, roomId, userId]);
 
     /** Shows a change we just made, and ignores any older answer still on its way. */
     const patch = useCallback((change: Partial<LiveInterview>) => {

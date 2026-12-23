@@ -221,8 +221,11 @@ it('a tab that closes while logging in does not replace the live one', async () 
     await join(live, '1'); await join(friend, '1');
     let finish!: () => void;
     db.user.upsert.mockImplementationOnce(() => new Promise<void>(r => { finish = r; }));
+    // Long enough later for the user to be saved again, which is the slow part of logging in
+    const later = Date.now() + 11 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
     const dead = await connect('owner');
-    await until(() => expect(finish).toBeDefined());
+    await until(() => expect(finish).toBeDefined()).finally(() => clock.mockRestore());
     dead.ws.terminate();
     await pause(100);
     finish();
