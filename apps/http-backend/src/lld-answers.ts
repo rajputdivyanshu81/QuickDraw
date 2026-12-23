@@ -107,7 +107,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
             },
             {
                 question: 'Which free place should a driver be given?',
-                answer: 'The smallest size that fits, on the lowest floor that has one. Expect this rule to change.',
+                answer: 'The smallest size that fits, on the lowest floor that has one.',
             },
             {
                 question: 'How is the price worked out?',
@@ -205,11 +205,11 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
         clarifications: [
             {
                 question: 'What should the system aim for when it picks an elevator?',
-                answer: 'Keep waiting times short. A simple rule is fine to begin with, such as the nearest car that is idle or already coming the right way. Expect to change it.',
+                answer: 'Keep waiting times short. A simple rule that you can explain is fine.',
             },
             {
                 question: 'In what order does an elevator make its stops?',
-                answer: 'It keeps going one way until nobody needs it further on, then turns round. It should not zigzag between floors in the order buttons were pressed.',
+                answer: 'That is for you to decide. Nobody should wait forever, and people inside should not be carried back and forth for no reason.',
             },
             {
                 question: 'Can a call be given to a different elevator later?',
@@ -231,10 +231,10 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
         entities: [
             { name: 'ElevatorSystem', responsibility: 'Takes calls from floors, passes each to a car, and reports the state of every car.' },
             { name: 'ElevatorCar', responsibility: 'Knows its floor, direction and doors. Moves one step at a time and stops where needed.' },
-            { name: 'StopPlan', responsibility: 'Keeps one car\'s pending stops and decides which comes next.' },
+            { name: 'StopPlan', responsibility: 'Keeps one car\'s pending stops and decides which comes next. A good simple rule is to keep going one way until no stops are left there, then turn round.' },
             { name: 'HallCall', responsibility: 'A floor and a wanted direction, pressed outside a car.' },
             { name: 'CabinRequest', responsibility: 'A destination floor pressed inside one particular car.' },
-            { name: 'DispatchStrategy', responsibility: 'Interface that picks the car for a hall call.' },
+            { name: 'DispatchStrategy', responsibility: 'Interface that picks the car for a hall call. A good first rule is the nearest car that is idle or already coming the right way.' },
         ],
         relationships: [
             { from: 'ElevatorSystem', to: 'ElevatorCar', kind: 'composition', note: 'One system has one or more cars.' },
@@ -471,7 +471,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
             },
             {
                 prompt: 'The machine must also accept cards. How does your design change?',
-                lookFor: 'A shared way to pay that covers asking for the money, completing and cancelling. For a card, reserve the price first, take it after the item drops and release it if the sale fails. Cards need no change. Watch for a payment interface that only makes sense for coins.',
+                lookFor: 'A shared way to pay that covers asking for the money, completing and cancelling. For a card, reserve the price first, take it after the item drops and release it if the sale fails. Cards need no change. The item must be chosen before the price can be reserved, so "money first, then choose" no longer holds for cards. Watch for a payment interface that only makes sense for coins.',
             },
             {
                 prompt: 'Customers want to buy several items before taking their change. What has to be different?',
@@ -634,7 +634,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
             },
             {
                 question: 'How is a fine worked out, and does it stop someone from borrowing?',
-                answer: 'A fixed amount for each day late, worked out when the book comes back. A member with unpaid fines or a late book cannot borrow.',
+                answer: 'A fixed amount for each day late, worked out when the book comes back. A member with unpaid fines or a late book cannot borrow. Staff can mark a fine as paid.',
             },
             {
                 question: 'What happens when a book that someone is waiting for comes back?',
@@ -771,6 +771,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
             { name: 'ShowSeat', responsibility: 'The status of one seat for one showing: free, held until a time, or booked.' },
             { name: 'Booking', responsibility: 'A customer\'s seats for one showing, the amount, and whether it is pending, confirmed, expired or cancelled.' },
             { name: 'PaymentGateway', responsibility: 'Interface to the outside payment company: charge and refund.' },
+            { name: 'ShowCatalogue', responsibility: 'Finds showings by city, film and date.' },
             { name: 'BookingService', responsibility: 'Runs hold, pay, confirm and cancel in the right order.' },
         ],
         relationships: [
@@ -780,6 +781,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
             { from: 'Show', to: 'Screen', kind: 'association', note: 'Exactly one screen. Showings on a screen must not overlap.' },
             { from: 'Show', to: 'ShowSeat', kind: 'composition', note: 'One for each seat on the screen.' },
             { from: 'ShowSeat', to: 'Seat', kind: 'association', note: 'Exactly one physical seat, shared by many showings.' },
+            { from: 'ShowCatalogue', to: 'Show', kind: 'aggregation', note: 'One catalogue lists many showings.' },
             { from: 'Booking', to: 'Show', kind: 'association', note: 'Exactly one showing.' },
             { from: 'Booking', to: 'ShowSeat', kind: 'association', note: 'One to ten seats, all from the same showing.' },
             { from: 'BookingService', to: 'PaymentGateway', kind: 'association', note: 'Passed in, so tests can use a fake one.' },

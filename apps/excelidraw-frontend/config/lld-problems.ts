@@ -113,7 +113,7 @@ export const LLD_PROBLEMS: LldProblem[] = [
             "The library often owns more than one of the same book.",
             "Members can borrow and return books, with a limit on how many they have and for how long.",
             "A member who returns a book late is charged a fine.",
-            "When every one of a book is out, a member can ask for the next one that comes back.",
+            "When all of them are out, a member can ask for the next one that comes back.",
         ],
         constraints: [
             "Staff at more than one desk can be lending books at the same moment.",
