@@ -3,8 +3,8 @@
 import { useCallback, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { ClipboardList, X } from "lucide-react";
-import { useInterviewStatus, useInterviewsApi, useLoad } from "@/hooks/useInterviews";
-import { canControl, type HumanReview, type InterviewDetails, type LiveInterview } from "@/lib/interviews-api";
+import { useInterviewsApi, useLoad, type InterviewStatus } from "@/hooks/useInterviews";
+import { canControl, type AiReview, type HumanReview, type InterviewDetails } from "@/lib/interviews-api";
 import { AiReviewRequest } from "./AiReviewRequest";
 import { AiSwitch } from "./AiSwitch";
 import { ErrorNote } from "./ErrorNote";
@@ -16,6 +16,8 @@ import "./interview.css";
 
 interface InterviewerPanelProps {
     roomId: string;
+    /** From useInterviewStatus. The room already loads it, so the panel does not ask again. */
+    status: InterviewStatus;
     /** The class diagram as text. Leave out both this and codeText to hide "Get AI feedback". */
     diagramText?: string;
     /** The candidate's code. */
@@ -28,12 +30,14 @@ interface InterviewerPanelProps {
  */
 export function InterviewerPanel(props: InterviewerPanelProps) {
     const { userId } = useAuth();
-    const { details, refresh, patch } = useInterviewStatus(props.roomId);
+    const { details, refresh, patch } = props.status;
     const [open, setOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
     const openButton = useRef<HTMLButtonElement>(null);
     const closeButton = useRef<HTMLButtonElement>(null);
 
     if (!userId || !details || !canControl(details.interview.role)) return null;
+
+    const title = details.interview.mode === "solo" ? "Practice tools" : "Interviewer tools";
 
     const toggle = (next: boolean) => {
         setOpen(next);
@@ -54,14 +58,14 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
                 aria-controls="iv-panel"
                 onClick={() => toggle(true)}
             >
-                <ClipboardList size={18} aria-hidden="true" /> Interviewer tools
+                <ClipboardList size={18} aria-hidden="true" /> {title}
             </button>
 
             {/* Hidden rather than removed, so closing the panel keeps unsaved work. */}
             <aside id="iv-panel" className="iv-panel" aria-labelledby="iv-panel-title" hidden={!open}>
                 <header className="iv-panel-head">
-                    <h2 id="iv-panel-title">Interviewer tools</h2>
-                    <button ref={closeButton} type="button" className="iv-icon-btn" aria-label="Close interviewer tools" onClick={() => toggle(false)}>
+                    <h2 id="iv-panel-title">{title}</h2>
+                    <button ref={closeButton} type="button" className="iv-icon-btn" aria-label={`Close ${title.toLowerCase()}`} onClick={() => toggle(false)}>
                         <X size={20} aria-hidden="true" />
                     </button>
                 </header>
@@ -77,8 +81,8 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
 function Tools({ roomId, diagramText, codeText, userId, details, refresh, patch }: InterviewerPanelProps & {
     userId: string;
     details: InterviewDetails;
-    refresh: () => Promise<unknown>;
-    patch: (change: Partial<LiveInterview>) => void;
+    refresh: InterviewStatus["refresh"];
+    patch: InterviewStatus["patch"];
 }) {
     const api = useInterviewsApi();
     const { interview, reviews } = details;
@@ -107,11 +111,11 @@ function Tools({ roomId, diagramText, codeText, userId, details, refresh, patch 
                 onRevealed={patch}
                 refresh={refresh}
             />
-            <section className="iv-panel-section" aria-label="AI interviewer">
-                <AiSwitch roomId={roomId} enabled={interview.aiEnabled} onChange={(aiEnabled) => patch({ aiEnabled })} onFailed={refresh} />
-            </section>
             {isCompany && (
                 <>
+                    <section className="iv-panel-section" aria-label="AI interviewer">
+                        <AiSwitch roomId={roomId} enabled={interview.aiEnabled} onChange={(aiEnabled) => patch({ aiEnabled })} onFailed={refresh} />
+                    </section>
                     <NotesEditor roomId={roomId} userId={userId} />
                     <ScorecardForm
                         roomId={roomId}
@@ -123,7 +127,16 @@ function Tools({ roomId, diagramText, codeText, userId, details, refresh, patch 
                     />
                 </>
             )}
-            {canAskAi && <AiReviewRequest roomId={roomId} diagramText={diagramText} codeText={codeText} onCreated={refresh} />}
+            {canAskAi && (
+                <AiReviewRequest
+                    roomId={roomId}
+                    diagramText={diagramText}
+                    codeText={codeText}
+                    solo={!isCompany}
+                    saved={reviews.find((r): r is AiReview => r.author === "AI")}
+                    onCreated={refresh}
+                />
+            )}
         </>
     );
 }

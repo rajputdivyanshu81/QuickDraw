@@ -19,6 +19,7 @@ import { UmlOptions } from "./UmlOptions";
 import dynamic from "next/dynamic";
 import { useAuth } from "@clerk/nextjs";
 import { BriefPanel } from "./interview/BriefPanel";
+import { InterviewerPanel } from "./interview/InterviewerPanel";
 import { StageBar } from "./interview/StageBar";
 import { useInterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
@@ -89,9 +90,18 @@ export function Canvas({
     const [isResizingSplit, setIsResizingSplit] = useState(false);
 
     // Ordinary rooms have no interview, so all of this stays empty for them.
-    const { details, refresh: refreshInterview } = useInterviewStatus(roomId);
-    const { live, setStage } = useInterviewStage(roomId, socket);
+    const status = useInterviewStatus(roomId);
+    const { details, refresh: refreshInterview, patch: patchInterview } = status;
+    const { live, setStage, announce } = useInterviewStage(roomId, socket);
     const interview = details?.interview;
+    // Tell the others in the room at once, instead of when they next ask
+    const panelStatus = {
+        ...status,
+        patch: (change: Parameters<typeof patchInterview>[0]) => {
+            patchInterview(change);
+            announce();
+        },
+    };
     const stageBarHeight = live && interview ? STAGE_BAR_HEIGHT : 0;
 
     useEffect(() => {
@@ -348,7 +358,7 @@ export function Canvas({
     };
 
     return (
-        <div className="flex flex-col w-screen h-screen overflow-hidden bg-[#121212]">
+        <div style={{ "--stage-bar": `${stageBarHeight}px` } as React.CSSProperties} className="flex flex-col w-screen h-screen overflow-hidden bg-[#121212]">
             {live && interview && (
                 <StageBar live={live} track={interview.track} canControl={canControl(interview.role)} onStage={setStage} />
             )}
@@ -631,6 +641,7 @@ export function Canvas({
             
             {/* Global Draggable Floating Timer */}
             {!stageBarHeight && <Timer />}
+            <InterviewerPanel roomId={roomId} status={panelStatus} {...(isLld && { diagramText, codeText })} />
             </div>
         </div>
     );

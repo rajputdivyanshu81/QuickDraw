@@ -110,7 +110,7 @@
 .iv-room :focus-visible { outline: 3px solid var(--iv-accent); outline-offset: 2px; }
 .iv-panel-open { position: fixed; right: 16px; bottom: 96px; z-index: 58; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid #3a3a3a; border-radius: 12px; background: #1e1e1e; color: var(--iv-text); font-weight: 600; box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
 .iv-panel-open:hover { background: #2a2a2a; }
-.iv-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(384px, 100vw); border-left: 1px solid #3a3a3a; background: #1e1e1e; box-shadow: -8px 0 24px rgb(0 0 0 / .35); }
+.iv-panel { position: fixed; top: var(--stage-bar, 0px); right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(384px, 100vw); border-left: 1px solid #3a3a3a; background: #1e1e1e; box-shadow: -8px 0 24px rgb(0 0 0 / .35); }
 .iv-panel-head { display: flex; align-items: center; justify-content: space-between; min-height: 56px; padding: 0 8px 0 20px; border-bottom: 1px solid var(--iv-line); }
 .iv-panel-head h2 { font-size: 17px; font-weight: 700; }
 .iv-icon-btn { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; }

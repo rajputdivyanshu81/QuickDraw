@@ -44,9 +44,11 @@ export function useLoad<T>(load: () => Promise<T>) {
 
 const POLL_MS = 15_000;
 
+export type InterviewStatus = ReturnType<typeof useInterviewStatus>;
+
 /**
- * Keeps an interview up to date inside a room. No socket event says that the AI was
- * switched on or a follow-up was revealed, so this asks again every 15 seconds.
+ * Keeps an interview up to date inside a room. The room also calls `refresh` when the
+ * socket reports a change. Asking every 15 seconds covers messages that were missed.
  * `details` is null until the first answer, and for anyone who may not see the interview.
  */
 export function useInterviewStatus(roomId: string) {
