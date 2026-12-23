@@ -21,22 +21,13 @@ This guide outlines the process for contributing to the QuickDraw project.
    pnpm install
    ```
 
-3. Database Setup (Local Docker):
-   ```bash
-   docker-compose up -d
-   pnpm db:generate
-   ```
-
-4. Run Development Environment:
-   ```bash
-   pnpm dev
-   ```
+3. Follow [Run it on your computer](README.md#run-it-on-your-computer) in the README for the database, the settings and the first start.
 
 ## Development Workflow
 
 ### Monorepo Overview
 - apps: Contains the applications (Frontend, HTTP/WS Backends)
-- packages: Contains shared logic, UI components, and configurations
+- packages: Contains shared logic, the database and configurations
 
 ### Commands
 - Format: pnpm format
