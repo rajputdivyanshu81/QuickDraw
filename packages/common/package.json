@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "exports": {
     "./types": "./src/types.ts",
-    "./interview": "./src/interview.ts"
+    "./interview": "./src/interview.ts",
+    "./code": "./src/code.ts"
   },
   "main": "index.js",
   "scripts": {

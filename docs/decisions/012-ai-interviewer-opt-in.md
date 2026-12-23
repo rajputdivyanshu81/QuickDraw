@@ -1,4 +1,4 @@
-# ADR 013: Opt-in AI Interviewer and AI Review
+# ADR 012: Opt-in AI Interviewer and AI Review
 
 ## Status
 Accepted

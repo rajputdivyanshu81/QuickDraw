@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Shared packages are plain TypeScript
+  transpilePackages: ["@repo/common"],
 };
 
 export default nextConfig;
