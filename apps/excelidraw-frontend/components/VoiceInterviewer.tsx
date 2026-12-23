@@ -1,25 +1,50 @@
 "use client";
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useAuth } from "@clerk/nextjs";
 import {
   LiveKitRoom,
   RoomAudioRenderer,
   BarVisualizer,
   VoiceAssistantControlBar,
+  useRoomContext,
   useVoiceAssistant
 } from '@livekit/components-react';
 import '@livekit/components-styles';
 import { HTTP_BACKEND } from '@/config';
+import { WORKSPACE_TOPIC, packWorkspace, waitBeforeSending } from '@/lib/ai-workspace';
 
-export function VoiceInterviewer({ roomId, inline = false }: { roomId: string, inline?: boolean }) {
+interface VoiceInterviewerProps {
+  roomId: string;
+  inline?: boolean;
+  /**
+   * Whether the AI may be used in this room. Pass Interview.aiEnabled in company interviews.
+   * false shows nothing. true also tells everyone in the room that the AI is on.
+   * Leave it out in solo rooms. The server checks this too.
+   */
+  aiAvailable?: boolean;
+  /** The class diagram as text. Sent to the AI while the call is open. */
+  diagramText?: string;
+  /** The candidate's code. Sent to the AI while the call is open. */
+  codeText?: string;
+}
+
+export function VoiceInterviewer(props: VoiceInterviewerProps) {
+  // Unmounting ends the call and forgets the token, so turning the AI on again needs a new click.
+  if (props.aiAvailable === false) return null;
+  return <Interviewer {...props} />;
+}
+
+function Interviewer({ roomId, inline = false, aiAvailable, diagramText, codeText }: VoiceInterviewerProps) {
   const [token, setToken] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
   const [showUI, setShowUI] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const { getToken } = useAuth();
 
   const startInterview = useCallback(async () => {
     setIsConnecting(true);
+    setError(null);
     try {
       const authToken = await getToken();
       const res = await fetch(`${HTTP_BACKEND}/api/livekit/token`, {
@@ -31,18 +56,31 @@ export function VoiceInterviewer({ roomId, inline = false }: { roomId: string, i
         body: JSON.stringify({ roomName: `interview-${roomId}` })
       });
       const data = await res.json();
+      if (!res.ok) {
+        setError(data.message || 'Could not start the AI interviewer');
+        return;
+      }
       setToken(data.token);
       setUrl(data.url);
     } catch (e) {
       console.error(e);
+      setError('Could not start the AI interviewer');
     } finally {
       setIsConnecting(false);
     }
   }, [roomId, getToken]);
 
+  const hasWorkspace = diagramText !== undefined || codeText !== undefined;
+  const notice = (error || aiAvailable) && (
+    <span role="status" className={`text-xs whitespace-nowrap ${error ? 'text-red-400' : 'text-indigo-400'}`}>
+      {error ?? 'AI interviewer is on'}
+    </span>
+  );
+
   if (!token || !url) {
     if (inline) {
       return (
+        <div className="flex items-center gap-2">
         <button
           onClick={startInterview}
           disabled={isConnecting}
@@ -58,6 +96,8 @@ export function VoiceInterviewer({ roomId, inline = false }: { roomId: string, i
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
           )}
         </button>
+        {notice}
+        </div>
       );
     }
 
@@ -69,22 +109,24 @@ export function VoiceInterviewer({ roomId, inline = false }: { roomId: string, i
           className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-full shadow-lg transition-all hover:scale-105 active:scale-95"
         >
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
-          {isConnecting ? "Connecting to AI..." : "Start HLD AI Interview"}
+          {isConnecting ? "Connecting to AI..." : hasWorkspace ? "Start AI Interview" : "Start HLD AI Interview"}
         </button>
+        {notice}
       </div>
     );
   }
 
   if (inline) {
     return (
-      <div className="relative flex items-center justify-center">
+      <div className="relative flex items-center justify-center gap-2">
         <button
           onClick={() => setShowUI(!showUI)}
           className={`p-2 rounded-lg flex items-center justify-center transition-colors ${showUI ? 'bg-[#2a2a2a] text-indigo-400 border border-[#3a3a3a]' : 'text-gray-400 hover:text-indigo-400 hover:bg-[#2a2a2a]/50'}`}
-          title="Toggle AI Interview Panel"
+          title="Show or hide the AI panel. Use Disconnect to stop the AI."
         >
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
         </button>
+        {notice}
         <div className={`fixed bottom-6 left-6 md:left-24 w-80 bg-[#1e1e1e] rounded-xl shadow-2xl p-5 border border-[#2a2a2a] z-50 ${showUI ? 'block' : 'hidden'}`}>
           <LiveKitRoom
             serverUrl={url}
@@ -99,6 +141,7 @@ export function VoiceInterviewer({ roomId, inline = false }: { roomId: string, i
             }}
           >
             <RoomAudioRenderer />
+            {hasWorkspace && <WorkspaceSync diagram={diagramText ?? ''} code={codeText ?? ''} />}
             <AgentUI onClose={() => setShowUI(false)} />
           </LiveKitRoom>
         </div>
@@ -118,10 +161,33 @@ export function VoiceInterviewer({ roomId, inline = false }: { roomId: string, i
         onDisconnected={() => setToken(null)}
       >
         <RoomAudioRenderer />
+        {hasWorkspace && <WorkspaceSync diagram={diagramText ?? ''} code={codeText ?? ''} />}
         <AgentUI onClose={() => setToken(null)} />
       </LiveKitRoom>
     </div>
   );
+}
+
+/** Keeps the agent up to date with the newest diagram and code. */
+function WorkspaceSync({ diagram, code }: { diagram: string; code: string }) {
+  const room = useRoomContext();
+  const { agent } = useVoiceAssistant();
+  const agentIdentity = agent?.identity;
+  const lastSentAt = useRef(0);
+  const payload = packWorkspace(diagram, code);
+
+  useEffect(() => {
+    if (!agentIdentity) return;
+    const timer = setTimeout(() => {
+      lastSentAt.current = Date.now();
+      room.localParticipant
+        .sendText(payload, { topic: WORKSPACE_TOPIC, destinationIdentities: [agentIdentity] })
+        .catch((e) => console.error('Could not send the workspace to the AI:', e));
+    }, waitBeforeSending(lastSentAt.current, Date.now()));
+    return () => clearTimeout(timer);
+  }, [room, agentIdentity, payload]);
+
+  return null;
 }
 
 function AgentUI({ onClose }: { onClose: () => void }) {

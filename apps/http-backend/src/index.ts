@@ -8,6 +8,8 @@ import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
 import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
+import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer } from './ai-interviewer.js';
+import { createReviewRouter } from './review-routes.js';
 
 dotenv.config();
 
@@ -415,6 +417,7 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
     try {
         // The server picks the voice room. Whoever holds this token can listen in.
         let roomName = `interview-${userId}`;
+        let metadata: string | undefined;
         if (requested !== undefined) {
             const access = await roomAccess(req, String(requested).replace(/^interview-/, ""));
             if (access.status === "missing") {
@@ -425,12 +428,19 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
                 res.status(403).json({ message: "You do not have access to this room" });
                 return;
             }
-            roomName = `interview-${access.roomId}`;
+            const ai = await prepareAiInterviewer(access.roomId, access.role);
+            if (!ai.allowed) {
+                res.status(403).json({ message: AI_OFF_MESSAGE });
+                return;
+            }
+            roomName = aiRoomName(access.roomId);
+            metadata = ai.metadata;
         }
 
         const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
             identity: participantName,
             name: participantName,
+            metadata,
         });
 
         at.addGrant({ 
@@ -452,6 +462,9 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
         res.status(500).json({ message: "Failed to generate LiveKit token" });
     }
 });
+
+// Pass getAnswerNotes here once the server has answer notes for the problems.
+app.use(createReviewRouter());
 
 const PORT = process.env.PORT || 3001;
 if (process.env.NODE_ENV !== "test") {

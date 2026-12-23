@@ -5,9 +5,14 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({
     user: { upsert: vi.fn() },
     room: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
-    chat: { findMany: vi.fn() }
+    chat: { findMany: vi.fn() },
+    interview: { findUnique: async () => ({ aiEnabled: true }) }
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
+vi.mock('livekit-server-sdk', async load => ({
+    ...await load<object>(),
+    RoomServiceClient: class { createRoom = async (options: object) => options; }
+}));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }
 }));
@@ -15,7 +20,7 @@ vi.mock('@clerk/backend', () => ({
 // '.ts' is needed: src/ also holds an old compiled index.js
 let server: Server, base: string;
 beforeAll(async () => {
-    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_API_KEY: 'k', LIVEKIT_API_SECRET: 's'.repeat(32) });
+    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_API_KEY: 'k', LIVEKIT_API_SECRET: 's'.repeat(32), LIVEKIT_URL: 'wss://test.invalid' });
     const { app } = await import('./index.ts');
     server = app.listen(0);
     base = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -31,6 +36,7 @@ beforeEach(() => {
         ].find(r => r.id === where.id || r.slug === where.slug);
         if (!row) return null;
         if (select.document) return { document: 'notes' };
+        if (!select.members) return { visibility: row.visibility, track: null, problemId: null };
         return { ...row, adminId: 'owner', members: select.members.where.userId === 'cand' ? [{ role: 'CANDIDATE' }] : [] };
     });
 });
