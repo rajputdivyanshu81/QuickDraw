@@ -8,14 +8,15 @@
     "dev": "npx tsx --env-file=.env ./src/index.ts",
     "lint": "tsc --noEmit",
     "check-types": "tsc --noEmit",
-    "test": "echo \"No tests yet\""
+    "test": "vitest run"
   },
   "devDependencies": {
     "@repo/backend-common": "workspace:*",
     "@repo/common": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/estree": "^1.0.9",
-    "@types/node": "^26.1.1"
+    "@types/node": "^26.1.1",
+    "vitest": "^3.2.4"
   },
   "keywords": [],
   "author": "",

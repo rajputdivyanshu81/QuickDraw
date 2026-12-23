@@ -18,6 +18,10 @@ model User {
   chats               Chat[]
   roomMessages        RoomMessage[]
   payments            Payment[]
+  memberships         RoomMember[]
+  invitesCreated      RoomInvite[]
+  reviews             InterviewReview[]
+  interviewNotes      InterviewNote[]
 }
 
 model Payment {
@@ -37,11 +41,126 @@ model Room {
   createdAt DateTime @default(now())
   adminId   String
   document  String?  @default("")
+  track      RoomTrack?
+  problemId  String?
+  visibility RoomVisibility @default(LINK)
   admin     User     @relation(fields: [adminId], references: [id])
   chats     Chat[]
   roomMessages RoomMessage[]
+  members   RoomMember[]
+  invites   RoomInvite[]
+  interview Interview?
+  codeDocument CodeDocument?
 }
 
+enum RoomTrack {
+  HLD
+  LLD
+}
+
+enum RoomVisibility {
+  LINK
+  PRIVATE
+}
+
+enum RoomRole {
+  OWNER
+  INTERVIEWER
+  CANDIDATE
+}
+
+enum InterviewStage {
+  CLARIFY
+  ENTITIES
+  DIAGRAM
+  CODE
+  EXTEND
+  DONE
+}
+
+enum ReviewAuthor {
+  HUMAN
+  AI
+}
+
+model RoomMember {
+  roomId    Int
+  userId    String
+  role      RoomRole
+  createdAt DateTime @default(now())
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([roomId, userId])
+  @@index([userId])
+}
+
+model RoomInvite {
+  id          String    @id @default(uuid())
+  roomId      Int
+  role        RoomRole
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdById String
+  createdAt   DateTime  @default(now())
+  room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  createdBy   User      @relation(fields: [createdById], references: [id])
+
+  @@index([roomId])
+}
+
+model Interview {
+  id            Int             @id @default(autoincrement())
+  roomId        Int             @unique
+  stage         InterviewStage  @default(CLARIFY)
+  stageEndsAt   DateTime?
+  startedAt     DateTime?
+  endedAt       DateTime?
+  aiEnabled     Boolean         @default(false)
+  revealedHints Int             @default(0)
+  createdAt     DateTime        @default(now())
+  room          Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  notes         InterviewNote[]
+  reviews       InterviewReview[]
+}
+
+/// Visible to the author and other interviewers. Never sent to candidates.
+model InterviewNote {
+  id          Int       @id @default(autoincrement())
+  interviewId Int
+  authorId    String
+  body        String
+  updatedAt   DateTime  @updatedAt
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  author      User      @relation(fields: [authorId], references: [id])
+
+  @@unique([interviewId, authorId])
+}
+
+/// A scorecard from a person, or feedback from the AI (authorId is then empty).
+model InterviewReview {
+  id          Int          @id @default(autoincrement())
+  interviewId Int
+  author      ReviewAuthor
+  authorId    String?
+  scores      Json
+  summary     String
+  shared      Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  interview   Interview    @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  user        User?        @relation(fields: [authorId], references: [id])
+
+  @@index([interviewId])
+}
+
+/// Yjs state for all code files in a room.
+model CodeDocument {
+  roomId    Int      @id
+  state     Bytes
+  updatedAt DateTime @updatedAt
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+}
 
 model Chat {
   id        Int      @id @default(autoincrement())

@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "check-types": "tsc --noEmit",
-    "test": "echo \"No tests yet\""
+    "test": "vitest run"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.36.8",
@@ -18,6 +18,7 @@
     "@repo/ui": "workspace:*",
     "@vercel/analytics": "^2.0.1",
     "axios": "^1.15.2",
+    "dompurify": "^3.2.6",
     "framer-motion": "^12.27.5",
     "jspdf": "^4.0.0",
     "livekit-client": "^2.20.1",
@@ -34,9 +35,11 @@
     "@types/react-dom": "19.0.3",
     "eslint": "^9",
     "eslint-config-next": "15.1.6",
+    "jsdom": "^26.1.0",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
-    "typescript": "5.8.3"
+    "typescript": "5.8.3",
+    "vitest": "^3.2.4"
   },
   "engines": {
     "node": "22.x"

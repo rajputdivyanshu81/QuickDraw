@@ -6,6 +6,7 @@ import { HTTP_BACKEND } from "@/config";
 import { Heading1, Heading2, Heading3, List, ListOrdered, Code, Terminal, Sparkles, ChevronDown, Plus, AlignLeft } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
+import { sanitizeNotes } from "@/lib/sanitize-notes";
 
 export function DocumentEditor({ roomId }: { roomId: string }) {
     const { getToken } = useAuth();
@@ -78,7 +79,7 @@ export function DocumentEditor({ roomId }: { roomId: string }) {
                     setContent(htmlContent);
                     lastPushedContent.current = htmlContent;
                     if (editorRef.current && editorRef.current.innerHTML !== htmlContent) {
-                        editorRef.current.innerHTML = htmlContent;
+                        editorRef.current.innerHTML = sanitizeNotes(htmlContent);
                     }
                 }
             } catch (e) {
@@ -112,7 +113,7 @@ export function DocumentEditor({ roomId }: { roomId: string }) {
                     setContent(remoteContent);
                     lastPushedContent.current = remoteContent;
                     if (editorRef.current) {
-                        editorRef.current.innerHTML = remoteContent;
+                        editorRef.current.innerHTML = sanitizeNotes(remoteContent);
                     }
                 }
             } catch (e) {
@@ -210,7 +211,7 @@ export function DocumentEditor({ roomId }: { roomId: string }) {
                 ref={editorRef}
                 contentEditable
                 onInput={handleInput}
-                className="flex-1 w-full bg-transparent text-gray-200 focus:outline-none overflow-y-auto text-base leading-relaxed placeholder-gray-500 pb-20 prose prose-invert max-w-none pl-14 
+                className="flex-1 w-full [contain:paint] bg-transparent text-gray-200 focus:outline-none overflow-y-auto text-base leading-relaxed placeholder-gray-500 pb-20 prose prose-invert max-w-none pl-14 
                 [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:my-4 [&_h1]:text-white
                 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:my-3 [&_h2]:text-gray-200
                 [&_h3]:text-xl [&_h3]:font-medium [&_h3]:my-2 [&_h3]:text-gray-300

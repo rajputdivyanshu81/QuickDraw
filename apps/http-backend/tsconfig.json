@@ -3,5 +3,6 @@
     "compilerOptions": {
         "rootDir": "./src",
         "outDir": "./dist"
-    }
+    },
+    "exclude": ["node_modules", "dist", "src/**/*.test.ts", "vitest.config.mts"]
 }

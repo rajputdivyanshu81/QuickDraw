@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import { middleware } from './middleware.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
+import { getRoomAccess } from '@repo/db/access';
 import cors from "cors";
 import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
@@ -10,7 +11,7 @@ import { rateLimit } from 'express-rate-limit';
 
 dotenv.config();
 
-const app = express();
+export const app: express.Express = express();
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cors());
@@ -18,6 +19,14 @@ app.use(cors());
 console.log("HTTP Backend starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
 console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
+
+const MAX_DOCUMENT_LENGTH = 10_000_000;
+
+/** Looks up the caller's access to a room. `middleware` must have run first. */
+function roomAccess(req: Request, key: string) {
+    // @ts-ignore: set by middleware
+    return getRoomAccess(prismaClient, req.userId as string, key);
+}
 
 app.post("/room", middleware, async (req: Request, res: Response) => {
     const parsedData = CreateRoomSchema.safeParse(req.body);
@@ -50,25 +59,20 @@ app.post("/room", middleware, async (req: Request, res: Response) => {
 
 app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
     try {
-        const roomIdStr = req.params.roomId as string;
-        let roomId = Number(roomIdStr);
-
-        if (isNaN(roomId)) {
-            // Must be a slug, resolve it to ID
-            const room = await prismaClient.room.findFirst({
-                where: { slug: roomIdStr }
-            });
-            if (room) {
-                roomId = room.id;
-            } else {
-                res.json({ messages: [] });
-                return;
-            }
+        const access = await roomAccess(req, req.params.roomId as string);
+        if (access.status === "denied") {
+            res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
+        // A room opened by name may not exist until its WebSocket join creates it.
+        if (access.status === "missing") {
+            res.json({ messages: [] });
+            return;
         }
 
         const messages = await prismaClient.chat.findMany({
             where: {
-                roomId: roomId
+                roomId: access.roomId
             },
             orderBy: {
                 id: "asc"
@@ -87,12 +91,15 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
     }
 })
 
+// Public, so it returns only what is needed to open a link room.
 app.get("/room/:slug", async (req: Request, res: Response) => {
     const slug = req.params.slug as string;
     const room = await prismaClient.room.findFirst({
         where: {
-            slug
-        }
+            slug,
+            visibility: "LINK"
+        },
+        select: { id: true, slug: true }
     });
 
     res.json({
@@ -102,22 +109,22 @@ app.get("/room/:slug", async (req: Request, res: Response) => {
 
 app.get("/document/:roomId", middleware, async (req: Request, res: Response) => {
     try {
-        const roomIdStr = req.params.roomId as string;
-        let roomId = Number(roomIdStr);
-        let room;
-
-        if (isNaN(roomId)) {
-            room = await prismaClient.room.findFirst({ where: { slug: roomIdStr } });
-        } else {
-            room = await prismaClient.room.findFirst({ where: { id: roomId } });
-        }
-
-        if (!room) {
+        const access = await roomAccess(req, req.params.roomId as string);
+        if (access.status === "missing") {
             res.status(404).json({ message: "Room not found" });
             return;
         }
+        if (access.status === "denied") {
+            res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
 
-        res.json({ document: room.document || "" });
+        const room = await prismaClient.room.findUnique({
+            where: { id: access.roomId },
+            select: { document: true }
+        });
+
+        res.json({ document: room?.document || "" });
     } catch (e) {
         console.error(e);
         res.status(500).json({ message: "Error fetching document" });
@@ -126,23 +133,30 @@ app.get("/document/:roomId", middleware, async (req: Request, res: Response) => 
 
 app.put("/document/:roomId", middleware, async (req: Request, res: Response) => {
     try {
-        const roomIdStr = req.params.roomId as string;
-        let roomId = Number(roomIdStr);
         const { document } = req.body;
-
-        if (isNaN(roomId)) {
-            const room = await prismaClient.room.findFirst({ where: { slug: roomIdStr } });
-            if (room) roomId = room.id;
+        if (typeof document !== "string") {
+            res.status(400).json({ message: "document must be a string" });
+            return;
+        }
+        if (document.length > MAX_DOCUMENT_LENGTH) {
+            res.status(413).json({ message: "Notes are too long to save" });
+            return;
         }
 
-        if (isNaN(roomId)) {
+        const access = await roomAccess(req, req.params.roomId as string);
+        if (access.status === "missing") {
             res.status(404).json({ message: "Room not found" });
+            return;
+        }
+        if (access.status === "denied") {
+            res.status(403).json({ message: "You do not have access to this room" });
             return;
         }
 
         await prismaClient.room.update({
-            where: { id: roomId },
-            data: { document }
+            where: { id: access.roomId },
+            data: { document },
+            select: { id: true }
         });
 
         res.json({ success: true });
@@ -390,7 +404,7 @@ const tokenRateLimiter = rateLimit({
 app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request, res: Response) => {
     // @ts-ignore
     const userId = req.userId;
-    const roomName = req.body.roomName || `interview-${userId}`;
+    const requested = req.body.roomName;
     const participantName = `User-${userId}`;
 
     if (!process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET) {
@@ -399,6 +413,21 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
     }
 
     try {
+        // The server picks the voice room. Whoever holds this token can listen in.
+        let roomName = `interview-${userId}`;
+        if (requested !== undefined) {
+            const access = await roomAccess(req, String(requested).replace(/^interview-/, ""));
+            if (access.status === "missing") {
+                res.status(404).json({ message: "Room not found" });
+                return;
+            }
+            if (access.status === "denied") {
+                res.status(403).json({ message: "You do not have access to this room" });
+                return;
+            }
+            roomName = `interview-${access.roomId}`;
+        }
+
         const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
             identity: participantName,
             name: participantName,
@@ -425,6 +454,8 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
 });
 
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-});
+if (process.env.NODE_ENV !== "test") {
+    app.listen(PORT, () => {
+        console.log(`Server is running on port ${PORT}`);
+    });
+}

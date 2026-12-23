@@ -39,6 +39,15 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
                     }));
                 };
 
+                // Without this, someone refused entry would draw on a board that never saves.
+                ws.addEventListener("message", (event) => {
+                    const data = JSON.parse(event.data);
+                    if (data.type !== "room_denied") return;
+                    setError(data.reason === "missing"
+                        ? "This room does not exist. Check the link and try again."
+                        : "This room is private. Ask the owner for an invite.");
+                });
+
                 ws.onerror = (_e) => {
                     console.error("WebSocket error:", _e);
                     setError("Failed to connect to the drawing server. Please try again.");

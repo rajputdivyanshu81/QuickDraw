@@ -2,18 +2,20 @@
   "name": "@repo/db",
   "version": "1.0.0",
   "main": "index.js",
-  "exports":{
-    "./client": "./src/index.ts"
+  "exports": {
+    "./client": "./src/index.ts",
+    "./access": "./src/access.ts"
   },
   "scripts": {
-    "test": "echo \"No tests yet\"",
+    "test": "vitest run",
     "lint": "tsc --noEmit",
     "check-types": "tsc --noEmit",
     "db:generate": "prisma generate",
     "postinstall": "pnpm run db:generate"
   },
   "devDependencies": {
-    "@repo/typescript-config": "workspace:*"
+    "@repo/typescript-config": "workspace:*",
+    "vitest": "^3.2.4"
   },
   "keywords": [],
   "author": "",

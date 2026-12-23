@@ -1,9 +1,11 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
+import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
 
 const port = Number(process.env.PORT) || 8080;
-const wss = new WebSocketServer({ port });
+export const wss = new WebSocketServer({ port });
 
 console.log("WebSocket Server starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
@@ -11,12 +13,32 @@ console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
 
 interface User {
   ws: WebSocket,
-  rooms: string[],
+  /** Rooms this connection was let into: room id -> the id or slug it joined with. */
+  rooms: Map<number, string>,
   userId: string,
   name: string
 }
 
 const users: User[] = [];
+
+/** Sends to everyone in the room. Each client gets back the room key it joined with. */
+function broadcast(roomId: number, payload: Record<string, unknown>, except?: WebSocket) {
+  for (const user of users) {
+    const key = user.rooms.get(roomId);
+    if (key === undefined || user.ws === except) continue;
+    user.ws.send(JSON.stringify({ ...payload, roomId: key }));
+  }
+}
+
+function sendToUser(roomId: number, targetUserId: string, payload: Record<string, unknown>) {
+  const target = users.find(u => u.userId === targetUserId);
+  const key = target?.rooms.get(roomId);
+  if (!target || key === undefined) {
+    console.warn(`Target user is not in room ${roomId}, dropped ${payload.type}`);
+    return;
+  }
+  target.ws.send(JSON.stringify({ ...payload, roomId: key }));
+}
 
 async function checkUser(token: string): Promise<{ userId: string, email: string, name: string } | null> {
   const secretKey = process.env.CLERK_SECRET_KEY;
@@ -69,6 +91,48 @@ wss.on('connection', async function connection(ws, request) {
 
   const userId = userData.userId;
 
+  // Kept per connection, not in `users`: a second tab replaces the first one in
+  // `users`, and the first tab's edits must still be saved.
+  const joined = new Map<string, Promise<RoomAccess> | null>();
+
+  /**
+   * Access for a room this connection asked to join, or null. Events that arrive
+   * while the join is still being checked wait for it. A failed lookup is retried
+   * on the next event.
+   */
+  async function accessFor(key: string): Promise<{ roomId: number } | null> {
+    if (!joined.has(key)) return null;
+    let pending = joined.get(key);
+    if (!pending) {
+      pending = openRoom(key);
+      joined.set(key, pending);
+    }
+    let access: RoomAccess;
+    try {
+      access = await pending;
+    } catch (e) {
+      if (joined.get(key) === pending) joined.set(key, null);
+      throw e;
+    }
+    if (access.status !== "ok" || joined.get(key) !== pending) return null;
+    users.find(u => u.ws === ws)?.rooms.set(access.roomId, key);
+    return access;
+  }
+
+  /** Opening an unknown name creates that room. Unknown numeric ids do not. */
+  async function openRoom(key: string): Promise<RoomAccess> {
+    const access = await getRoomAccess(prismaClient, userId, key);
+    const parsed = parseRoomKey(key);
+    if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
+    try {
+      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId } });
+      return { status: "ok", roomId: room.id, role: "OWNER" };
+    } catch {
+      // Someone else may have created it at the same moment
+      return getRoomAccess(prismaClient, userId, key);
+    }
+  }
+
   try {
     await prismaClient.user.upsert({
       where: { id: userId },
@@ -93,7 +157,7 @@ wss.on('connection', async function connection(ws, request) {
 
     users.push({
       userId,
-      rooms: [],
+      rooms: new Map(),
       ws,
       name: userData.name
     });
@@ -104,26 +168,12 @@ wss.on('connection', async function connection(ws, request) {
         const user = users[index];
         if (user) {
           const uId = user.userId;
-          const uRooms = [...user.rooms];
+          const uRooms = [...user.rooms.keys()];
           console.log(`User registry cleanup: ${uId} disconnected`);
           users.splice(index, 1);
 
           // Notify others in rooms that this user left voice
-          uRooms.forEach(room => {
-            users.forEach(other => {
-              if (other.rooms.includes(room)) {
-                try {
-                  other.ws.send(JSON.stringify({
-                    type: "voice_left",
-                    userId: uId,
-                    roomId: room
-                  }));
-                } catch (e) {
-                  // Ignore send errors for disconnected peers
-                }
-              }
-            });
-          });
+          uRooms.forEach(roomId => broadcast(roomId, { type: "voice_left", userId: uId }));
         }
       }
     });
@@ -154,364 +204,111 @@ wss.on('connection', async function connection(ws, request) {
     }
 
     try {
-      await processParsedMessage(parsedData);
+      const result = ClientMessageSchema.safeParse(parsedData);
+      if (!result.success) {
+        console.warn("Ignored invalid WS message from", userId, result.error.issues[0]?.path.join("."));
+        return;
+      }
+      await processMessage(result.data);
     } catch (e) {
       console.error("Error processing WS message:", e);
     }
   }
 
-  async function processParsedMessage(parsedData: any) {
-
-    async function resolveRoomId(idOrSlug: string, autoCreate = false): Promise<number | null> {
-      const id = Number(idOrSlug);
-      if (!isNaN(id)) {
-        const room = await prismaClient.room.findUnique({ where: { id } });
-        if (room) return room.id;
-
-        if (autoCreate) {
-          try {
-            const newRoom = await prismaClient.room.create({
-              data: {
-                id,
-                slug: `${id}-${Math.random().toString(36).substring(2, 6)}`,
-                adminId: userId
-              }
-            });
-            return newRoom.id;
-          } catch (e) {
-            // Might have been created by another parallel request
-            const retry = await prismaClient.room.findUnique({ where: { id } });
-            return retry ? retry.id : null;
-          }
-        }
-        return null;
+  async function processMessage(event: ClientMessage) {
+    if (event.type === "join_room") {
+      if (!joined.has(event.roomId)) joined.set(event.roomId, null);
+      const access = await accessFor(event.roomId);
+      if (!access && joined.has(event.roomId)) {
+        const reason = (await joined.get(event.roomId))?.status;
+        joined.delete(event.roomId); // so asking again after an invite is checked afresh
+        ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason }));
       }
+      return;
+    }
 
-      const room = await prismaClient.room.findFirst({
-        where: { slug: idOrSlug }
+    if (event.type === "leave_room") {
+      joined.delete(event.roomId);
+      const user = users.find(u => u.ws === ws);
+      user?.rooms.forEach((key, id) => {
+        if (key === event.roomId) user.rooms.delete(id);
       });
-      if (room) return room.id;
-
-      if (autoCreate) {
-        try {
-          const newRoom = await prismaClient.room.create({
-            data: {
-              slug: idOrSlug,
-              adminId: userId
-            }
-          });
-          return newRoom.id;
-        } catch (e) {
-          const retry = await prismaClient.room.findFirst({ where: { slug: idOrSlug } });
-          return retry ? retry.id : null;
-        }
-      }
-      return null;
+      return;
     }
 
-    /** Moved to handleMessage helper **/
-
-    if (parsedData.type === "join_room") {
-      const user = users.find(x => x.ws === ws);
-      const roomIdToJoin = parsedData.roomId.toString();
-      console.log(`User ${user?.userId} joining room: ${roomIdToJoin}`);
-      if (user && !user.rooms.includes(roomIdToJoin)) {
-        user.rooms.push(roomIdToJoin);
-        // Ensure room exists
-        await resolveRoomId(roomIdToJoin, true);
-      }
+    // Nothing below runs for a room this connection was not let into.
+    const access = await accessFor(event.roomId);
+    if (!access) {
+      console.warn(`Ignored ${event.type} from ${userId}: not in room ${event.roomId}`);
+      return;
     }
+    const { roomId } = access;
+    const name = userData?.name || "User";
 
-    if (parsedData.type === "leave_room") {
-      const user = users.find(x => x.ws === ws);
-      if (user) {
-        user.rooms = user.rooms.filter(x => x !== parsedData.roomId);
-      }
-    }
+    switch (event.type) {
+      case "chat":
+        await prismaClient.chat.create({ data: { roomId, message: event.message, userId } });
+        broadcast(roomId, { type: "chat", message: event.message });
+        return;
 
-    console.log("-----------------------------------");
-    console.log("WebSocket message received:", parsedData.type, "from", userId);
-
-    if (parsedData.type === "chat") {
-      const roomIdStr = parsedData.roomId;
-      const message = parsedData.message;
-      const roomId = await resolveRoomId(roomIdStr, true);
-
-      console.log(`Received chat for room: ${roomIdStr} (ID: ${roomId})`);
-
-      if (roomId) {
-        try {
-          await prismaClient.chat.create({
-            data: {
-              roomId,
-              message,
-              userId
-            }
-          });
-          console.log(`Saved chat to DB for room ID: ${roomId}`);
-
-          console.log(`Broadcasting to ${users.length} users...`);
-          users.forEach(user => {
-            console.log(`User ${user.userId} rooms: ${user.rooms.join(', ')}`);
-            if (user.rooms.includes(roomIdStr.toString())) {
-              console.log(`Sending message to user ${user.userId}`);
-              user.ws.send(JSON.stringify({
-                type: "chat",
-                message: message,
-                roomId: roomIdStr
-              }))
-            }
-          });
-        } catch (e) {
-          console.error("Chat creation failed:", e);
-        }
-      } else {
-        console.error(`Could not resolve room ID for: ${roomIdStr}`);
-      }
-    }
-
-    if (parsedData.type === "delete_shape") {
-      const roomIdStr = parsedData.roomId;
-      const shapeId = parsedData.shapeId;
-      if (!roomIdStr || !shapeId) return;
-
-      const roomId = await resolveRoomId(roomIdStr);
-
-      if (roomId) {
+      case "delete_shape":
         await prismaClient.chat.deleteMany({
-          where: {
-            roomId,
-            message: {
-              contains: `"id":"${shapeId}"`
-            }
-          }
+          where: { roomId, message: { contains: `"id":"${event.shapeId}"` } }
         });
+        broadcast(roomId, { type: "delete_shape", shapeId: event.shapeId });
+        return;
 
-        users.forEach(user => {
-          if (user.rooms.includes(roomIdStr.toString())) {
-            user.ws.send(JSON.stringify({
-              type: "delete_shape",
-              shapeId,
-              roomId: roomIdStr.toString()
-            }))
-          }
-        })
-      }
-    }
-
-    if (parsedData.type === "update_shape") {
-      const roomIdStr = parsedData.roomId;
-      const shape = parsedData.shape;
-      if (!roomIdStr || !shape || !shape.id) return;
-
-      const roomId = await resolveRoomId(roomIdStr);
-
-      if (roomId) {
-        const existingChat = await prismaClient.chat.findFirst({
-          where: {
-            roomId,
-            message: {
-              contains: `"id":"${shape.id}"`
-            }
-          }
+      case "update_shape": {
+        const existing = await prismaClient.chat.findFirst({
+          where: { roomId, message: { contains: `"id":"${event.shape.id}"` } }
         });
-
-        if (existingChat) {
+        if (existing) {
           await prismaClient.chat.update({
-            where: {
-              id: existingChat.id
-            },
-            data: {
-              message: JSON.stringify({ shape })
-            }
+            where: { id: existing.id },
+            data: { message: JSON.stringify({ shape: event.shape }) }
           });
         }
-
-        users.forEach(user => {
-          if (user.rooms.includes(roomIdStr.toString())) {
-            user.ws.send(JSON.stringify({
-              type: "update_shape",
-              shape,
-              roomId: roomIdStr.toString()
-            }))
-          }
-        })
+        broadcast(roomId, { type: "update_shape", shape: event.shape });
+        return;
       }
-    }
-    if (parsedData.type === "group_message") {
-      const roomIdStr = parsedData.roomId;
-      const message = parsedData.message;
-      console.log(`Processing group_message for room ${roomIdStr}: ${message}`);
 
-      const roomId = await resolveRoomId(roomIdStr, true);
-      console.log(`Resolved roomId: ${roomId}`);
-
-      if (roomId) {
-        try {
-          // Ensure roomMessage is defined in PrismaClient (after restart)
-          console.log("Checking prismaClient.roomMessage...");
-          if (!prismaClient.roomMessage) {
-            console.error("CRITICAL: prismaClient.roomMessage is undefined! Please restart the backend.");
-            return;
-          }
-
-          console.log("Saving message to DB...");
-          const savedMessage = await prismaClient.roomMessage.create({
-            data: {
-              roomId,
-              message,
-              userId
-            }
-          });
-          console.log("Message saved to DB:", savedMessage.id);
-
-          // Find sender's name
-          const sender = users.find(u => u.userId === userId);
-          const senderName = sender ? sender.name : "Unknown User";
-
-          let broadcastCount = 0;
-          users.forEach(user => {
-            if (user.rooms.includes(roomIdStr.toString())) {
-              user.ws.send(JSON.stringify({
-                type: "group_message",
-                message: message,
-                userId: userId,
-                name: senderName,
-                id: savedMessage.id,
-                roomId: roomIdStr
-              }));
-              broadcastCount++;
-            }
-          });
-          console.log(`Broadcasted to ${broadcastCount} users`);
-        } catch (e) {
-          console.error("Group message creation failed:", e);
-        }
-      } else {
-        console.error("Could not resolve roomId for group_message:", roomIdStr);
+      case "group_message": {
+        const saved = await prismaClient.roomMessage.create({
+          data: { roomId, message: event.message, userId }
+        });
+        broadcast(roomId, { type: "group_message", message: event.message, userId, name, id: saved.id });
+        return;
       }
-    }
 
-    if (parsedData.type === "voice_query") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      console.log(`Voice query in room: ${roomIdStr}`);
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr)) {
-          user.ws.send(JSON.stringify({
-            type: "voice_query",
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
+      case "voice_query":
+        broadcast(roomId, { type: "voice_query" }, ws);
+        return;
 
-    if (parsedData.type === "voice_ready") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      console.log(`User ${userId} ready for voice in room ${roomIdStr}`);
-      // Broadcast to others in the room that this user is ready for voice
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr)) {
-          user.ws.send(JSON.stringify({
-            type: "voice_ready",
-            userId: userId,
-            name: users.find(u => u.ws === ws)?.name || "Unknown",
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
+      case "voice_ready":
+      case "voice_request":
+        broadcast(roomId, { type: event.type, userId, name }, ws);
+        return;
 
-    if (parsedData.type === "voice_signal") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      const targetUserId = parsedData.targetUserId;
-      const signal = parsedData.signal;
+      case "voice_left":
+        broadcast(roomId, { type: "voice_left", userId }, ws);
+        return;
 
-      console.log(`Voice signal [${signal.type || 'candidate'}] from ${userId} to ${targetUserId} in room ${roomIdStr}`);
-
-      // Forward signaling data to a specific user
-      const targetUser = users.find(u => u.userId === targetUserId && u.rooms.includes(roomIdStr));
-      if (targetUser) {
-        console.log(`Routing signal to ${targetUserId}`);
-        targetUser.ws.send(JSON.stringify({
+      case "voice_signal":
+        sendToUser(roomId, event.targetUserId, {
           type: "voice_signal",
           senderId: userId,
-          senderName: users.find(u => u.ws === ws)?.name || "User",
-          signal,
-          roomId: roomIdStr
-        }));
-      } else {
-        const roomPeers = users.filter(u => u.rooms.includes(roomIdStr)).map(u => u.userId);
-        console.warn(`Signaling target ${targetUserId} not found in room ${roomIdStr}. Participants:`, roomPeers);
-      }
-    }
+          senderName: name,
+          signal: event.signal
+        });
+        return;
 
-    if (parsedData.type === "voice_left") {
-      const roomIdStr = parsedData.roomId;
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr.toString())) {
-          user.ws.send(JSON.stringify({
-            type: "voice_left",
-            userId: userId,
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
+      case "voice_accept":
+        sendToUser(roomId, event.targetUserId, { type: "voice_accept" });
+        return;
 
-    if (parsedData.type === "voice_request") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      console.log(`Voice request from ${userId} in room ${roomIdStr}`);
-      // Forward request to all current voice participants in the room
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr)) {
-          console.log(`Forwarding voice request to participant: ${user.userId}`);
-          user.ws.send(JSON.stringify({
-            type: "voice_request",
-            userId: userId,
-            name: users.find(u => u.ws === ws)?.name || "User",
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
-
-    if (parsedData.type === "voice_accept") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      const targetUserId = parsedData.targetUserId;
-      console.log(`Voice accept from ${userId} for ${targetUserId} in room ${roomIdStr}`);
-
-      const targetUser = users.find(u => u.userId === targetUserId && u.rooms.includes(roomIdStr));
-      if (targetUser) {
-        console.log(`Forwarding voice accept to ${targetUserId}`);
-        targetUser.ws.send(JSON.stringify({
-          type: "voice_accept",
-          roomId: roomIdStr
-        }));
-      } else {
-        console.warn(`Target user ${targetUserId} not found for voice_accept in room ${roomIdStr}`);
-      }
-    }
-
-    if (parsedData.type === "laser_pointer") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      const x = parsedData.x;
-      const y = parsedData.y;
-      const user = users.find(u => u.ws === ws);
-
-      users.forEach(u => {
-        if (u.ws !== ws && u.rooms.includes(roomIdStr)) {
-          u.ws.send(JSON.stringify({
-            type: "laser_pointer",
-            userId: user?.userId || "anon",
-            name: user?.name || "User",
-            x,
-            y,
-            roomId: roomIdStr
-          }));
-        }
-      });
+      case "laser_pointer":
+        broadcast(roomId, { type: "laser_pointer", userId, name, x: event.x, y: event.y }, ws);
+        return;
     }
   }
-
-
 });
