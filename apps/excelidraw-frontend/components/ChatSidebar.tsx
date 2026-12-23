@@ -160,6 +160,7 @@ export function ChatSidebar({ roomId, socket, isOpen, onClose, userId }: ChatSid
                             <div className="flex gap-2 items-center bg-gray-50 rounded-2xl px-3 md:px-4 py-1.5 md:py-2 border border-gray-200 focus-within:ring-2 focus-within:ring-indigo-500/20 focus-within:border-indigo-500 transition-all">
                                 <input
                                     type="text"
+                                    maxLength={10000}
                                     value={inputValue}
                                     onChange={(e) => setInputValue(e.target.value)}
                                     onKeyDown={handleKeyDown}

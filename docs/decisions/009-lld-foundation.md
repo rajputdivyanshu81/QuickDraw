@@ -11,13 +11,14 @@ Any signed-in user could read or edit any room by guessing its number, get a voi
 - Rooms are `LINK` by default: any signed-in user with the link can enter and edit, as before. `PRIVATE` rooms admit only the owner and rows in `RoomMember`.
 - The WebSocket server checks access on join and ignores every event for a room the connection was not let into. Messages are validated with `ClientMessageSchema` in `packages/common`.
 - The server chooses the voice room name from the checked room id.
-- Notes are sanitised with DOMPurify when shown. Saved text is not changed.
+- Notes are sanitised with DOMPurify when shown. Anything removed disappears from the saved copy the next time that note is edited.
 - New tables: `RoomMember`, `RoomInvite`, `Interview`, `InterviewNote`, `InterviewReview`, `CodeDocument`.
 
 ## Behaviour changes
 - Opening an unknown room *number* shows an error instead of creating that room. Unknown *names* still create one.
 - `GET /room/:slug` returns only `id` and `slug`, and only for link rooms.
-- Old notes containing form fields or `<style>` no longer show them.
+- Old notes containing form fields, embedded pages (`<iframe>`) or `<style>` no longer show them.
+- A `chat` WebSocket message must contain a shape with a valid id. Plain text is refused.
 
 ## Deploy order
 The new code needs the new `Room` columns, so the database must be migrated first. From `packages/db`, against production:

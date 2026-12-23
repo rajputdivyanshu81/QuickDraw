@@ -42,6 +42,7 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
                 // Without this, someone refused entry would draw on a board that never saves.
                 ws.addEventListener("message", (event) => {
                     const data = JSON.parse(event.data);
+                    if (data.type === "room_error") setError("Could not open this room. Reload to try again.");
                     if (data.type !== "room_denied") return;
                     setError(data.reason === "missing"
                         ? "This room does not exist. Check the link and try again."

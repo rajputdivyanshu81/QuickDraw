@@ -64,6 +64,9 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
 }
 
 wss.on('connection', async function connection(ws, request) {
+  // Without a listener, one malformed frame from anyone ends the whole process.
+  ws.on('error', (e) => console.warn("WS connection error:", e.message));
+
   const url = request.url;
   if (!url) {
     return;
@@ -148,6 +151,9 @@ wss.on('connection', async function connection(ws, request) {
       }
     });
 
+    // Closed while logging in. Registering it now would push out the user's live tab.
+    if (ws.readyState !== WebSocket.OPEN) return;
+
     // Remove any stale connection for this user from registry
     const existingUserIndex = users.findIndex(u => u.userId === userId);
     if (existingUserIndex !== -1) {
@@ -218,11 +224,24 @@ wss.on('connection', async function connection(ws, request) {
   async function processMessage(event: ClientMessage) {
     if (event.type === "join_room") {
       if (!joined.has(event.roomId)) joined.set(event.roomId, null);
-      const access = await accessFor(event.roomId);
-      if (!access && joined.has(event.roomId)) {
-        const reason = (await joined.get(event.roomId))?.status;
+      // Someone who only watches sends nothing else, so a failed lookup is retried here.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await accessFor(event.roomId);
+          break;
+        } catch (e) {
+          if (attempt === 3) {
+            ws.send(JSON.stringify({ type: "room_error", roomId: event.roomId }));
+            throw e;
+          }
+          await new Promise(resolve => setTimeout(resolve, attempt * 300));
+        }
+      }
+      const latest = joined.get(event.roomId);
+      const status = (await latest)?.status;
+      if (status && status !== "ok" && joined.get(event.roomId) === latest) {
         joined.delete(event.roomId); // so asking again after an invite is checked afresh
-        ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason }));
+        ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason: status }));
       }
       return;
     }

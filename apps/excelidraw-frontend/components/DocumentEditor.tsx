@@ -12,6 +12,7 @@ export function DocumentEditor({ roomId }: { roomId: string }) {
     const { getToken } = useAuth();
     const [content, setContent] = useState("");
     const [isSaving, setIsSaving] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(false);
     const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
     const editorRef = useRef<HTMLDivElement>(null);
     const lastPushedContent = useRef("");
@@ -140,8 +141,10 @@ export function DocumentEditor({ roomId }: { roomId: string }) {
                 });
                 lastPushedContent.current = content;
                 isLocalChange.current = false;
+                setSaveFailed(false);
             } catch (e) {
                 console.error("Failed to save document", e);
+                setSaveFailed(true);
             } finally {
                 setIsSaving(false);
             }
@@ -203,6 +206,7 @@ export function DocumentEditor({ roomId }: { roomId: string }) {
                         {problem ? problem.title : "QuickDraft"}
                     </span>
                 </h2>
+                {saveFailed && !isSaving && <span role="alert" className="text-xs text-red-400">Not saved. Copy your notes before you leave.</span>}
                 {isSaving && <span className="text-xs text-indigo-400 animate-pulse font-mono">Syncing...</span>}
             </div>
 
