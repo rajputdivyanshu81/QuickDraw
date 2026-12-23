@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 
 const db = vi.hoisted(() => {
@@ -7,7 +7,8 @@ const db = vi.hoisted(() => {
         user: { upsert: vi.fn() },
         room: { findUnique: vi.fn(), create: vi.fn() },
         chat: { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
-        roomMessage: { create: vi.fn() }
+        roomMessage: { create: vi.fn() },
+        interview: { findUnique: vi.fn(), update: vi.fn() }
     };
 });
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
@@ -276,4 +277,61 @@ it('survives a malformed frame from someone who is not logged in', async () => {
     (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));
     await pause(100);
     await join(await connect('owner'), '1');
+});
+
+describe('interview stage and timer', () => {
+    let row: any;
+    beforeEach(() => {
+        row = { stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, revealedHints: 0 };
+        db.interview.findUnique.mockImplementation(async () => row && { ...row });
+        db.interview.update.mockImplementation(async ({ data }: any) => ({ ...(row = { ...row, ...data }) }));
+    });
+    const states = (c: Client) => c.got.filter(m => m.type === 'interview_state');
+    const stage = (name: string, minutes?: number) => ({ type: 'interview_stage', roomId: '2', stage: name, minutes });
+
+    it('everyone sees the same stage and end time', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        o.send(stage('DIAGRAM', 15));
+        await until(() => expect(states(c)).toHaveLength(1));
+        await until(() => expect(states(o)).toEqual(states(c)));
+        const s = states(c)[0];
+        expect(s.stage).toBe('DIAGRAM');
+        expect(Date.parse(s.stageEndsAt) - Date.parse(s.serverNow)).toBe(15 * 60_000);
+        const started = s.startedAt;
+        o.send(stage('DONE', 5));
+        await until(() => expect(states(c)).toHaveLength(2));
+        expect(states(c)[1]).toMatchObject({ stage: 'DONE', stageEndsAt: null, startedAt: started });
+        expect(states(c)[1].endedAt).toBeTruthy();
+    });
+
+    it('a candidate, or a guest in a link room, cannot change it', async () => {
+        const c = await connect('cand'), g = await connect('stranger');
+        await join(c, '2'); await join(g, '1');
+        c.send(stage('DONE'));
+        g.send({ ...stage('DONE'), roomId: '1' });
+        await settle(c); await settle(g);
+        expect(db.interview.update).not.toHaveBeenCalled();
+    });
+
+    it('a refresh from an interviewer reaches everyone, from a candidate only themselves', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        c.send({ type: 'interview_refresh', roomId: '2' });
+        await until(() => expect(states(c)).toHaveLength(1));
+        expect(states(o)).toHaveLength(0);
+        row.aiEnabled = true;
+        o.send({ type: 'interview_refresh', roomId: '2' });
+        await until(() => expect(states(c).at(-1).aiEnabled).toBe(true));
+        await until(() => expect(states(o)).toHaveLength(1));
+    });
+
+    it('does nothing in a room without an interview', async () => {
+        row = null;
+        const o = await connect('owner');
+        await join(o, '1');
+        o.send({ ...stage('CODE'), roomId: '1' });
+        await settle(o);
+        expect(db.interview.update).not.toHaveBeenCalled();
+    });
 });

@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { canControlInterview } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
 import { CodeRooms } from './code-rooms';
@@ -37,6 +38,10 @@ export function shutdown(): Promise<void> {
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => void shutdown().finally(() => process.exit(0)));
 }
+
+const interviewState = {
+  stage: true, stageEndsAt: true, startedAt: true, endedAt: true, aiEnabled: true, revealedHints: true
+} as const;
 
 /** Sends to everyone in the room. Each client gets back the room key it joined with. */
 function broadcast(roomId: number, payload: Record<string, unknown>, except?: WebSocket) {
@@ -120,7 +125,7 @@ wss.on('connection', async function connection(ws, request) {
    * while the join is still being checked wait for it. A failed lookup is retried
    * on the next event.
    */
-  async function accessFor(key: string): Promise<{ roomId: number } | null> {
+  async function accessFor(key: string): Promise<Extract<RoomAccess, { status: 'ok' }> | null> {
     if (!joined.has(key)) return null;
     let pending = joined.get(key);
     if (!pending) {
@@ -352,6 +357,35 @@ wss.on('connection', async function connection(ws, request) {
       case "laser_pointer":
         broadcast(roomId, { type: "laser_pointer", userId, name, x: event.x, y: event.y }, ws);
         return;
+
+      case "interview_stage": {
+        if (!canControlInterview(access.role)) return;
+        const current = await prismaClient.interview.findUnique({ where: { roomId }, select: interviewState });
+        if (!current) return;
+        const now = new Date();
+        const done = event.stage === "DONE";
+        const state = await prismaClient.interview.update({
+          where: { roomId },
+          data: {
+            stage: event.stage,
+            stageEndsAt: event.minutes && !done ? new Date(now.getTime() + event.minutes * 60_000) : null,
+            startedAt: current.startedAt ?? now,
+            endedAt: done ? now : null
+          },
+          select: interviewState
+        });
+        broadcast(roomId, { type: "interview_state", ...state, serverNow: now });
+        return;
+      }
+
+      case "interview_refresh": {
+        const state = await prismaClient.interview.findUnique({ where: { roomId }, select: interviewState });
+        if (!state) return;
+        const payload = { type: "interview_state", ...state, serverNow: new Date() };
+        if (canControlInterview(access.role)) broadcast(roomId, payload, ws);
+        ws.send(JSON.stringify({ ...payload, roomId: event.roomId }));
+        return;
+      }
 
       case "code_sync":
         // The tab may have closed or left while access was being checked

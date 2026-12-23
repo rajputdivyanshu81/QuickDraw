@@ -32,6 +32,21 @@ function isShapeMessage(message: string) {
     }
 }
 
+export const INTERVIEW_STAGES = ["CLARIFY", "ENTITIES", "DIAGRAM", "CODE", "EXTEND", "DONE"] as const;
+export type InterviewStage = (typeof INTERVIEW_STAGES)[number];
+
+/** Sent to browsers as `interview_state`. Everyone in the room gets it, so nothing private belongs here. */
+export interface InterviewState {
+    stage: InterviewStage;
+    stageEndsAt: string | null;
+    startedAt: string | null;
+    endedAt: string | null;
+    aiEnabled: boolean;
+    revealedHints: number;
+    /** The server's clock, because a browser's own may be wrong. */
+    serverNow: string;
+}
+
 /** Largest code document a room may store, and so the largest single update. */
 export const MAX_CODE_BYTES = 1024 * 1024;
 const MAX_STATE_VECTOR_BYTES = 64 * 1024;
@@ -93,6 +108,16 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
         x: z.number(),
         y: z.number()
     }),
+    // `minutes` starts a shared countdown. Leave it out for a stage without one.
+    z.object({
+        type: z.literal("interview_stage"),
+        roomId: roomKey,
+        stage: z.enum(INTERVIEW_STAGES),
+        minutes: z.number().min(0.5).max(180).optional()
+    }),
+    // Asks for the current interview state. From an interviewer it also tells everyone else,
+    // for changes made over HTTP: the AI switch and revealed follow-ups.
+    z.object({ type: z.literal("interview_refresh"), roomId: roomKey }),
     // Shared code editor. The payloads are Yjs binary formats; the server decodes and checks them.
     z.object({ type: z.literal("code_sync"), roomId: roomKey, stateVector: base64(MAX_STATE_VECTOR_BYTES) }),
     z.object({ type: z.literal("code_update"), roomId: roomKey, update: base64(MAX_CODE_BYTES) }),
