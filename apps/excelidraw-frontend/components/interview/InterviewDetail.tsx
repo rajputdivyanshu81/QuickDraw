@@ -85,7 +85,7 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                 </div>
             </div>
             {error !== null && <ErrorNote error={error} onRetry={reload} returnTo={`/interviews/${roomId}`} />}
-            {canPlan && (open === "cancel" || interview.cancelledAt) && (
+            {inCharge && isCompany && (interview.cancelledAt || (canPlan && open === "cancel")) && (
                 <CancelInterview
                     interview={interview}
                     onDone={(cancelledAt) => {

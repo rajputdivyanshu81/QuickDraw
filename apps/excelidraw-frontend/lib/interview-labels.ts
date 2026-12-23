@@ -73,7 +73,7 @@ export function parseRoomLink(input: string, origin: string): RoomLink {
     }
     if (kind === "canvas" && key && key.length <= 64 && rest.length === 0) {
         if (!isRoom(key)) return { problem: "There is no room with this number." };
-        const kept = new URLSearchParams([...url.searchParams].filter(([name]) => name === "interview" || name === "problemId"));
+        const kept = new URLSearchParams([...url.searchParams].filter(([name]) => ["interview", "screen", "problemId"].includes(name)));
         return { path: `/canvas/${encodeURIComponent(key)}${kept.size ? `?${kept}` : ""}`, invite: false };
     }
     if (kind === "interviews" && key && /^\d+$/.test(key) && isRoom(key) && rest.length === 0) return { path: `/interviews/${Number(key)}`, invite: false };

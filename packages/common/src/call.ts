@@ -2,6 +2,8 @@ import { z } from 'zod';
 
 /** Candidates may come in this long before the interview starts. Interviewers at any time. */
 export const EARLY_JOIN_MINUTES = 15;
+/** After the interview ended, a candidate may come back to a call this long, in case their connection dropped. */
+export const REJOIN_MINUTES = 15;
 /** The video provider deletes a recording after this. */
 export const RECORDING_DAYS = 14;
 
@@ -13,7 +15,7 @@ export interface CallInfo {
     host: boolean;
     /** When a candidate may join. null when they already can. */
     opensAt: string | null;
-    /** The interview was cancelled, or ended while nobody was in a call. Candidates cannot join. */
+    /** The interview was cancelled, or is over. Candidates cannot join. */
     closed: boolean;
 }
 
@@ -54,6 +56,10 @@ export interface RecordingList {
 
 export const JoinCallSchema = z.object({
     /** Sent when asking for a new token, so that never opens another call after this one ended. */
+    callId: z.string().uuid().optional()
+});
+export const EndCallSchema = z.object({
+    /** The call on the screen of whoever ends it. By now the room may have a newer one. */
     callId: z.string().uuid().optional()
 });
 export const RecordCallSchema = z.object({ recording: z.boolean() });

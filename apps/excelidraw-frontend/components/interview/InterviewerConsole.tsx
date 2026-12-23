@@ -69,6 +69,7 @@ function Live({ roomId, userId, details, status: { refresh, patch }, socket, off
                         track={interview.track}
                         roundMinutes={interview.roundMinutes}
                         canControl
+                        cancelled={!!interview.cancelledAt}
                         onStage={setStage}
                         onPause={setPaused}
                         confirmStart

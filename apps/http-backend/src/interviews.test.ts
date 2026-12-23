@@ -14,6 +14,7 @@ const db = vi.hoisted(() => {
     return { ...models, $transaction: vi.fn() };
 });
 const deleteRoom = vi.hoisted(() => vi.fn());
+const getUser = vi.hoisted(() => vi.fn());
 vi.mock('livekit-server-sdk', async load => ({
     ...(await load<typeof import('livekit-server-sdk')>()),
     RoomServiceClient: class { deleteRoom = deleteRoom; }
@@ -22,7 +23,8 @@ vi.mock('livekit-server-sdk', async load => ({
 vi.mock('@stream-io/node-sdk', () => ({ StreamClient: class { constructor() { throw new Error('not in this test'); } } }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({
-    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }
+    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; },
+    createClerkClient: () => ({ users: { getUser } })
 }));
 
 const COMPANY = 2, SOLO = 1, OTHER = 3;
@@ -56,6 +58,7 @@ function matches(row: any, where: any = {}): boolean {
         return Object.entries(want).every(([op, value]: [string, any]) => {
             if (op === 'not') return has !== value;
             if (has === null) return false; // as in SQL
+            if (op === 'in') return value.includes(has);
             return { gt: has > value, gte: has >= value, lt: has < value }[op] ?? expect.fail(`unknown operator ${op}`);
         });
     });
@@ -99,8 +102,9 @@ beforeEach(() => {
     interviews = rooms.map(r => ({
         id: r.id * 10, roomId: r.id, stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null,
         aiEnabled: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null,
-        title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null
+        title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null, candidateAddedAt: null
     }));
+    getUser.mockResolvedValue({ emailAddresses: [] });
     const review = (id: number, interviewId: number, author: string, authorId: string | null, shared: boolean, s: any, summary: string) =>
         ({ id, interviewId, author, authorId, shared, scores: s, summary, createdAt: new Date(0), user: authorId && user(authorId) });
     reviews = [
@@ -152,11 +156,12 @@ beforeEach(() => {
     db.interview.findUnique.mockImplementation(async ({ where }: any) => fullInterview(interviews.find(i => matches(i, where))));
     db.interview.findMany.mockImplementation(async ({ where, take, select }: any) => {
         const { room, ...own } = where;
-        const uid = room.OR[0].adminId;
+        const uid = room.OR?.[0].adminId;
+        const membersOf = uid ? undefined : select.room.select.members.where.userId;
         const planned = (i: any) => i.startsAt?.getTime() ?? Infinity;
         return interviews.filter(i => matches(i, own))
-            .map(i => ({ ...fullInterview(i), reviews: reviews.filter(r => r.interviewId === i.id && matches(r, select.reviews?.where)) }))
-            .filter(i => i.room.adminId === uid || i.room.members.some((m: any) => m.userId === uid))
+            .map(i => ({ ...fullInterview(i, membersOf), reviews: reviews.filter(r => r.interviewId === i.id && matches(r, select.reviews?.where)) }))
+            .filter(i => !uid || i.room.adminId === uid || i.room.members.some((m: any) => m.userId === uid))
             .filter(i => !room.visibility || i.room.visibility === room.visibility)
             .sort((a, b) => (where.OR ? planned(a) - planned(b) || 0 : 0) || b.id - a.id).slice(0, take);
     });
@@ -466,6 +471,106 @@ describe('planning', () => {
         expect((await put('owner', '/cancelled', {})).status).toBe(400);
     });
 
+    it('cannot be cancelled once it started, but an old mistake can be undone', async () => {
+        mine().startedAt = new Date();
+        expect(await put('owner', '/cancelled', { cancelled: true })).toMatchObject({ status: 409, body: { message: 'This interview has already started' } });
+        expect(mine().cancelledAt).toBeNull();
+        mine().cancelledAt = new Date();
+        expect((await put('owner', '/cancelled', { cancelled: false })).body.interview.cancelledAt).toBeNull();
+        expect(mine().cancelledAt).toBeNull();
+    });
+
+    describe('for an email address', () => {
+        const address = (emailAddress: string, status = 'verified') => ({ emailAddress, verification: { status } });
+        const has = (...emailAddresses: unknown[]) => getUser.mockResolvedValue({ emailAddresses });
+        const upcoming = async (who: string) => (await call(who, 'GET', '/upcoming')).body.interviews.map((i: any) => [i.roomId, i.role]);
+        // What Clerk said is remembered, so each test has its own people
+        let n = 0, ann: string;
+        beforeEach(() => {
+            ann = `ann-${++n}`;
+            Object.assign(mine(), { candidateEmail: 'ann@test.dev', startsAt: new Date(Date.now() + DAY) });
+        });
+
+        it('is in the list of whoever signs in with it', async () => {
+            has(address('Ann@Test.dev'), address('other@test.dev'));
+            expect(await upcoming(ann)).toEqual([[COMPANY, 'CANDIDATE']]);
+            expect(getUser).toHaveBeenCalledWith(ann);
+            expect((await call(ann, 'GET', '/2')).body.interview.problemId).toBeNull(); // still secret
+            expect((await call(ann, 'GET', '/2/notes')).status).toBe(403);
+            expect(await upcoming(ann)).toHaveLength(1);
+            expect(getUser).toHaveBeenCalledTimes(1);
+            expect(members.filter(m => m.userId === ann)).toHaveLength(1);
+        });
+
+        it('needs the address to be confirmed, and to be theirs', async () => {
+            has(address('ann@test.dev', 'unverified'), { emailAddress: 'ann@test.dev', verification: null }, address('ann_test.dev'));
+            expect(await upcoming(ann)).toEqual([]);
+            expect(mine().candidateAddedAt).toBeNull();
+        });
+
+        it('leaves out what was cancelled, ended, long ago or is only practice', async () => {
+            has(address('ann@test.dev'));
+            for (const change of [{ cancelledAt: new Date() }, { endedAt: new Date() }, { startsAt: new Date(Date.now() - DAY) }]) {
+                const before = { ...mine() };
+                Object.assign(mine(), change);
+                expect(await upcoming(ann)).toEqual([]);
+                Object.assign(mine(), before);
+            }
+            room().visibility = 'LINK';
+            expect(await upcoming(ann)).toEqual([]);
+            expect(members.some(m => m.userId === ann)).toBe(false);
+        });
+
+        it('keeps the role of someone who is already in', async () => {
+            has(address('ann@test.dev'));
+            members.push({ roomId: COMPANY, userId: ann, role: 'INTERVIEWER', user: user(ann) });
+            expect(await upcoming(ann)).toEqual([[COMPANY, 'INTERVIEWER']]);
+            room().adminId = `${ann}-owner`;
+            mine().candidateAddedAt = null;
+            expect(await upcoming(`${ann}-owner`)).toEqual([[COMPANY, 'OWNER']]);
+        });
+
+        it('someone who was removed stays out, until the address is given again', async () => {
+            has(address('ann@test.dev'));
+            await upcoming(ann);
+            expect((await call('owner', 'DELETE', `/2/members/${ann}`)).status).toBe(200);
+            expect(await upcoming(ann)).toEqual([]);
+            const change = (candidateEmail: string) => put('owner', '/schedule', { ...plan, startsAt: inDays(1), candidateEmail });
+            await change('ANN@test.dev'); // the same one
+            expect(await upcoming(ann)).toEqual([]);
+            await change('ben@test.dev');
+            await change('ann@test.dev');
+            expect(await upcoming(ann)).toHaveLength(1);
+        });
+
+        it('removing someone who came by link stops their address too, but not that of another person', async () => {
+            const wrong = `${ann}-wrong`;
+            members.push({ roomId: COMPANY, userId: wrong, role: 'CANDIDATE', user: user(wrong) });
+            has(address('wrong@test.dev'));
+            await call('owner', 'DELETE', `/2/members/${wrong}`);
+            expect(mine().candidateAddedAt).toBeNull();
+            has(address('ann@test.dev'));
+            expect(await upcoming(ann)).toHaveLength(1);
+
+            mine().candidateAddedAt = null;
+            await call('owner', 'DELETE', `/2/members/${ann}`);
+            expect(await upcoming(ann)).toEqual([]);
+
+            mine().candidateAddedAt = null;
+            members.push({ roomId: COMPANY, userId: `${ann}-who`, role: 'CANDIDATE', user: user(`${ann}-who`) });
+            getUser.mockRejectedValue(new Error('down'));
+            await call('owner', 'DELETE', `/2/members/${ann}-who`);
+            expect(mine().candidateAddedAt).not.toBeNull();
+        });
+
+        it('the list still works when Clerk does not answer', async () => {
+            getUser.mockRejectedValue(new Error('down'));
+            expect(await upcoming('cand')).toEqual([[COMPANY, 'CANDIDATE']]);
+            has(address('ann@test.dev'));
+            expect(await upcoming(ann)).toHaveLength(1);
+        });
+    });
+
     it('invites last until a day after the interview, also when it is moved', async () => {
         const startsAt = inDays(10);
         const needed = Date.parse(startsAt) + 60 * 60_000 + DAY;
@@ -491,7 +596,7 @@ describe('planning', () => {
         };
         const at = (days: number) => ({ startsAt: new Date(Date.now() + days * DAY) });
         make(11, at(5)); make(12, at(1)); make(13, at(-0.4)); make(14, at(-0.6));
-        make(15, { createdAt: new Date() }); make(16, { createdAt: new Date(Date.now() - 2 * DAY) });
+        make(15, { createdAt: new Date(Date.now() - 6 * DAY) }); make(16, { createdAt: new Date(Date.now() - 8 * DAY) });
         make(17, { ...at(2), endedAt: new Date() }); make(18, { ...at(2), cancelledAt: new Date() }); make(19, at(2), 'LINK');
         const { status, body } = await call('owner', 'GET', '/upcoming');
         expect(status).toBe(200);

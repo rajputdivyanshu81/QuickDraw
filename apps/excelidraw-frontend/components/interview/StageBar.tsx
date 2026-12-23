@@ -15,6 +15,8 @@ interface StageBarProps {
     roundMinutes: RoundMinutes;
     /** Only the owner and interviewers. The server checks too. */
     canControl: boolean;
+    /** It can only start after that was undone. */
+    cancelled?: boolean;
     onStage: (stage: InterviewStage, minutes?: number) => void;
     onPause: (paused: boolean) => void;
     /** Starting shows the problem to the candidate, so ask first. */
@@ -30,7 +32,8 @@ interface StageBarProps {
 }
 
 /** Where the interview is and how long is left. Everyone sees the same. */
-export function StageBar({ live, track, roundMinutes, canControl, onStage: setStage, onPause, confirmStart = false, locked = false, callView, tools, reveal }: StageBarProps) {
+export function StageBar({ live, track, roundMinutes, canControl: inCharge, cancelled = false, onStage: setStage, onPause, confirmStart = false, locked = false, callView, tools, reveal }: StageBarProps) {
+    const canControl = inCharge && !cancelled;
     const onStage: StageBarProps["onStage"] = (stage, minutes) => {
         const question = track
             ? "Start the interview? The candidate will see the problem, and it cannot be hidden again."
@@ -89,7 +92,9 @@ export function StageBar({ live, track, roundMinutes, canControl, onStage: setSt
                 <span role="status" className={paused ? "text-marigold" : "text-warn"}>{paused ? "Paused" : left === 0 ? "Time is up" : ""}</span>
                 {done && <span className="px-1">Finished</span>}
                 {locked && <span className="px-1 text-marigold">Your work is saved and can no longer be changed</span>}
-                {!live.startedAt && !canControl && <span className="px-1 text-muted">Not started yet</span>}
+                {cancelled
+                    ? <span className="px-1 text-warn">Cancelled{inCharge && ". To start it, undo that on the page of the interview."}</span>
+                    : !live.startedAt && !canControl && <span className="px-1 text-muted">Not started yet</span>}
                 {canControl && !done && (
                     <>
                         {!live.startedAt && (

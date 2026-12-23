@@ -226,6 +226,8 @@ function Record({ roomId, api, recording, onError }: { roomId: string; api: Inte
     /** What was asked for and has not happened yet */
     const [wanted, setWanted] = useState<boolean | null>(null);
     const busy = wanted !== null && wanted !== recording;
+    // Done, so what another interviewer does next is not mistaken for this
+    if (wanted !== null && !busy) setWanted(null);
     useEffect(() => {
         if (!busy) return;
         const giveUp = setTimeout(() => setWanted(null), SETTLE_MS);
@@ -262,6 +264,7 @@ function Record({ roomId, api, recording, onError }: { roomId: string; api: Inte
 }
 
 function EndDialog({ roomId, api, finishInterview, onEnded, onClose }: { roomId: string; api: InterviewsApi; finishInterview?: () => string | null; onEnded: () => void; onClose: () => void }) {
+    const call = useCall();
     const dialog = useRef<HTMLDialogElement>(null);
     const [finish, setFinish] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -277,7 +280,7 @@ function EndDialog({ roomId, api, finishInterview, onEnded, onClose }: { roomId:
             const problem = finish && finishInterview?.();
             if (problem) setError(problem);
             else {
-                await api.endCall(roomId);
+                await api.endCall(roomId, call?.id);
                 return onEnded();
             }
         } catch (e) {

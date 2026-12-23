@@ -1,5 +1,6 @@
 -- AlterTable
 ALTER TABLE "Interview" ADD COLUMN     "cancelledAt" TIMESTAMP(3),
+ADD COLUMN     "candidateAddedAt" TIMESTAMP(3),
 ADD COLUMN     "candidateEmail" TEXT,
 ADD COLUMN     "candidateNotes" TEXT,
 ADD COLUMN     "startsAt" TIMESTAMP(3),
@@ -29,6 +30,9 @@ CREATE TABLE "CallRecording" (
 
     CONSTRAINT "CallRecording_pkey" PRIMARY KEY ("id")
 );
+
+-- CreateIndex
+CREATE INDEX "Interview_candidateEmail_idx" ON "Interview"("candidateEmail");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "RoomCall_openRoomId_key" ON "RoomCall"("openRoomId");

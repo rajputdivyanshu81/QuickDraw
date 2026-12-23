@@ -6,7 +6,7 @@ import type { CallTicket, RecordingList } from '@repo/common/call';
 const db = vi.hoisted(() => ({
     user: { upsert: vi.fn(), findUnique: vi.fn() },
     room: { findUnique: vi.fn() },
-    interview: { findUnique: vi.fn() },
+    interview: { findUnique: vi.fn(), updateMany: vi.fn() },
     roomMember: { deleteMany: vi.fn() },
     roomCall: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     callRecording: { findUnique: vi.fn(), findMany: vi.fn(), createMany: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
@@ -36,7 +36,8 @@ vi.mock('@stream-io/node-sdk', () => ({
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({
-    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }
+    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; },
+    createClerkClient: () => ({ users: { getUser: async () => ({ emailAddresses: [] }) } })
 }));
 
 const SIMPLE = 1, COMPANY = 2, OTHER = 3;
@@ -109,7 +110,7 @@ beforeEach(() => {
         const row = calls.find(c => c.openRoomId === where.openRoomId);
         return row ? { id: row.id } : null;
     });
-    db.roomCall.findFirst.mockImplementation(async ({ where }: any) => calls.filter(c => c.roomId === where.roomId).at(-1) ?? null);
+    db.roomCall.findFirst.mockImplementation(async ({ where }: any) => calls.filter(c => c.roomId === where.roomId && (!where.id || c.id === where.id)).at(-1) ?? null);
     db.roomCall.create.mockImplementation(async ({ data }: any) => {
         if (calls.some(c => c.openRoomId === data.openRoomId)) throw { code: 'P2002' };
         const row = { id: `00000000-0000-4000-8000-00000000000${calls.length}`, recordingsStarted: 0, recordedAt: null, ...data };
@@ -317,6 +318,26 @@ describe('when a candidate may join', () => {
         expect((await join('cand')).status).toBe(403);
     });
 
+    it('not long after the end, though someone still in the call can stay', async () => {
+        const { callId } = (await join('cand')).body;
+        interview.startedAt = ago(HOUR);
+        interview.endedAt = ago(14 * MINUTE);
+        expect((await join('cand')).status).toBe(200);
+        interview.endedAt = ago(16 * MINUTE); // the interviewers may be talking about them now
+        expect((await info('cand')).body.closed).toBe(true);
+        expect((await join('cand')).status).toBe(403);
+        expect((await join('cand', COMPANY, callId)).status).toBe(200);
+        expect((await join('owner')).status).toBe(200);
+    });
+
+    it('cancelling ends the call that is open', async () => {
+        await join('owner');
+        db.interview.updateMany.mockResolvedValue({ count: 1 });
+        expect((await call('owner', 'PUT', '/interviews/2/cancelled', { cancelled: true })).status).toBe(200);
+        await vi.waitFor(() => expect(ended.has(`quickdraw:${calls[0].id}`)).toBe(true));
+        expect(calls[0].openRoomId).toBeNull();
+    });
+
     it('practice rooms have no such rules', async () => {
         interview.room.visibility = 'LINK';
         interview.endedAt = interview.startsAt = new Date(Date.now() + DAY);
@@ -400,6 +421,18 @@ describe('ending', () => {
         expect(ended.has(`quickdraw:${calls[1].id}`)).toBe(false);
         expect((await end('owner')).status).toBe(200);
         expect(ended.has(`quickdraw:${calls[1].id}`)).toBe(true);
+    });
+
+    it('a second try ends the call it was about, not a newer one', async () => {
+        const first = (await join('owner')).body.callId;
+        const endOne = (callId: unknown) => call('owner', 'DELETE', `/rooms/${COMPANY}/call`, { callId });
+        stream.end.mockRejectedValueOnce(refusal(403));
+        expect((await endOne(first)).status).toBe(502);
+        const second = (await join('int')).body.callId;
+        expect((await endOne(first)).status).toBe(200);
+        expect([ended.has(`quickdraw:${first}`), ended.has(`quickdraw:${second}`)]).toEqual([true, false]);
+        expect(calls[1].openRoomId).toBe(COMPANY);
+        expect((await endOne('x')).status).toBe(400);
     });
 
     it('is fine when nobody joined, or it already ended', async () => {

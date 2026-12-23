@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    EARLY_JOIN_MINUTES, JoinCallSchema, RECORDING_DAYS, RecordCallSchema, ShareRecordingSchema,
+    EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, REJOIN_MINUTES, RECORDING_DAYS, RecordCallSchema, ShareRecordingSchema,
     type CallInfo, type CallTicket, type Recording, type RecordingList
 } from '@repo/common/call';
 import { prismaClient } from '@repo/db/client';
@@ -64,7 +64,7 @@ async function openCall(roomId: number) {
 }
 
 /** What stops this person from joining, if anything. Only company interviews have such rules. */
-async function entryRules(roomId: number, host: boolean, isOpen: boolean): Promise<{ opensAt: Date | null; closed: string | null }> {
+async function entryRules(roomId: number, host: boolean, isOpen: boolean, isInside = false): Promise<{ opensAt: Date | null; closed: string | null }> {
     const interview = await prismaClient.interview.findUnique({
         where: { roomId },
         select: { startsAt: true, startedAt: true, endedAt: true, cancelledAt: true, room: { select: { visibility: true } } }
@@ -73,7 +73,9 @@ async function entryRules(roomId: number, host: boolean, isOpen: boolean): Promi
     const { startsAt, startedAt, endedAt, cancelledAt } = interview;
     if (cancelledAt) return { opensAt: null, closed: 'This interview was cancelled' };
     if (host) return { opensAt: null, closed: null };
-    if (endedAt && !isOpen) return { opensAt: null, closed: 'This interview has ended' };
+    // A call can stay open without anyone in it, or go on with only the interviewers
+    const isOver = endedAt && !isInside && (!isOpen || endedAt.getTime() + REJOIN_MINUTES * 60_000 < Date.now());
+    if (isOver) return { opensAt: null, closed: 'This interview has ended' };
     // An interviewer may start early, and then nobody has to wait for the clock
     const opensAt = startsAt && !startedAt ? new Date(startsAt.getTime() - EARLY_JOIN_MINUTES * 60_000) : null;
     return { opensAt: opensAt && opensAt.getTime() > Date.now() ? opensAt : null, closed: null };
@@ -90,7 +92,7 @@ async function join(req: Request): Promise<CallTicket> {
     for (let attempt = 1; attempt <= 3; attempt++) {
         const open = await findOpenCall(roomId);
         if (callId && open?.id !== callId) throw new HttpError(409, 'This call has ended');
-        const { opensAt, closed } = await entryRules(roomId, host, !!open);
+        const { opensAt, closed } = await entryRules(roomId, host, !!open, !!callId);
         if (closed) throw new HttpError(403, closed);
         if (opensAt) throw new HttpError(403, `The call opens ${EARLY_JOIN_MINUTES} minutes before the interview`);
         if (callId) return ticket(callId);
@@ -125,6 +127,19 @@ export async function removeFromCall(roomId: number, userId: string): Promise<vo
         if (call) await removePerson(call.id, userId);
     } catch (e) {
         console.error('Could not remove someone from a call:', e instanceof Error ? e.message : e);
+    }
+}
+
+/** After an interview was cancelled. Never throws, because that is already saved. */
+export async function endRoomCall(roomId: number): Promise<void> {
+    if (!isVideoReady()) return;
+    try {
+        const call = await findOpenCall(roomId);
+        if (!call) return;
+        await closeRow(call.id, roomId);
+        await endCall(call.id);
+    } catch (e) {
+        console.error('Could not end the call of a cancelled interview:', e instanceof Error ? e.message : e);
     }
 }
 
@@ -257,14 +272,15 @@ export function createCallsRouter(): Router {
 
     router.delete('/rooms/:roomId/call', ready, handle(async req => {
         const { roomId } = await enterAsHost(req);
-        const open = await findOpenCall(roomId);
-        // First, so nobody can join a call that is about to end
-        if (open) await closeRow(open.id, roomId);
-        // Without an open call, this may be a second try after Stream did not answer the first
-        const call = open ?? await prismaClient.roomCall.findFirst({
-            where: { roomId }, orderBy: { createdAt: 'desc' }, select: { id: true }
+        const { callId } = parse(EndCallSchema, req.body ?? {});
+        // A second try, after Stream did not answer the first, must not end a newer call
+        const call = await prismaClient.roomCall.findFirst({
+            where: { roomId, ...(callId && { id: callId }) }, orderBy: { createdAt: 'desc' }, select: { id: true }
         });
-        if (call) await endCall(call.id);
+        if (call) {
+            await closeRow(call.id, roomId); // first, so nobody can join a call that is about to end
+            await endCall(call.id);
+        }
         return { success: true };
     }));
 

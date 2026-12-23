@@ -11,11 +11,12 @@ import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
-import { removeFromCall } from './calls.js';
+import { endRoomCall, removeFromCall } from './calls.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { cluesFor, problemOf, readCluesUsed, readSetup } from './problem.js';
 import { loadReadyQuestion } from './questions.js';
+import { verifiedEmails } from './verified-emails.js';
 
 interface InterviewsRouterOptions {
     /** Called each time the AI is switched off. Remove it from the live call here. */
@@ -271,6 +272,47 @@ async function acceptInvite(userId: string, token: string) {
     }
 }
 
+/** Nobody ended the older ones, but they are not coming up any more. */
+function stillComing() {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * HOUR_MS);
+    return {
+        endedAt: null,
+        cancelledAt: null,
+        // Without a time, for as long as an invite link can last
+        OR: [{ startsAt: { gte: hoursAgo(12) } }, { startsAt: null, createdAt: { gte: hoursAgo(7 * 24) } }]
+    };
+}
+
+/**
+ * Gives someone their place in the interviews that were booked for their email address, so
+ * they are in the list without an invite link. Never throws: the list is useful without it.
+ */
+async function joinByEmail(userId: string): Promise<void> {
+    try {
+        const emails = await verifiedEmails(userId);
+        if (!emails?.length) return;
+        const booked = await prismaClient.interview.findMany({
+            where: { ...stillComing(), candidateEmail: { in: emails }, candidateAddedAt: null, room: { visibility: 'PRIVATE' } },
+            take: MAX_UPCOMING,
+            select: { id: true, roomId: true, room: { select: { adminId: true, members: { where: { userId }, select: { userId: true } } } } }
+        });
+        for (const { id, roomId, room } of booked) {
+            await prismaClient.$transaction(async tx => {
+                // Checked again by the update: another tab, or an interviewer who changed the address, may be first
+                const { count } = await tx.interview.updateMany({
+                    where: { id, candidateAddedAt: null, candidateEmail: { in: emails } }, data: { candidateAddedAt: new Date() }
+                });
+                if (count !== 1 || room.adminId === userId || room.members.length) return;
+                await tx.roomMember.create({ data: { roomId, userId, role: 'CANDIDATE' } });
+            }).catch(e => {
+                if (errorCode(e) !== 'P2002') throw e; // they used an invite link at the same moment
+            });
+        }
+    } catch (e) {
+        console.error('Could not add someone to the interviews booked for them:', e instanceof Error ? e.message : e);
+    }
+}
+
 async function saveScorecard(
     viewer: Viewer, input: { scores: Record<string, number>; summary: string }, attempt = 1
 ): Promise<{ id: number; shared: boolean }> {
@@ -338,7 +380,7 @@ type Transaction = Parameters<Parameters<typeof prismaClient.$transaction>[0]>[0
  */
 async function changePlan(
     viewer: Viewer,
-    fields: ReturnType<typeof scheduleData> | { revealedHints: number },
+    fields: (ReturnType<typeof scheduleData> & { candidateAddedAt?: null }) | { revealedHints: number },
     newSetup: (current: Setup) => Setup,
     alsoChange: (tx: Transaction) => Promise<unknown>
 ) {
@@ -431,14 +473,11 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     // Before /:roomId, which would take "upcoming" for the name of a room.
     router.get('/upcoming', handle(async req => {
         const userId = userIdOf(req);
-        const hoursAgo = (hours: number) => new Date(Date.now() - hours * HOUR_MS);
+        await joinByEmail(userId);
         const rows = await prismaClient.interview.findMany({
             where: {
-                endedAt: null,
-                cancelledAt: null,
-                room: { visibility: 'PRIVATE', OR: [{ adminId: userId }, { members: { some: { userId } } }] },
-                // Nobody ended the older ones, but they are not coming up any more
-                OR: [{ startsAt: { gte: hoursAgo(12) } }, { startsAt: null, createdAt: { gte: hoursAgo(24) } }]
+                ...stillComing(),
+                room: { visibility: 'PRIVATE', OR: [{ adminId: userId }, { members: { some: { userId } } }] }
             },
             orderBy: [{ startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'desc' }],
             take: MAX_UPCOMING,
@@ -530,7 +569,9 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const viewer = await enterAsCompanyInterviewer(req);
         const { roundMinutes, ...schedule } = parse(EditScheduleSchema, req.body);
         const fields = scheduleData(schedule);
-        return changePlan(viewer, fields, current => ({ ...current, roundMinutes }), async tx => {
+        // A new address is for someone else, who has not had their place yet
+        const isNew = fields.candidateEmail !== viewer.interview.candidateEmail;
+        return changePlan(viewer, { ...fields, ...(isNew && { candidateAddedAt: null }) }, current => ({ ...current, roundMinutes }), async tx => {
             // Links that were already sent have to last until the new time
             const needed = inviteNeededUntil(fields.startsAt, roundMinutes);
             if (!needed) return;
@@ -561,22 +602,32 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const viewer = await enterAsCompanyInterviewer(req);
         const { cancelled } = parse(CancelInterviewSchema, req.body);
         const cancelledAt = cancelled ? viewer.interview.cancelledAt ?? new Date() : null;
-        await prismaClient.interview.update({ where: { id: viewer.interview.id }, data: { cancelledAt }, select: { id: true } });
+        const { count } = await prismaClient.interview.updateMany({
+            // Checked by the update itself, so a start at the same moment wins. Undoing always works.
+            where: { id: viewer.interview.id, ...(cancelled && { startedAt: null }) }, data: { cancelledAt }
+        });
+        if (count === 0) throw new HttpError(409, 'This interview has already started');
+        if (cancelled) void endRoomCall(viewer.roomId);
         return { interview: publicView({ ...viewer.interview, cancelledAt }, viewer.role) };
     }));
 
     // Afterwards the caller sends `member_removed` over the socket, which closes the room for that person.
     router.delete('/:roomId/members/:userId', handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
-        const { count } = await prismaClient.roomMember.deleteMany({
-            where: {
-                roomId: viewer.roomId, userId: req.params.userId as string,
-                role: viewer.role === 'OWNER' ? { not: 'OWNER' } : 'CANDIDATE'
-            }
+        const userId = req.params.userId as string;
+        const { id, candidateEmail } = viewer.interview;
+        // Someone booked by email would be back in the list at once. Not knowing whose address it is counts as theirs.
+        const emails = candidateEmail && await verifiedEmails(userId);
+        const isBooked = candidateEmail && (!emails || emails.includes(candidateEmail));
+        await prismaClient.$transaction(async tx => {
+            const { count } = await tx.roomMember.deleteMany({
+                where: { roomId: viewer.roomId, userId, role: viewer.role === 'OWNER' ? { not: 'OWNER' } : 'CANDIDATE' }
+            });
+            if (count === 0) throw new HttpError(404, 'You cannot remove this person');
+            if (isBooked) await tx.interview.updateMany({ where: { id, candidateAddedAt: null }, data: { candidateAddedAt: new Date() } });
         });
-        if (count === 0) throw new HttpError(404, 'You cannot remove this person');
         // Not waited for: the caller still has to close the room for them, however slow the video service is
-        void removeFromCall(viewer.roomId, req.params.userId as string);
+        void removeFromCall(viewer.roomId, userId);
         return { success: true };
     }));
 

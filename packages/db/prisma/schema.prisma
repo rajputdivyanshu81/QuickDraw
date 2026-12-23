@@ -131,14 +131,18 @@ model Interview {
   title          String?
   /// Empty for an interview that was started at once.
   startsAt       DateTime?
-  /// Only to address the invitation. It gives nobody access.
+  /// In small letters. Whoever signs in with it as a verified address becomes the candidate.
   candidateEmail String?
+  /// When that happened. It works once, so that someone who was removed stays out.
+  candidateAddedAt DateTime?
   candidateNotes String?
   cancelledAt    DateTime?
   createdAt     DateTime        @default(now())
   room          Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
   notes         InterviewNote[]
   reviews       InterviewReview[]
+
+  @@index([candidateEmail])
 }
 
 /// A question someone wrote for their own interviews. Private to them, and may be an unfinished draft.

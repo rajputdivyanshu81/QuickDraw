@@ -55,7 +55,7 @@ export const ScheduleSchema = z.object({
     startsAt: z.string().datetime({ offset: true }).nullable()
         .refine((at) => at === null || Date.parse(at) < Date.now() + YEAR_MS),
     /** Only fills in the invitation. It gives nobody access. */
-    candidateEmail: z.union([z.literal(''), z.string().trim().email().max(254)]).nullable().default(null).transform(emptyToNull),
+    candidateEmail: z.union([z.literal(''), z.string().trim().toLowerCase().email().max(254)]).nullable().default(null).transform(emptyToNull),
     candidateNotes: z.string().trim().max(2000).nullable().default(null).transform(emptyToNull)
 });
 export type Schedule = z.infer<typeof ScheduleSchema>;

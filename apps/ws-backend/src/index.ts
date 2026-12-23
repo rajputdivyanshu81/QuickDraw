@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { syncUser } from "@repo/db/user-sync";
-import { canControlInterview, interviewTimes, workLocksAt } from '@repo/db/interview-access';
+import { canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
 import { CodeRooms } from './code-rooms';
@@ -386,9 +386,15 @@ wss.on('connection', async function connection(ws, request) {
 
       case "interview_stage": {
         if (!canControlInterview(access.role)) return;
-        const current = await prismaClient.interview.findUnique({ where: { roomId }, select: interviewState });
-        if (!current) return;
+        const found = await prismaClient.interview.findUnique({ where: { roomId }, select: { ...interviewState, cancelledAt: true } });
+        if (!found) return;
+        const { cancelledAt, ...current } = found;
         const now = new Date();
+        if (cancelledAt) {
+          // Starting would show the problem while nobody can join the call. The page already shows it as started.
+          ws.send(JSON.stringify({ type: "interview_state", ...current, roomId: event.roomId, serverNow: now }));
+          return;
+        }
         const done = event.stage === "DONE";
         const state = await prismaClient.interview.update({
           where: { roomId },
@@ -439,6 +445,8 @@ wss.on('connection', async function connection(ws, request) {
 
       case "code_sync":
         // The tab may have closed or left while access was being checked
+        // An interviewer may have prepared code, which is part of the problem
+        if (await loadCandidatePhase(prismaClient, access.role, roomId) === "waiting") return;
         if (ws.readyState !== WebSocket.OPEN || !joined.has(event.roomId)) return;
         await codeRooms.sync(ws, roomId, event.roomId, event.stateVector);
         return;

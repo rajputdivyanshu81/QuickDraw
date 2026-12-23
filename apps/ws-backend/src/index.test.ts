@@ -478,6 +478,32 @@ describe('interview stage and timer', () => {
         clock.mockRestore();
     });
 
+    it('a cancelled interview does not start, and whoever pressed it is told', async () => {
+        row.cancelledAt = new Date();
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        o.send(stage('CLARIFY', 5));
+        await until(() => expect(states(o)).toHaveLength(1));
+        expect(states(o)[0]).toMatchObject({ startedAt: null, stageEndsAt: null });
+        await settle(c);
+        expect(states(c)).toHaveLength(0);
+        expect(db.interview.update).not.toHaveBeenCalled();
+    });
+
+    it('a candidate cannot read code that was prepared before the start', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        const sync = { type: 'code_sync', roomId: '2', stateVector: 'AA==' };
+        const code = (x: Client) => x.got.filter(m => m.type.startsWith('code_'));
+        o.send(sync); c.send(sync);
+        await until(() => expect(code(o).length).toBeGreaterThan(0));
+        await settle(c);
+        expect(code(c)).toEqual([]);
+        row.startedAt = new Date();
+        c.send(sync);
+        await until(() => expect(code(c).length).toBeGreaterThan(0));
+    });
+
     it('a candidate who opens a finished interview cannot change it', async () => {
         Object.assign(row, { startedAt: new Date(0), endedAt: new Date(0) });
         rooms[1]!.id = 77; // not a room another test finished

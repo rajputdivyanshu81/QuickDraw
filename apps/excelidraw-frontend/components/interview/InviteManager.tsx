@@ -88,7 +88,10 @@ export function InviteManager({ roomId, interview, firstRole = "CANDIDATE" }: { 
             {actionError !== null && <ErrorNote error={actionError} returnTo={`/interviews/${roomId}`} />}
 
             <div role="status">
-                {links.map((link) => <InviteLink key={link.id} invite={link} interview={interview} />)}
+                {links.map((link) => (
+                    // A new time for the interview can make a link last longer
+                    <InviteLink key={link.id} invite={{ ...link, expiresAt: data?.invites.find(({ id }) => id === link.id)?.expiresAt ?? link.expiresAt }} interview={interview} />
+                ))}
             </div>
 
             {!data && !error && <p role="status" className="iv-empty">Loading invite links…</p>}

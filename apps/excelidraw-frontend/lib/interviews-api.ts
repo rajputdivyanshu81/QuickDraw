@@ -309,7 +309,7 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         recordCall: (roomId: number | string, recording: boolean) =>
             call<{ recording: boolean }>("PUT", `/rooms${room(roomId)}/call/recording`, { recording }),
         /** Ends it for everyone. */
-        endCall: (roomId: number | string) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}/call`),
+        endCall: (roomId: number | string, callId?: string) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}/call`, { callId }),
 
         /** Of one room, or of every room this person may see. */
         recordings: (roomId?: number | string) =>

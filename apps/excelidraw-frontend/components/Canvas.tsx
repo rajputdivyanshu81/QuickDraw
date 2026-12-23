@@ -475,7 +475,7 @@ export function Canvas({
         >
             {callView.on && <PointerRing />}
             {live && interview && (
-                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} onStage={setStage} onPause={setPaused}
+                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onStage={setStage} onPause={setPaused}
                     confirmStart={interview.mode === "company"} locked={locked} callView={callView}
                     reveal={canUsePanel && (
                         <RevealButton
@@ -531,7 +531,7 @@ export function Canvas({
                         className={`min-h-0 min-w-0 shrink-0 overflow-hidden ${
                             viewMode === "canvas" ? "hidden" : viewMode === "both" && stacked ? "h-1/2 border-b border-line" : "h-full"}`}
                     >
-                        {waiting ? <WaitingPanel /> : (
+                        {waiting ? <WaitingPanel interview={interview} /> : (
                             <div className="flex h-full flex-col">
                                 {tabs.length > 1 && (
                                     <div role="tablist" aria-label={track ? "Interview" : "Beside the board"} className="rm-bar">
