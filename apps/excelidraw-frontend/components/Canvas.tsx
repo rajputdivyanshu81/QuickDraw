@@ -1,6 +1,7 @@
 "use client";
-import {useEffect, useRef, useState, useMemo} from "react";
-import { initDraw } from "@/draw";
+import {useCallback, useEffect, useRef, useState, useMemo} from "react";
+import { initDraw, type UmlTarget } from "@/draw";
+import type { ClassKind, Relation } from "@/draw/uml";
 import { Toolbar, Tool } from "./Toolbar";
 import { Sidebar } from "./Sidebar";
 import jsPDF from "jspdf";
@@ -13,6 +14,8 @@ import { VoiceChat } from "./VoiceChat";
 import { DocumentEditor } from "./DocumentEditor";
 import { Timer } from "./Timer";
 import { VoiceInterviewer } from "./VoiceInterviewer";
+import { UmlEditor } from "./UmlEditor";
+import { UmlOptions } from "./UmlOptions";
 
 export function Canvas({
     roomId,
@@ -89,17 +92,12 @@ export function Canvas({
 
     const [backgroundColor, setBackgroundColor] = useState<string>("#ffffff");
 
-    const drawerRef = useRef<{ 
-        updateTool: (t: Tool) => void, 
-        updateColor: (c: string) => void, 
-        updateBackgroundColor: (c: string) => void,
-        resetView: () => void, 
-        undo: () => void,
-        redo: () => void,
-        insertImage: (data: string, x: number, y: number, width: number, height: number) => void,
-        cleanup: () => void,
-        camera: { x: number, y: number, scale: number }
-    } | null>(null);
+    const [classKind, setClassKind] = useState<ClassKind>("class");
+    const [relation, setRelation] = useState<Relation>("association");
+    const [umlTarget, setUmlTarget] = useState<UmlTarget | null>(null);
+    const closeUmlEditor = useCallback(() => setUmlTarget(null), []);
+
+    const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
 
 
     const handleResizerMouseDown = (e: React.MouseEvent) => {
@@ -161,6 +159,11 @@ export function Canvas({
             drawerRef.current.updateColor(selectedColor);
         }
     }, [selectedColor]);
+
+    useEffect(() => {
+        drawerRef.current?.updateClassKind(classKind);
+        drawerRef.current?.updateRelation(relation);
+    }, [classKind, relation]);
 
     useEffect(() => {
         if (drawerRef.current) {
@@ -234,12 +237,16 @@ export function Canvas({
                     token, 
                     (scale) => setZoom(scale),
                     backgroundColor,
-                    handleCapture // Pass capture callback
+                    handleCapture, // Pass capture callback
+                    // A double click asks twice. The second must not reset what was typed.
+                    (target) => setUmlTarget(prev => prev?.shape.id === target.shape.id ? prev : target)
                 );
                 if (drawer) {
                     drawerRef.current = drawer;
                     drawer.updateTool(selectedTool);
                     drawer.updateColor(selectedColor);
+                    drawer.updateClassKind(classKind);
+                    drawer.updateRelation(relation);
                     drawer.updateBackgroundColor(backgroundColor);
                 }
             };
@@ -467,6 +474,27 @@ export function Canvas({
                         chatOpen={chatOpen}
                         onChatToggle={() => setChatOpen(!chatOpen)}
                     />
+
+                    {(selectedTool === "class" || selectedTool === "connector") && (
+                        <UmlOptions
+                            tool={selectedTool}
+                            classKind={classKind}
+                            onClassKind={setClassKind}
+                            relation={relation}
+                            onRelation={setRelation}
+                            vertical={viewMode === "both"}
+                        />
+                    )}
+
+                    {umlTarget && (
+                        <UmlEditor
+                            key={umlTarget.shape.id}
+                            target={umlTarget}
+                            onSave={(id, content) => drawerRef.current?.updateUml(id, content) ?? false}
+                            onDelete={(id) => drawerRef.current?.deleteShape(id)}
+                            onClose={closeUmlEditor}
+                        />
+                    )}
 
                     <PPTBuilder 
                         isOpen={pptOpen} 
