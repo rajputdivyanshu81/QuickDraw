@@ -21,6 +21,7 @@ import { useAuth } from "@clerk/nextjs";
 import { BriefPanel } from "./interview/BriefPanel";
 import { RevealButton } from "./interview/FollowUps";
 import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
+import { RequirementStrip } from "./interview/RequirementStrip";
 import { StageBar } from "./interview/StageBar";
 import { WaitingPanel } from "./interview/WaitingPanel";
 import type { InterviewStatus } from "@/hooks/useInterviews";
@@ -29,6 +30,9 @@ import { canControl } from "@/lib/interviews-api";
 import { diagramToText } from "@/lib/diagram-to-text";
 import { isTyping, shortcutFor, type PanelView } from "@/lib/shortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
+import { PointerRing } from "./PointerRing";
+import { useCallView } from "@/hooks/useCallView";
+import "./interview/call-view.css";
 import { LLD_PROBLEMS } from "@/config/lld-problems";
 
 const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor), {
@@ -37,8 +41,6 @@ const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor
 });
 
 const STAGE_BAR_HEIGHT = 44;
-/** Beside the board on screens at least this wide, over it on smaller ones. Same numbers in interview.css. */
-const PANEL = { width: 384, minScreen: 1280 };
 
 const LLD_TABS = ["Brief", "Notes", "Code"] as const;
 
@@ -54,6 +56,7 @@ export function Canvas({
     interviewStatus: InterviewStatus;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const boardRef = useRef<HTMLDivElement>(null);
     const [selectedTool, setSelectedTool] = useState<Tool>("rect");
     const [selectedColor, setSelectedColor] = useState<string>("black");
     const [zoom, setZoom] = useState<number>(1);
@@ -111,32 +114,28 @@ export function Canvas({
     };
     const [panelOpen, setPanelOpen] = useState(false);
     const canUsePanel = !!interview && canControl(interview.role);
-    const panelShown = panelOpen && canUsePanel;
     const stageBarHeight = live && interview ? STAGE_BAR_HEIGHT : 0;
 
     useEffect(() => {
+        const board = boardRef.current;
+        if (!board) return;
         const updateDimensions = () => {
+            // Hidden while only the document shows. Keep the last size until it comes back.
+            if (!board.clientWidth || !board.clientHeight) return;
             // One canvas pixel per screen pixel. Anything else is stretched and looks blurry.
             const ratio = Math.min(window.devicePixelRatio || 1, 3);
             const fit = (size: number) => Math.round(size * ratio) / ratio;
-            const fullWidth = window.innerWidth - (panelShown && window.innerWidth >= PANEL.minScreen ? PANEL.width : 0);
-            const navHeight = (viewMode === "both" ? 56 : 0) + stageBarHeight;
-            // The board stays there while only the document shows, so its size does not matter then
-            if (viewMode !== "both") {
-                setDimensions({ width: fit(fullWidth), height: fit(window.innerHeight - navHeight), ratio });
-            } else {
-                const canvasPercentage = 100 - splitRatio;
-                setDimensions({ 
-                    width: fit((fullWidth * canvasPercentage) / 100),
-                    height: fit(window.innerHeight - navHeight),
-                    ratio
-                });
-            }
+            const width = fit(board.clientWidth), height = fit(board.clientHeight);
+            setDimensions((old) => old.width === width && old.height === height && old.ratio === ratio ? old : { width, height, ratio });
         };
-        updateDimensions();
-        window.addEventListener("resize", updateDimensions);
-        return () => window.removeEventListener("resize", updateDimensions);
-    }, [viewMode, splitRatio, stageBarHeight, panelShown]);
+        const observer = new ResizeObserver(updateDimensions);
+        observer.observe(board);
+        window.addEventListener("resize", updateDimensions); // zooming changes the ratio
+        return () => {
+            observer.disconnect();
+            window.removeEventListener("resize", updateDimensions);
+        };
+    }, []);
 
     const [backgroundColor, setBackgroundColor] = useState<string>("#ffffff");
 
@@ -157,9 +156,12 @@ export function Canvas({
     const waiting = isCandidate && !interview.startedAt;
     const locked = isCandidate && (!!live?.endedAt
         || (!!interview.workLocksAt && Date.parse(interview.workLocksAt) <= Date.now()));
+    const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
+    const callView = useCallView(!!interview, isCandidate && interview.mode === "company");
+    // No typing to the AI in an interview where the interviewer left it off
+    const noAi = isCandidate && interview.mode === "company" && !aiEnabled;
     const [diagramText, setDiagramText] = useState("");
     const [codeText, setCodeText] = useState("");
-    const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
 
     // The socket says that something changed. The text of a follow-up comes over HTTP.
     const outdated = !!live && !!interview
@@ -429,10 +431,14 @@ export function Canvas({
     };
 
     return (
-        <div style={{ "--stage-bar": `${stageBarHeight}px` } as React.CSSProperties} className="flex flex-col w-screen h-screen overflow-hidden bg-[#121212]">
+        <div
+            style={{ "--stage-bar": `${stageBarHeight}px`, "--call-zoom": callView.size / 16 } as React.CSSProperties}
+            className={`flex flex-col w-screen h-screen overflow-hidden bg-[#121212] ${callView.on ? "call-view" : ""}`}
+        >
+            {callView.on && <PointerRing />}
             {live && interview && (
                 <StageBar live={live} track={interview.track} canControl={canUsePanel} onStage={setStage}
-                    confirmStart={interview.mode === "company"} locked={locked}
+                    confirmStart={interview.mode === "company"} locked={locked} callView={callView}
                     reveal={canUsePanel && (
                         <RevealButton
                             roomId={roomId}
@@ -449,6 +455,7 @@ export function Canvas({
                     tools={canUsePanel ? { label: panelTitle(interview.mode), open: panelOpen, onToggle: () => setPanelOpen(!panelOpen) } : undefined}
                 />
             )}
+            {details && interview && <RequirementStrip key={String(waiting)} followUps={interview.followUps} large={callView.on} />}
             <div className="flex w-full flex-1 min-h-0">
             {/* contain keeps the floating buttons inside this area, clear of the stage bar and the panel */}
             <div ref={workspaceRef} className={`relative flex flex-1 min-w-0 ${stageBarHeight ? "[contain:layout]" : ""}`}>
@@ -490,14 +497,17 @@ export function Canvas({
                 >
                     <PenTool className="w-5 h-5" />
                 </button>
-                <div className="h-px bg-[#2a2a2a] mx-1" />
-                <VoiceInterviewer
-                    roomId={roomId}
-                    inline={true}
-                    aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
-                    bringsKey={interview?.mode !== "company" || canControl(interview.role)}
-                    {...(isLld && { diagramText, codeText })}
-                />
+                {/* In call view only the voice call goes away from sight, so a running one is not cut off */}
+                <div className={callView.on && !aiEnabled ? "hidden" : "contents"}>
+                    <div className="h-px bg-[#2a2a2a] mx-1" />
+                    <VoiceInterviewer
+                        roomId={roomId}
+                        inline={true}
+                        aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
+                        bringsKey={interview?.mode !== "company" || canControl(interview.role)}
+                        {...(isLld && { diagramText, codeText })}
+                    />
+                </div>
             </div>
 
             {/* Document Panel. In an LLD interview it is hidden, not removed, so the code keeps syncing. */}
@@ -545,7 +555,7 @@ export function Canvas({
                                 </div>
                                 <div role="tabpanel" id="panel-Code" aria-labelledby="tab-Code" hidden={tab !== "Code"} className="h-full pl-[72px]">
                                     {/* A new copy on locking or unlocking shows exactly what the server has */}
-                                    <CodeEditor key={String(locked)} readOnly={locked} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText} />
+                                    <CodeEditor key={String(locked)} readOnly={locked} lightTextSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText} />
                                 </div>
                             </div>
                         </div>
@@ -602,14 +612,14 @@ export function Canvas({
                             </div>
 
                             {/* Right Side: AI Assistant, PPT, Chat */}
-                            <div className="flex items-center gap-2">
-                                <button 
+                            {!callView.on && <div className="flex items-center gap-2">
+                                {!noAi && <button 
                                     onClick={() => window.dispatchEvent(new CustomEvent("open-ai-chat"))}
                                     className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white rounded-lg text-xs font-semibold shadow transition-all active:scale-95 shrink-0"
                                 >
                                     <Sparkles className="w-3.5 h-3.5" />
                                     <span>AI Assistant</span>
-                                </button>
+                                </button>}
                                 <button 
                                     onClick={() => setPptOpen(!pptOpen)} 
                                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all shrink-0 ${
@@ -628,7 +638,7 @@ export function Canvas({
                                     <MessageSquare className="w-3.5 h-3.5" />
                                     <span>Chat</span>
                                 </button>
-                            </div>
+                            </div>}
                         </div>
                     )}
 
@@ -676,9 +686,9 @@ export function Canvas({
                         zoom={zoom}
                         vertical={viewMode === "both"}
                         pptOpen={pptOpen}
-                        onPptToggle={() => setPptOpen(!pptOpen)}
+                        onPptToggle={callView.on ? undefined : () => setPptOpen(!pptOpen)}
                         chatOpen={chatOpen}
-                        onChatToggle={() => setChatOpen(!chatOpen)}
+                        onChatToggle={callView.on ? undefined : () => setChatOpen(!chatOpen)}
                     />}
 
                     {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
@@ -704,7 +714,7 @@ export function Canvas({
                     )}
 
                     <PPTBuilder 
-                        isOpen={pptOpen} 
+                        isOpen={pptOpen && !callView.on} 
                         onClose={() => setPptOpen(false)}
                         onCaptureRequest={() => setSelectedTool("ppt-capture")}
                         slides={slides}
@@ -712,27 +722,32 @@ export function Canvas({
                     />
 
                     <ChatSidebar 
-                        isOpen={chatOpen} 
+                        isOpen={chatOpen && !callView.on} 
                         onClose={() => setChatOpen(false)} 
                         roomId={roomId} 
                         socket={socket}
                         userId={myUserInfo.userId}
                     />
 
-                    <VoiceChat 
-                        roomId={roomId} 
-                        socket={socket} 
-                        userId={myUserInfo.userId}
-                        userName={myUserInfo.name}
-                    />
+                    {/* The meeting carries the voice */}
+                    <div className={callView.on ? "hidden" : "contents"}>
+                        <VoiceChat 
+                            roomId={roomId} 
+                            socket={socket} 
+                            userId={myUserInfo.userId}
+                            userName={myUserInfo.name}
+                        />
+                    </div>
 
+                    <div ref={boardRef} className="relative min-h-0 flex-1 overflow-hidden">
                     <canvas 
                         ref={canvasRef} 
                         width={Math.round(dimensions.width * dimensions.ratio)}
                         height={Math.round(dimensions.height * dimensions.ratio)}
                         style={{ width: dimensions.width, height: dimensions.height }}
-                        className={`shrink-0 ${selectedTool === "ppt-capture" ? "cursor-crosshair" : ""}`}
+                        className={`absolute left-0 top-0 ${selectedTool === "ppt-capture" ? "cursor-crosshair" : ""}`}
                     ></canvas>
+                    </div>
                 </div>
             
             {helpOpen && <ShortcutHelp interview={inInterview} onClose={() => setHelpOpen(false)} />}

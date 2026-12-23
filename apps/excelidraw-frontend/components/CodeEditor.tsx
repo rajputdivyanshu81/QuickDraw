@@ -7,7 +7,7 @@ import {
     EditorView, crosshairCursor, drawSelection, dropCursor, highlightActiveLine,
     highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, rectangularSelection
 } from "@codemirror/view";
-import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from "@codemirror/language";
+import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { java } from "@codemirror/lang-java";
@@ -39,6 +39,8 @@ interface CodeEditorProps {
     userName: string;
     /** Someone else may still type. */
     readOnly?: boolean;
+    /** Dark text on white at this size, for a shared screen. Leave it out for the dark editor. */
+    lightTextSize?: number;
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
     /** Called with every file as one text when any of them changes, by anyone. */
@@ -53,15 +55,25 @@ const languageSupport: Record<CodeLanguage, () => Extension> = {
 };
 
 const theme = EditorView.theme({
-    "&": { height: "100%", fontSize: "13px", backgroundColor: "#121212" },
+    "&": { height: "100%" },
     ".cm-scroller": { fontFamily: "ui-monospace, Menlo, Consolas, monospace", lineHeight: "1.6" },
-    ".cm-gutters": { backgroundColor: "#121212" },
     // Room for the name label above a cursor on the first line
     ".cm-content": { paddingTop: "16px" },
     ".cm-ySelectionInfo": {
         opacity: "1", fontFamily: "system-ui, sans-serif", fontSize: "10px", lineHeight: "13px", top: "-13px", borderRadius: "2px"
     }
-}, { dark: true });
+});
+const dark = [
+    EditorView.theme({ "&": { fontSize: "13px", backgroundColor: "#121212" }, ".cm-gutters": { backgroundColor: "#121212" } }, { dark: true }),
+    oneDark
+];
+const light = (fontSize: number) => [
+    EditorView.theme({
+        "&": { fontSize: `${fontSize}px`, backgroundColor: "#ffffff", color: "#1a1a1a" },
+        ".cm-gutters": { backgroundColor: "#ffffff", color: "#6b7280" }
+    }),
+    syntaxHighlighting(defaultHighlightStyle)
+];
 
 const STATUS_TEXT: Record<CodeSyncStatus, string> = {
     connecting: "Connecting...",
@@ -77,7 +89,7 @@ const iconClass = "p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-[#2a
     + "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50";
 
 /** Shared code files for a room. Code is written here, not run. */
-export function CodeEditor({ roomId, socket, userName, readOnly = false, onFileChange, onCodeChange }: CodeEditorProps) {
+export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTextSize, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -294,6 +306,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, onFileC
                         sync={sync}
                         file={active}
                         readOnly={stopped || readOnly}
+                        lightTextSize={lightTextSize}
                         onLimit={() => setNotice("This room has reached its code size limit.")}
                     />
                 ) : (
@@ -318,10 +331,10 @@ function undoManagerFor(text: Y.Text): Y.UndoManager {
     return manager;
 }
 
-function FileEditor({ sync, file, readOnly, onLimit }: { sync: CodeSync; file: CodeFile; readOnly: boolean; onLimit: () => void }) {
+function FileEditor({ sync, file, readOnly, lightTextSize, onLimit }: { sync: CodeSync; file: CodeFile; readOnly: boolean; lightTextSize?: number; onLimit: () => void }) {
     const parent = useRef<HTMLDivElement>(null);
     const view = useRef<EditorView | null>(null);
-    const [compartments] = useState(() => ({ language: new Compartment(), readOnly: new Compartment() }));
+    const [compartments] = useState(() => ({ language: new Compartment(), readOnly: new Compartment(), look: new Compartment() }));
     const { text, name, language } = file;
 
     const onLimitRef = useRef(onLimit);
@@ -353,7 +366,7 @@ function FileEditor({ sync, file, readOnly, onLimit }: { sync: CodeSync; file: C
                     ]),
                     compartments.language.of([]),
                     compartments.readOnly.of([]),
-                    theme, oneDark,
+                    theme, compartments.look.of([]),
                     yCollab(text, sync.awareness, { undoManager: undoManagerFor(text) })
                 ]
             })
@@ -372,10 +385,11 @@ function FileEditor({ sync, file, readOnly, onLimit }: { sync: CodeSync; file: C
                     languageSupport[language](),
                     EditorView.contentAttributes.of({ "aria-label": `Code in ${name}` })
                 ]),
-                compartments.readOnly.reconfigure(EditorState.readOnly.of(readOnly))
+                compartments.readOnly.reconfigure(EditorState.readOnly.of(readOnly)),
+                compartments.look.reconfigure(lightTextSize ? light(lightTextSize) : dark)
             ]
         });
-    }, [sync, text, compartments, language, name, readOnly]);
+    }, [sync, text, compartments, language, name, readOnly, lightTextSize]);
 
     return <div ref={parent} className="h-full overflow-hidden" />;
 }

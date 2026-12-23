@@ -110,7 +110,7 @@
 .iv-room button:disabled { cursor: not-allowed; opacity: .6; }
 .iv-room :focus-visible { outline: 3px solid var(--iv-accent); outline-offset: 2px; }
 .iv-panel { position: fixed; top: var(--stage-bar, 0px); right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; width: min(384px, 100vw); border-left: 1px solid #3a3a3a; background: #1e1e1e; box-shadow: -8px 0 24px rgb(0 0 0 / .35); }
-/* Wide screens: beside the board. Same width and breakpoint as PANEL in Canvas.tsx. */
+/* Wide screens: beside the board. */
 @media (min-width: 1280px) { .iv-panel { position: static; width: 384px; height: 100%; box-shadow: none; } }
 .iv-panel-head { display: flex; align-items: center; justify-content: space-between; min-height: 56px; padding: 0 8px 0 20px; border-bottom: 1px solid var(--iv-line); }
 .iv-panel-head h2 { font-size: 17px; font-weight: 700; }

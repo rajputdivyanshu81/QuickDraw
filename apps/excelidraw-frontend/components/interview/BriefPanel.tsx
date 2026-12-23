@@ -19,7 +19,7 @@ function List({ title, items }: { title: string; items: string[] }) {
 export function BriefPanel({ problem, followUps }: BriefPanelProps) {
     if (!problem) return <p className="p-6 text-sm text-gray-400">This room has no problem brief.</p>;
     return (
-        <article className="h-full overflow-y-auto space-y-6 p-6 pb-20 text-sm leading-relaxed text-gray-300">
+        <article data-paper data-paper-text className="h-full overflow-y-auto space-y-6 p-6 pb-20 text-sm leading-relaxed text-gray-300">
             <header>
                 <h2 className="text-xl font-bold text-white">{problem.title}</h2>
                 <p className="mt-1 text-xs text-gray-400">{problem.difficulty}</p>
@@ -35,7 +35,7 @@ export function BriefPanel({ problem, followUps }: BriefPanelProps) {
                         <h3 className="mb-2 text-sm font-semibold text-gray-100">New requirements</h3>
                         <ol className="space-y-2">
                             {followUps.map((text) => (
-                                <li key={text} className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 p-3 text-gray-200">{text}</li>
+                                <li key={text} data-highlight className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 p-3 text-gray-200">{text}</li>
                             ))}
                         </ol>
                     </>

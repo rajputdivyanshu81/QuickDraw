@@ -196,8 +196,8 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
     };
 
     return (
-        <div className="w-full h-full bg-[#121212] flex flex-col p-6 border-r border-[#2a2a2a] relative z-10">
-            <div className="flex justify-between items-center mb-4 shrink-0 pl-16">
+        <div data-paper className="w-full h-full bg-[#121212] flex flex-col p-6 border-r border-[#2a2a2a] relative z-10">
+            <div data-keep className="flex justify-between items-center mb-4 shrink-0 pl-16">
                 <h2 className="text-gray-300 font-semibold text-lg flex items-center gap-2.5 max-w-[80%]">
                     <div className="bg-indigo-950/60 border border-indigo-500/30 p-2 rounded-xl text-indigo-400 shadow-lg shadow-indigo-500/10 flex items-center justify-center animate-pulse shrink-0">
                         <Sparkles className="w-4.5 h-4.5" />
@@ -213,6 +213,7 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
             {/* Editable Content Panel */}
             <div 
                 ref={editorRef}
+                data-paper-text
                 contentEditable={!readOnly}
                 suppressContentEditableWarning
                 onInput={handleInput}
@@ -227,7 +228,7 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
             />
 
             {/* Notion-style Editor Bar */}
-            {!readOnly && <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 bg-[#1e1e1e]/95 backdrop-blur border border-[#2a2a2a] rounded-xl px-3 py-2 flex items-center gap-3 shadow-2xl z-20 max-w-[90%] md:max-w-max">
+            {!readOnly && <div data-keep className="absolute bottom-6 left-1/2 transform -translate-x-1/2 bg-[#1e1e1e]/95 backdrop-blur border border-[#2a2a2a] rounded-xl px-3 py-2 flex items-center gap-3 shadow-2xl z-20 max-w-[90%] md:max-w-max">
                 
                 {/* Heading Menu */}
                 <div className="relative">

@@ -1,0 +1,7 @@
+/* Dark text on a light page, for shared screens. The brief and notes set their own dark colours. */
+.call-view [data-paper] { background: #fff; color: #1a1a1a; }
+.call-view [data-paper] :where(h1, h2, h3, p, li, div, span, strong, em):not([contenteditable="false"], [contenteditable="false"] *, [data-keep], [data-keep] *) { color: #1a1a1a; }
+.call-view [data-paper] :is(code, pre):not([contenteditable="false"] *) { background: #f3f4f6; border-color: #d1d5db; color: #1a1a1a; }
+.call-view [data-paper] [data-highlight] { background: #fff7ed; border-color: #f97316; }
+/* The text sizes inside are fixed, so scale the whole page */
+.call-view [data-paper-text] { zoom: var(--call-zoom); }

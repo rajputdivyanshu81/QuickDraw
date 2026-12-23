@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ClipboardList } from "lucide-react";
+import { AArrowDown, AArrowUp, ClipboardList, MonitorUp } from "lucide-react";
 import type { InterviewStage } from "@repo/common/types";
+import type { CallView } from "@/hooks/useCallView";
 import type { LiveStage } from "@/hooks/useInterviewStage";
 import { extendedMinutes, formatSeconds, secondsLeft, stagesFor } from "@/lib/interview-stages";
 
@@ -18,6 +19,7 @@ interface StageBarProps {
     locked?: boolean;
     /** Shown in the Extend stage. */
     reveal?: ReactNode;
+    callView: CallView;
     /** The button for the panel beside the board. Left out for candidates. */
     tools?: { label: string; open: boolean; onToggle: () => void };
 }
@@ -25,7 +27,7 @@ interface StageBarProps {
 const buttonClass = "rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 
 /** Where the interview is and how long is left. Everyone sees the same. */
-export function StageBar({ live, track, canControl, onStage: setStage, confirmStart = false, locked = false, tools, reveal }: StageBarProps) {
+export function StageBar({ live, track, canControl, onStage: setStage, confirmStart = false, locked = false, callView, tools, reveal }: StageBarProps) {
     const onStage: StageBarProps["onStage"] = (stage, minutes) => {
         if (confirmStart && !live.startedAt && !window.confirm("Start the interview? The candidate will see the problem, and it cannot be hidden again.")) return;
         setStage(stage, minutes);
@@ -79,7 +81,7 @@ export function StageBar({ live, track, canControl, onStage: setStage, confirmSt
 
             <div className="ml-auto flex items-center gap-2">
                 {left !== null && (
-                    <span role="timer" aria-label="Time left in this stage" className={`font-mono text-sm tabular-nums ${left === 0 ? "text-red-400" : left <= 60 ? "text-amber-400" : "text-gray-100"}`}>
+                    <span role="timer" aria-label="Time left in this stage" className={`font-mono tabular-nums ${callView.on ? "text-2xl font-bold" : "text-sm"} ${left === 0 ? "text-red-400" : left <= 60 ? "text-amber-400" : "text-gray-100"}`}>
                         {formatSeconds(left)}
                     </span>
                 )}
@@ -116,6 +118,25 @@ export function StageBar({ live, track, canControl, onStage: setStage, confirmSt
                         )}
                     </>
                 )}
+                {callView.on && (
+                    <>
+                        <button type="button" aria-label="Smaller text" title="Smaller text" disabled={!callView.smaller} onClick={callView.smaller} className={`${buttonClass} hover:bg-[#2a2a2a] disabled:opacity-40`}>
+                            <AArrowDown className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                        <button type="button" aria-label="Larger text" title="Larger text" disabled={!callView.larger} onClick={callView.larger} className={`${buttonClass} hover:bg-[#2a2a2a] disabled:opacity-40`}>
+                            <AArrowUp className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                    </>
+                )}
+                <button
+                    type="button"
+                    aria-pressed={callView.on}
+                    title="Large, light text and fewer buttons, for sharing your screen"
+                    onClick={() => callView.toggle(!callView.on)}
+                    className={`${buttonClass} flex items-center gap-1.5 border border-[#3a3a3a] ${callView.on ? "bg-[#3a3a3a] text-white" : "hover:bg-[#2a2a2a] hover:text-white"}`}
+                >
+                    <MonitorUp className="w-3.5 h-3.5" aria-hidden="true" /> Call view
+                </button>
                 {tools && (
                     <button
                         id="iv-panel-toggle"
