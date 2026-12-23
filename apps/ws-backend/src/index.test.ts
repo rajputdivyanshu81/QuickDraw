@@ -39,70 +39,77 @@ beforeEach(() => {
     db.roomMessage.create.mockResolvedValue({ id: 9 });
     db.chat.findFirst.mockResolvedValue({ id: 3 });
 });
-afterEach(async () => { open.splice(0).forEach(w => w.terminate()); await pause(); });
+afterEach(async () => { clients.length = 0; open.splice(0).forEach(w => w.terminate()); await pause(); });
 afterAll(() => { wss.close(); });
 
-async function connect(user: string) {
+interface Client { got: any[]; ws: WebSocket; send(m: unknown): void }
+const clients: Client[] = [];
+const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 10 });
+
+async function connect(user: string): Promise<Client> {
     const ws = new WebSocket(`ws://localhost:${process.env.PORT}?token=${user}`);
     open.push(ws);
     const got: any[] = [];
     ws.on('message', d => got.push(JSON.parse(d.toString())));
     await new Promise((ok, bad) => { ws.on('open', ok); ws.on('error', bad); });
-    return { got, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+    const client = { got, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+    clients.push(client);
+    return client;
 }
+
+/** Sends a message everyone in the room gets, sender included, and waits for it. */
+let pings = 0;
+async function ping(c: Client, roomId: string | number) {
+    const message = `ping-${++pings}`;
+    c.send({ type: 'group_message', roomId, message });
+    await until(() => expect(c.got).toContainEqual(expect.objectContaining({ message })));
+}
+async function join(c: Client, roomId: string | number) {
+    c.send({ type: 'join_room', roomId });
+    await ping(c, roomId);
+}
+/** Waits until everything this client already sent has been handled. */
+async function settle(c: Client) {
+    await join(c, `lobby-${++pings}`);
+    await pause(40);
+}
+function reset() {
+    clients.forEach(c => { c.got.length = 0; });
+    vi.clearAllMocks();
+}
+const withoutPings = (c: Client) => c.got.filter(m => !String(m.message).startsWith('ping-'));
+
 const draw = (roomId: string | number, id = 'abc') =>
     ({ type: 'chat', roomId, message: JSON.stringify({ shape: { id, type: 'rect' } }) });
 
 it('link room: a stranger can join and draw, and others see it', async () => {
     const a = await connect('owner'), b = await connect('stranger');
-    a.send({ type: 'join_room', roomId: '1' });
-    b.send({ type: 'join_room', roomId: '1' });
-    await pause();
+    await join(a, '1'); await join(b, '1');
     b.send(draw('1'));
-    await pause();
+    await until(() => expect(a.got).toContainEqual(expect.objectContaining({ type: 'chat', roomId: '1' })));
     expect(db.chat.create).toHaveBeenCalledWith({ data: expect.objectContaining({ roomId: 1, userId: 'stranger' }) });
-    expect(a.got).toContainEqual(expect.objectContaining({ type: 'chat', roomId: '1' }));
 });
 
 it('keeps a shape sent immediately after joining', async () => {
     const a = await connect('owner');
     a.send({ type: 'join_room', roomId: '1' });
     a.send(draw('1'));
-    await pause(100);
-    expect(db.chat.create).toHaveBeenCalledTimes(1);
+    await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
 });
 
 it('people who joined by id and by name share a room, each with their own key', async () => {
     const a = await connect('owner'), b = await connect('friend');
-    a.send({ type: 'join_room', roomId: 1 });
-    b.send({ type: 'join_room', roomId: 'open' });
-    await pause();
+    await join(a, 1); await join(b, 'open');
     a.send(draw(1));
-    await pause();
-    expect(b.got).toContainEqual(expect.objectContaining({ type: 'chat', roomId: 'open' }));
+    await until(() => expect(b.got).toContainEqual(expect.objectContaining({ type: 'chat', roomId: 'open' })));
 });
 
-it('private room: a member gets in, a stranger is told no and receives nothing', async () => {
-    const c = await connect('cand'), s = await connect('stranger');
-    c.send({ type: 'join_room', roomId: '2' });
-    s.send({ type: 'join_room', roomId: 'secret' });
-    await pause();
-    expect(s.got).toEqual([{ type: 'room_denied', roomId: 'secret', reason: 'denied' }]);
-    c.send(draw('2'));
-    await pause();
-    expect(db.chat.create).toHaveBeenCalledTimes(1);
-    expect(s.got).toHaveLength(1);
-});
-
-it('lets someone in who asks again after being invited', async () => {
+it('private room: a stranger is told no, and can get in after an invite', async () => {
     const s = await connect('late');
-    s.send({ type: 'join_room', roomId: '2' });
-    await pause();
+    s.send({ type: 'join_room', roomId: 'secret' });
+    await until(() => expect(s.got).toEqual([{ type: 'room_denied', roomId: 'secret', reason: 'denied' }]));
     rooms[1]!.members.push({ userId: 'late', role: 'CANDIDATE' });
-    s.send({ type: 'join_room', roomId: '2' });
-    s.send(draw('2'));
-    await pause(100);
-    expect(db.chat.create).toHaveBeenCalledTimes(1);
+    await join(s, 'secret');
 });
 
 const events = [
@@ -118,73 +125,155 @@ const events = [
     { type: 'voice_signal', roomId: '2', targetUserId: 'cand', signal: { type: 'offer' } },
     { type: 'laser_pointer', roomId: '2', x: 1, y: 2 }
 ];
-it.each(events)('outsider cannot use $type, a member can', async (event) => {
+it.each(events)('$type stays inside the room', async (event) => {
     const c = await connect('cand'), o = await connect('owner'), s = await connect('stranger');
-    c.send({ type: 'join_room', roomId: '2' });
-    o.send({ type: 'join_room', roomId: '2' });
+    await join(c, '2'); await join(o, '2');
+    await join(s, '1'); // a member of another room, not just someone with no room
     s.send({ type: 'join_room', roomId: '2' });
-    await pause();
+    await until(() => expect(s.got.at(-1)?.type).toBe('room_denied'));
+    reset();
+
     s.send(event);
-    await pause();
+    await settle(s);
     expect(c.got).toEqual([]);
-    for (const f of [db.chat.create, db.chat.update, db.chat.deleteMany, db.roomMessage.create]) expect(f).not.toHaveBeenCalled();
-    o.send(event); // same event from a member arrives, so the check above means something
-    await pause();
-    expect(c.got).toContainEqual(expect.objectContaining({ type: event.type, roomId: '2' }));
+    for (const f of [db.chat.create, db.chat.update, db.chat.deleteMany]) expect(f).not.toHaveBeenCalled();
+    expect(db.roomMessage.create.mock.calls.filter(([a]) => a.data.roomId === 2)).toEqual([]);
+
+    reset();
+    o.send(event);
+    await until(() => expect(c.got).toContainEqual(expect.objectContaining({ type: event.type, roomId: '2' })));
+    await settle(o);
+    expect(withoutPings(s)).toEqual([]);
+});
+
+it.each([
+    { type: 'voice_accept', roomId: '2', targetUserId: 'stranger' },
+    { type: 'voice_signal', roomId: '2', targetUserId: 'stranger', signal: {} }
+])('$type cannot be aimed at someone outside the room', async (event) => {
+    const o = await connect('owner'), s = await connect('stranger');
+    await join(o, '2'); await join(s, '1');
+    reset();
+    o.send(event);
+    await settle(o);
+    expect(s.got).toEqual([]);
+});
+
+it('only changes shapes in its own room', async () => {
+    const a = await connect('owner');
+    await join(a, '1');
+    const where = { roomId: 1, message: { contains: '"id":"abc"' } };
+    a.send({ type: 'delete_shape', roomId: '1', shapeId: 'abc' });
+    await until(() => expect(db.chat.deleteMany).toHaveBeenCalledWith({ where }));
+    a.send({ type: 'update_shape', roomId: '1', shape: { id: 'abc' } });
+    await until(() => expect(db.chat.findFirst).toHaveBeenCalledWith({ where }));
+});
+
+it('leaving stops both receiving and writing', async () => {
+    const a = await connect('owner'), b = await connect('friend');
+    await join(a, 1); await join(b, 1);
+    b.send({ type: 'leave_room', roomId: 1 });
+    await settle(b);
+    reset();
+    b.send(draw(1));
+    await settle(b);
+    expect(db.chat.create).not.toHaveBeenCalled();
+    a.send(draw(1));
+    await settle(a);
+    expect(withoutPings(b)).toEqual([]);
+});
+
+it('leaving while the join is still being checked wins', async () => {
+    const a = await connect('owner'), b = await connect('friend');
+    await join(a, 1);
+    b.send({ type: 'join_room', roomId: 1 });
+    b.send({ type: 'leave_room', roomId: 1 });
+    await settle(b);
+    reset();
+    a.send(draw(1));
+    await settle(a);
+    expect(withoutPings(b)).toEqual([]);
+});
+
+it('join, leave, join in quick succession ends up inside', async () => {
+    const a = await connect('owner');
+    a.send({ type: 'join_room', roomId: 1 });
+    a.send({ type: 'leave_room', roomId: 1 });
+    await join(a, 1);
+    await settle(a);
+    expect(a.got.filter(m => m.type === 'room_denied')).toEqual([]);
+    a.send(draw(1));
+    await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
 });
 
 it('an older tab of the same user still saves', async () => {
     const first = await connect('owner');
-    first.send({ type: 'join_room', roomId: '1' });
-    await pause();
+    await join(first, '1');
     const second = await connect('owner');
-    second.send({ type: 'join_room', roomId: '1' });
-    await pause();
+    await join(second, '1');
     first.send(draw('1'));
-    await pause();
+    await until(() => expect(second.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
     expect(db.chat.create).toHaveBeenCalledTimes(1);
-    expect(second.got).toContainEqual(expect.objectContaining({ type: 'chat' }));
+});
+
+it('a tab that closes while logging in does not replace the live one', async () => {
+    const live = await connect('owner'), friend = await connect('friend');
+    await join(live, '1'); await join(friend, '1');
+    let finish!: () => void;
+    db.user.upsert.mockImplementationOnce(() => new Promise<void>(r => { finish = r; }));
+    const dead = await connect('owner');
+    await until(() => expect(finish).toBeDefined());
+    dead.ws.terminate();
+    await pause(100);
+    finish();
+    await pause(40);
+    friend.send(draw('1'));
+    await until(() => expect(live.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
 });
 
 it('creates a room for an unknown name but not an unknown number', async () => {
     const a = await connect('owner');
     a.send({ type: 'join_room', roomId: '999' });
-    a.send({ type: 'join_room', roomId: 'brand-new' });
-    await pause(100);
-    expect(db.room.create).toHaveBeenCalledTimes(1);
+    await until(() => expect(a.got).toEqual([{ type: 'room_denied', roomId: '999', reason: 'missing' }]));
+    expect(db.room.create).not.toHaveBeenCalled();
+    await join(a, 'brand-new');
     expect(db.room.create).toHaveBeenCalledWith({ data: { slug: 'brand-new', adminId: 'owner' } });
-    expect(a.got).toEqual([{ type: 'room_denied', roomId: '999', reason: 'missing' }]);
 });
 
-it('retries access after a database error', async () => {
-    db.room.findUnique.mockRejectedValueOnce(new Error('db down'));
-    const a = await connect('owner');
-    a.send({ type: 'join_room', roomId: '1' });
-    await pause();
-    a.send(draw('1'));
-    await pause();
-    expect(db.chat.create).toHaveBeenCalledTimes(1);
-});
-
-it('stops delivering after leave_room', async () => {
+it('someone who only watches gets in despite a brief database error', async () => {
     const a = await connect('owner'), b = await connect('friend');
-    a.send({ type: 'join_room', roomId: 1 });
+    await join(a, 1);
+    db.room.findUnique.mockRejectedValueOnce(new Error('db down'));
     b.send({ type: 'join_room', roomId: 1 });
-    await pause();
-    b.send({ type: 'leave_room', roomId: 1 });
-    await pause();
-    a.send(draw(1));
-    await pause();
-    expect(b.got).toEqual([]);
+    await pause(500);
+    await until(() => { a.send(draw(1)); expect(b.got.map(m => m.type)).toContain('chat'); });
 });
 
-it('ignores wildcard shape ids and keeps unknown shape fields', async () => {
+it('says so when the room cannot be opened', async () => {
     const a = await connect('owner');
-    a.send({ type: 'join_room', roomId: '1' });
+    for (let i = 0; i < 3; i++) db.room.findUnique.mockRejectedValueOnce(new Error('db down'));
+    a.send({ type: 'join_room', roomId: 1 });
+    await until(() => expect(a.got).toEqual([{ type: 'room_error', roomId: '1' }]));
+});
+
+it('refuses shapes that could not be erased or loaded, and keeps unknown shape fields', async () => {
+    const a = await connect('owner');
+    await join(a, '1');
+    reset();
     for (const shapeId of ['%', 'a_c', '']) a.send({ type: 'delete_shape', roomId: '1', shapeId });
+    a.send(draw('1', 'a_b'));
+    a.send({ type: 'chat', roomId: '1', message: 'hello' });
+    a.send({ type: 'chat', roomId: '1', message: 'null' });
     const shape = { id: 'abc', type: 'future', nested: { a: [1] } };
     a.send({ type: 'update_shape', roomId: '1', shape });
-    await pause(100);
+    await until(() => expect(db.chat.update).toHaveBeenCalled());
     expect(db.chat.deleteMany).not.toHaveBeenCalled();
+    expect(db.chat.create).not.toHaveBeenCalled();
     expect(JSON.parse(db.chat.update.mock.calls[0]![0].data.message)).toEqual({ shape });
+});
+
+it('survives a malformed frame from someone who is not logged in', async () => {
+    const bad = await connect('');
+    (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));
+    await pause(100);
+    await join(await connect('owner'), '1');
 });

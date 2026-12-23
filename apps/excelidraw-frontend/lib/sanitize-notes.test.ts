@@ -6,6 +6,8 @@ it.each([
     `<img src=x onerror="alert(1)">`,
     `<script>alert(1)</script>`,
     `<svg onload="alert(1)"></svg>`,
+    `<svg><a xlink:href="javascript:alert(1)"><text>x</text></a><script>alert(1)</script></svg>`,
+    `<svg><foreignObject><img src=x onerror="alert(1)"></foreignObject></svg>`,
     `<a href="javascript:alert(1)">x</a>`,
     `<iframe srcdoc="<script>alert(1)</script>"></iframe>`,
     `<div contenteditable="false" onclick="alert(1)">x</div>`,
@@ -21,4 +23,8 @@ it("keeps formatting and the problem card, and is stable when saved again", () =
     expect(once).toBe(html);
     expect(once.split('contenteditable="false"')).toHaveLength(2);
     expect(sanitizeNotes(once)).toBe(once);
+});
+
+it("keeps pasted SVG drawings", () => {
+    expect(sanitizeNotes(`<svg viewBox="0 0 9 9"><path d="M0 0L9 9"></path></svg>`)).toContain("<path");
 });

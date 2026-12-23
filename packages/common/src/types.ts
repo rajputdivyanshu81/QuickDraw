@@ -21,7 +21,16 @@ const roomKey = z
 
 // Shape ids go into a SQL LIKE filter, so wildcards (% and _) must not get through.
 const shapeId = z.string().regex(/^[A-Za-z0-9-]{1,64}$/);
+const shape = z.object({ id: shapeId }).passthrough();
 const userKey = z.string().min(1).max(200);
+
+function isShapeMessage(message: string) {
+    try {
+        return z.object({ shape }).safeParse(JSON.parse(message)).success;
+    } catch {
+        return false;
+    }
+}
 
 /**
  * Every message a browser may send over the WebSocket. Shapes and voice signals
@@ -30,11 +39,17 @@ const userKey = z.string().min(1).max(200);
 export const ClientMessageSchema = z.discriminatedUnion("type", [
     z.object({ type: z.literal("join_room"), roomId: roomKey }),
     z.object({ type: z.literal("leave_room"), roomId: roomKey }),
-    z.object({ type: z.literal("chat"), roomId: roomKey, message: z.string() }),
+    z.object({
+        type: z.literal("chat"),
+        roomId: roomKey,
+        // A drawn shape, sent as JSON text. Anything else would be saved but could not
+        // be loaded or erased.
+        message: z.string().refine(isShapeMessage)
+    }),
     z.object({
         type: z.literal("update_shape"),
         roomId: roomKey,
-        shape: z.object({ id: shapeId }).passthrough()
+        shape
     }),
     z.object({ type: z.literal("delete_shape"), roomId: roomKey, shapeId }),
     z.object({

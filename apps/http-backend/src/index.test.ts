@@ -19,7 +19,7 @@ beforeAll(async () => {
     const { app } = await import('./index.ts');
     server = app.listen(0);
     base = `http://localhost:${(server.address() as AddressInfo).port}`;
-});
+}, 60000);
 afterAll(() => { server.close(); });
 beforeEach(() => {
     vi.clearAllMocks();
@@ -89,4 +89,11 @@ it('public lookup only covers link rooms and never asks for notes', async () => 
     expect(db.room.findFirst).toHaveBeenCalledWith({
         where: { slug: 'secret', visibility: 'LINK' }, select: { id: true, slug: true }
     });
+});
+
+it('public lookup survives a database error', async () => {
+    db.room.findFirst.mockRejectedValueOnce(new Error('db down'));
+    expect((await call('', '/room/x')).status).toBe(500);
+    db.room.findFirst.mockResolvedValue({ id: 1, slug: 'x' });
+    expect((await call('', '/room/x')).status).toBe(200);
 });

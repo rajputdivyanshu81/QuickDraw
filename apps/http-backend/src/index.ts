@@ -20,8 +20,6 @@ console.log("HTTP Backend starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
 console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
 
-const MAX_DOCUMENT_LENGTH = 10_000_000;
-
 /** Looks up the caller's access to a room. `middleware` must have run first. */
 function roomAccess(req: Request, key: string) {
     // @ts-ignore: set by middleware
@@ -93,18 +91,17 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
 
 // Public, so it returns only what is needed to open a link room.
 app.get("/room/:slug", async (req: Request, res: Response) => {
-    const slug = req.params.slug as string;
-    const room = await prismaClient.room.findFirst({
-        where: {
-            slug,
-            visibility: "LINK"
-        },
-        select: { id: true, slug: true }
-    });
-
-    res.json({
-        room
-    })
+    try {
+        const room = await prismaClient.room.findFirst({
+            where: { slug: req.params.slug as string, visibility: "LINK" },
+            select: { id: true, slug: true }
+        });
+        res.json({ room });
+    } catch (e) {
+        // Express 4 does not catch async errors. Uncaught, this would stop the server.
+        console.error(e);
+        res.status(500).json({ message: "Error finding room" });
+    }
 })
 
 app.get("/document/:roomId", middleware, async (req: Request, res: Response) => {
@@ -136,10 +133,6 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
         const { document } = req.body;
         if (typeof document !== "string") {
             res.status(400).json({ message: "document must be a string" });
-            return;
-        }
-        if (document.length > MAX_DOCUMENT_LENGTH) {
-            res.status(413).json({ message: "Notes are too long to save" });
             return;
         }
 
