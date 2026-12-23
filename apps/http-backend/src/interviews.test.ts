@@ -13,6 +13,11 @@ const db = vi.hoisted(() => {
     );
     return { ...models, $transaction: vi.fn() };
 });
+const deleteRoom = vi.hoisted(() => vi.fn());
+vi.mock('livekit-server-sdk', async load => ({
+    ...(await load<typeof import('livekit-server-sdk')>()),
+    RoomServiceClient: class { deleteRoom = deleteRoom; }
+}));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }
@@ -24,7 +29,11 @@ const token = (c: string) => c.repeat(43);
 const scores = {
     requirements: 1, classDesign: 2, relationships: 3, solidPatterns: 4, codeQuality: 1, extensibility: 2, communication: 3
 };
-const { communication: _c, ...aiScores } = scores;
+const rating = { score: 3, citation: 'class Ticket', comment: 'Clear duty.' };
+const aiScores = {
+    requirements: rating, classDesign: rating, relationships: rating, solidPatterns: rating,
+    codeQuality: null, extensibility: rating
+};
 
 // Rows are complete and `select` is ignored, so a route that passes a row straight
 // through leaks a PRIVATE marker and fails.
@@ -55,7 +64,7 @@ const fullInterview = (i: any, userId?: string) =>
 let server: Server, toggleServer: Server, base: string, toggleBase: string;
 const onAiDisabled = vi.fn();
 beforeAll(async () => {
-    process.env.CLERK_SECRET_KEY = 'x';
+    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid' });
     const { app } = await import('./index.ts');
     const { createInterviewsRouter } = await import('./interviews.ts');
     const toggleApp = express().use(express.json()).use('/interviews', createInterviewsRouter({ onAiDisabled }));
@@ -63,7 +72,7 @@ beforeAll(async () => {
     toggleServer = toggleApp.listen(0);
     base = `http://localhost:${(server.address() as AddressInfo).port}`;
     toggleBase = `http://localhost:${(toggleServer.address() as AddressInfo).port}`;
-});
+}, 60000);
 afterAll(() => { server.close(); toggleServer.close(); });
 
 beforeEach(() => {
@@ -84,7 +93,7 @@ beforeEach(() => {
         ({ id, interviewId, author, authorId, shared, scores: s, summary, createdAt: new Date(0), user: authorId && user(authorId) });
     reviews = [
         review(1, 20, 'HUMAN', 'int', false, scores, 'PRIVATE-review'),
-        review(2, 20, 'AI', null, true, { ...scores, secret: 'PRIVATE-json' }, 'shared feedback'),
+        review(2, 20, 'AI', null, true, { ...aiScores, communication: rating, secret: 'PRIVATE-json' }, 'shared feedback'),
         review(3, 10, 'AI', null, false, aiScores, 'solo feedback'),
         review(4, 30, 'HUMAN', 'owner', false, scores, 'PRIVATE-other')
     ];
@@ -174,6 +183,7 @@ const routes: [string, string, unknown, number, number, number, number, number, 
     ['GET', '', undefined, 200, 200, 200, 403, 200, 200],
     ['GET', '/report', undefined, 200, 200, 403, 403, 200, 403],
     ['POST', '/invites', { role: 'CANDIDATE' }, 201, 201, 403, 403, 409, 403],
+    ['GET', '/guide', undefined, 200, 200, 403, 403, 409, 403],
     ['GET', '/invites', undefined, 200, 200, 403, 403, 409, 403],
     ['DELETE', '/invites/good', undefined, 200, 200, 403, 403, 409, 403],
     ['GET', '/notes', undefined, 200, 200, 403, 403, 409, 403],
@@ -198,7 +208,7 @@ describe.each(routes)('%s /:roomId%s', (method, path, body, owner, int, cand, ou
         expect(res.status).toBe(status);
         if (status >= 400) writes().forEach(w => expect(w).not.toHaveBeenCalled());
         if (['cand', 'outsider', 'guest'].includes(who)) {
-            expect(res.text).not.toMatch(/PRIVATE-|tokenHash|"notes"|"members"/);
+            expect(res.text).not.toMatch(/PRIVATE-|tokenHash|"notes"|"members"|lookFor|SpotFinder/);
         }
         expect(res.text).not.toMatch(/PRIVATE-(email|password|json|doc|other)|tokenHash/);
     });
@@ -215,7 +225,7 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 });
 
 describe('what each role sees', () => {
-    const publicKeys = ['aiEnabled', 'createdAt', 'endedAt', 'mode', 'problemId', 'revealedHints', 'role', 'roomId',
+    const publicKeys = ['aiEnabled', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'problemId', 'revealedHints', 'role', 'roomId',
         'stage', 'stageEndsAt', 'startedAt', 'track'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
@@ -428,9 +438,29 @@ describe('follow-ups', () => {
         expect(results.map(r => r.status).sort()).toEqual([200, 409]);
         expect((await call('cand', 'GET', '/2')).body.interview.revealedHints).toBe(1);
     });
+
+    it('the candidate sees only revealed text, and it stops at the last one', async () => {
+        const seen = async () => (await call('cand', 'GET', '/2')).body.interview;
+        const { guide } = (await call('int', 'GET', '/2/guide')).body;
+        const prompts = guide.followUps.map((f: any) => f.prompt);
+        expect(await seen()).toMatchObject({ followUps: [], followUpCount: prompts.length });
+        for (let current = 0; current < prompts.length; current++) {
+            const res = await call('int', 'POST', '/2/hints', { current });
+            expect(res.body).toEqual({ revealedHints: current + 1, followUps: prompts.slice(0, current + 1) });
+            expect((await seen()).followUps).toEqual(prompts.slice(0, current + 1));
+        }
+        expect((await call('int', 'POST', '/2/hints', { current: prompts.length })).status).toBe(409);
+    });
 });
 
 describe('AI interviewer', () => {
+    it('turning it off in the real app closes its voice call', async () => {
+        expect((await call('int', 'PUT', '/2/ai', { enabled: false })).status).toBe(200);
+        expect(deleteRoom).toHaveBeenCalledWith('interview-2');
+        deleteRoom.mockRejectedValueOnce(new Error('offline'));
+        expect((await call('int', 'PUT', '/2/ai', { enabled: false })).status).toBe(502);
+    });
+
     const ai = (who: string, enabled: unknown, room = COMPANY) => call(who, 'PUT', `/${room}/ai`, { enabled }, toggleBase);
 
     it('tells the candidate each time it changes', async () => {

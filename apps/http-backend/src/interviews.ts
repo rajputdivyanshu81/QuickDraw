@@ -3,7 +3,7 @@ import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    AcceptInviteSchema, AiScoresSchema, AiToggleSchema, CreateInterviewSchema, CreateInviteSchema,
+    AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, CreateInterviewSchema, CreateInviteSchema,
     InterviewNoteSchema, ListInterviewsSchema, RevealHintSchema, ScorecardSchema, ScoresSchema,
     ShareReviewSchema
 } from '@repo/common/interview';
@@ -11,6 +11,7 @@ import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { canControlInterview, interviewMode } from '@repo/db/interview-access';
+import { getLldAnswer, getRevealedFollowUps } from './lld-answers.js';
 import { middleware } from './middleware.js';
 
 interface InterviewsRouterOptions {
@@ -100,6 +101,15 @@ async function enterAsCompanyInterviewer(req: Request): Promise<Viewer> {
     return viewer;
 }
 
+/** Only LLD problems have follow-ups. The text of ones not yet revealed stays here. */
+function followUpsOf({ room: { track, problemId } }: InterviewRow, revealed: number) {
+    const id = track === 'LLD' && problemId ? problemId : '';
+    return {
+        followUps: getRevealedFollowUps(id, revealed),
+        followUpCount: getLldAnswer(id)?.followUps.length ?? 0
+    };
+}
+
 /** Safe for everyone who may enter the room, including candidates and guests. */
 function publicView(interview: InterviewRow, role: RoomAccessRole) {
     return {
@@ -114,6 +124,7 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
         endedAt: interview.endedAt,
         aiEnabled: interview.aiEnabled,
         revealedHints: interview.revealedHints,
+        ...followUpsOf(interview, interview.revealedHints),
         createdAt: interview.createdAt
     };
 }
@@ -152,12 +163,17 @@ async function loadReviews(viewer: Viewer) {
 }
 
 /** `scores` is free-form JSON in the database, so copy out only known rubric items. */
-function pickScores(author: 'HUMAN' | 'AI', scores: unknown): Record<string, number> {
+function pickScores(author: 'HUMAN' | 'AI', scores: unknown): Record<string, unknown> {
     const source = (scores ?? {}) as Record<string, unknown>;
     const { shape } = author === 'AI' ? AiScoresSchema : ScoresSchema;
     return Object.fromEntries(
-        Object.keys(shape).flatMap(key => {
+        Object.keys(shape).flatMap((key): [string, unknown][] => {
             const value = source[key];
+            if (author === 'AI') {
+                // null means there was no code to assess
+                const rating = AiRatingSchema.nullable().safeParse(value);
+                return rating.success ? [[key, rating.data]] : [];
+            }
             return typeof value === 'number' ? [[key, value]] : [];
         })
     );
@@ -361,6 +377,12 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         return { id: invite.id, role: invite.role, expiresAt: invite.expiresAt, token };
     }));
 
+    // The answer key. In solo practice the owner is the candidate, so this is company only.
+    router.get('/:roomId/guide', handle(async req => {
+        const { interview: { room } } = await enterAsCompanyInterviewer(req);
+        return { guide: room.track === 'LLD' && room.problemId ? getLldAnswer(room.problemId) ?? null : null };
+    }));
+
     router.get('/:roomId/invites', handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
         const rows = await prismaClient.roomInvite.findMany({
@@ -430,12 +452,14 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.post('/:roomId/hints', handle(async req => {
         const viewer = await enterAsController(req);
         const { current } = parse(RevealHintSchema, req.body);
+        const next = followUpsOf(viewer.interview, current + 1);
+        if (current >= next.followUpCount) throw new HttpError(409, 'There are no more follow-ups');
         const { count } = await prismaClient.interview.updateMany({
             where: { id: viewer.interview.id, revealedHints: current },
             data: { revealedHints: { increment: 1 } }
         });
         if (count === 0) throw new HttpError(409, 'Another follow-up was just revealed. Reload and try again.');
-        return { revealedHints: current + 1 };
+        return { revealedHints: current + 1, followUps: next.followUps };
     }));
 
     router.put('/:roomId/ai', handle(async req => {

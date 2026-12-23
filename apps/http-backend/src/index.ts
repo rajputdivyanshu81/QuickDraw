@@ -9,7 +9,8 @@ import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
 import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
-import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer } from './ai-interviewer.js';
+import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
+import { answerNotesFor } from './lld-answers.js';
 import { createReviewRouter } from './review-routes.js';
 
 dotenv.config();
@@ -165,7 +166,7 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 
 
 
-app.use("/interviews", createInterviewsRouter());
+app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
 app.post("/ai-chat", async (req: Request, res: Response) => {
     const { messages } = req.body;
@@ -459,8 +460,7 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
     }
 });
 
-// Pass getAnswerNotes here once the server has answer notes for the problems.
-app.use(createReviewRouter());
+app.use(createReviewRouter(answerNotesFor));
 
 const PORT = process.env.PORT || 3001;
 if (process.env.NODE_ENV !== "test") {

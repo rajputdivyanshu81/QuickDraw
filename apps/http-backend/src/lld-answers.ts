@@ -22,7 +22,7 @@ export const RUBRIC_ITEMS = [
     'requirements',
     'classDesign',
     'relationships',
-    'solidAndPatterns',
+    'solidPatterns',
     'codeQuality',
     'extensibility',
     'communication',
@@ -179,7 +179,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'Lines without meaning or counts, or a spot shown as owning the vehicle.',
                 strong: 'The lot owns floors and floors own spots. Tickets refer to a vehicle and a spot, with correct counts.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'Branches on vehicle type inside several methods, or names patterns without a reason.',
                 strong: 'Separates choosing a spot and pricing because they change for different reasons. Avoids empty subclasses.',
             },
@@ -284,7 +284,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'Does not show how a call reaches a car, or links every floor to every car without a reason.',
                 strong: 'The system owns cars, and each car owns its plan. Hall calls and cabin requests are clearly different.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'The rule for picking a car sits in a long if-chain inside the controller.',
                 strong: 'The rule is behind an interface with a stated reason. Uses State only if it makes the transitions simpler.',
             },
@@ -398,7 +398,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'Links groups, users and expenses without counts, or leaves out who owes a share.',
                 strong: 'Shows one payer, many shares, and people who exist outside the group. Can explain why shares belong to the expense.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'A switch on split type appears in both the checks and the calculation.',
                 strong: 'Each split type checks and calculates behind one interface, and any of them can be used where the interface is expected.',
             },
@@ -504,7 +504,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'States, slots and cash float with no link to the machine, or price belongs to nothing clear.',
                 strong: 'Shows one current state, many slots and one cash box, with hardware behind an interface.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'Every method repeats the same checks on flags, or uses many state classes that do nothing.',
                 strong: 'Handles states with a pattern or a small transition table, and can say why that size of solution fits.',
             },
@@ -604,7 +604,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'Board, Player and Game all refer to each other without a reason.',
                 strong: 'Links mostly run one way from Game. It has one board and exactly two players.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'Mixes screen output with rules, or adds patterns that nothing uses.',
                 strong: 'Keeps input and output outside the rules, and adds an interface only when a real change asks for one.',
             },
@@ -713,7 +713,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'A member links straight to a book, so there is nowhere to put the dates.',
                 strong: 'A loan joins one member and one copy, and a hold joins one member and one title. Counts are correct.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'Limits and fines are fixed numbers in several methods, or Library is one class with every job.',
                 strong: 'Rules that change are kept apart from the records they apply to, with a reason for each interface.',
             },
@@ -826,7 +826,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'Mixes up film, screen and showing, or links a booking to seats with no showing.',
                 strong: 'Showing joins film and screen, with a seat status for each showing. Counts are correct.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'Booking code calls a named payment company directly and has prices written into it.',
                 strong: 'Payment sits behind a small interface, and each pattern used solves a problem in this brief.',
             },
@@ -935,7 +935,7 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 weak: 'Logger inherits from a file or console class, or links directly to each kind of destination.',
                 strong: 'Logger reaches many destinations through one interface, and it is clear who opens and closes the file.',
             },
-            solidAndPatterns: {
+            solidPatterns: {
                 weak: 'Uses Singleton without weighing it up, or creates a class for every mix of layout and destination.',
                 strong: 'Combines small parts instead of inheriting, and can say what a global logger makes harder.',
             },
@@ -970,4 +970,21 @@ export function getLldAnswer(id: string): LldAnswer | undefined {
  */
 export function getRevealedFollowUps(id: string, count: number): string[] {
     return getLldAnswer(id)?.followUps.slice(0, Math.max(0, count)).map((f) => f.prompt) ?? [];
+}
+
+/** The answer as text for the AI reviewer. Private: never send it to a browser. */
+export function answerNotesFor(id: string): string | undefined {
+    const answer = getLldAnswer(id);
+    if (!answer) return undefined;
+    const list = (title: string, lines: string[]) => `${title}:\n${lines.map((l) => `- ${l}`).join('\n')}`;
+    const judged = RUBRIC_ITEMS.filter((item) => !HUMAN_ONLY_RUBRIC_ITEMS.includes(item));
+    return [
+        answer.alternativeDesigns,
+        list('Scope answers', answer.clarifications.map((c) => `${c.question} ${c.answer}`)),
+        list('Expected classes', answer.entities.map((e) => `${e.name}: ${e.responsibility}`)),
+        list('Expected relationships', answer.relationships.map((r) => `${r.from} ${r.kind} ${r.to}: ${r.note}`)),
+        list('Useful patterns', answer.patterns.map((p) => `${p.name}: ${p.why}`)),
+        list('Common mistakes', answer.commonMistakes),
+        list('Scoring', judged.map((i) => `${i}. Weak: ${answer.rubric[i].weak} Strong: ${answer.rubric[i].strong}`)),
+    ].join('\n\n');
 }

@@ -37,8 +37,18 @@ export const ScoresSchema = z.object({
     communication: score
 }).strict();
 
-/** The AI only sees text, so it may not score communication. */
-export const AiScoresSchema = ScoresSchema.omit({ communication: true });
+/** `citation` is copied from the candidate's own diagram or code. */
+export const AiRatingSchema = z.object({ score, citation: z.string(), comment: z.string() });
+
+/** The AI only sees text, so it may not score communication. codeQuality is null when there was no code. */
+export const AiScoresSchema = z.object({
+    requirements: AiRatingSchema,
+    classDesign: AiRatingSchema,
+    relationships: AiRatingSchema,
+    solidPatterns: AiRatingSchema,
+    codeQuality: AiRatingSchema.nullable(),
+    extensibility: AiRatingSchema
+}).strict();
 
 const summary = z.string().trim().min(1).max(10_000);
 
