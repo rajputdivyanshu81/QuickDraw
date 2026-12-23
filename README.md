@@ -31,6 +31,8 @@ QuickDraw is a high-performance, real-time collaborative whiteboarding applicati
 - **Real-Time Collaboration**: Stroke synchronization (approx. 50ms latency) using WebSockets.
 - **LLD and HLD Interviews**: Practise alone or interview a candidate in a private room, with a problem brief, timed stages, UML class boxes, and a shared code editor for Java, Python, C++ and TypeScript.
 - **Interviewer Tools**: Invite links, private notes, follow-up requirements, a scorecard and a report.
+- **Video Calls and Recording**: Camera, microphone and screen sharing beside the board. Interviewers can record a call and share it with the candidate. Recordings are kept for two weeks.
+- **Scheduling**: Book an interview for a date and time, or start a room at once.
 - **AI With Your Own Key**: An AI assistant, written feedback and an optional voice interviewer. Add a Claude, OpenAI, Grok or Groq key in AI settings; it stays in your browser.
 - **Private Drawing Rooms**: Create and join unique rooms for focused group brainstorming.
 
@@ -50,6 +52,7 @@ QuickDraw is a high-performance, real-time collaborative whiteboarding applicati
 - **Backend**: Node.js, Express, WS (WebSocket).
 - **Database**: PostgreSQL with Prisma ORM.
 - **AI**: Claude, OpenAI, Grok or Groq through each person's own key. LiveKit and Deepgram for the voice interviewer.
+- **Video calls**: Stream (getstream.io), with keys on `http-backend` only.
 - **Tooling**: TurboRepo, pnpm, Docker.
 
 ---

@@ -6,7 +6,7 @@ Advanced engineering standards for a high-performance, collaborative realtime ca
 - **Core**: Turborepo Monorepo (pnpm)
 - **Frontend**: Next.js 15 (App Router), Tailwind CSS, Lucide Icons, Framer Motion
 - **Drawing Engine**: Custom HTML5 Canvas engine with WebGL-ready architecture
-- **Realtime**: WebSocket (ws), WebRTC (Voice/Signaling)
+- **Realtime**: WebSocket (ws), Stream Video (calls and recordings), LiveKit (AI voice interviewer)
 - **Auth**: Clerk (Backend & Frontend)
 - **Backend**: Node.js (Express-less native WS), Prisma ORM
 - **Database**: PostgreSQL (Production), Redis (Scaling target)

@@ -48,7 +48,7 @@ Turn your whiteboard diagrams into professional presentations instantly.
 
 ### Room Management
 - **Persistent States**: Your drawings are saved automatically to our robust database, ensuring your progress is never lost.
-- **Voice Collaboration**: Join the voice channel for high-bandwidth collaboration during live sessions.
+- **Video Calls**: Press Call in a room to talk with camera, microphone and screen sharing. The owner can record the call.
 
 ---
 
