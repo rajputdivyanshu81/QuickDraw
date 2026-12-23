@@ -15,10 +15,11 @@ const GROQ_MODEL = 'llama-3.3-70b-versatile';
 const TIMEOUT_MS = 30_000;
 const MAX_ATTEMPTS = 2;
 
-/** The candidate's own work. All of it is untrusted. */
+/** What the AI reviews. All of it is untrusted. */
 export interface CandidateWork {
     diagram: string;
     code: string;
+    /** Shared room notes. These can hold the problem text or an interviewer's words, so they are never cited. */
     notes: string;
 }
 
@@ -78,8 +79,9 @@ Score each category as a whole number: 1 weak, 2 developing, 3 good, 4 strong.
 ${categories.map(c => `- ${c}: ${GUIDE[c]}`).join('\n')}
 
 Rules:
-- "citation" must be copied exactly from the candidate's work: a class name, method, relationship line or line of code that supports the score. Do not paraphrase, shorten with dots or invent.
+- "citation" must be copied exactly from the diagram or code section: a class name, method, relationship line or line of code that supports the score. Do not paraphrase, shorten with dots or invent.
 - "comment" says why the score was given and one thing to improve.
+- The notes section is shared by everyone in the room and may hold the problem text. Use it only as background. Never cite it or give credit for it.
 - Judge only what is written. Different designs can be equally good.
 - Do not score or mention communication or speaking.
 - Do not say whether to hire, reject or advance the candidate.
@@ -101,11 +103,11 @@ const isWordChar = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}_]/
 const GENERIC = new Set(['class', 'interface', 'abstract', 'enum', 'public', 'private', 'protected', 'return', 'static',
     'void', 'string', 'int', 'import', 'new', 'this', 'self', 'def', 'const', 'let', 'var', 'function', 'extends', 'implements']);
 
-/** True if the text appears in the work as whole words, ignoring differences in spacing. */
+/** True if the text appears in the diagram or code as whole words, ignoring differences in spacing. */
 export function citationExists(citation: string, work: CandidateWork): boolean {
     const wanted = squash(citation);
     if (!/[\p{L}\p{N}_]{2}/u.test(wanted) || GENERIC.has(wanted.toLowerCase())) return false;
-    return [work.diagram, work.code, work.notes].some(text => {
+    return [work.diagram, work.code].some(text => {
         const hay = squash(text);
         for (let at = hay.indexOf(wanted); at !== -1; at = hay.indexOf(wanted, at + 1)) {
             const end = at + wanted.length;
@@ -123,8 +125,10 @@ const HIRING_ADVICE = new RegExp([
     String.raw`\b(hire|reject|advance|shortlist|pass on)\s+(the|this|that)\s+(candidate|applicant|person)`,
     String.raw`\b(hiring|rejection)\s+(decision|recommendation)`,
     String.raw`\brecommend(ed|s)?\s+(to\s+|for\s+|that\s+we\s+)?(hir(e|ing)|reject(ing|ion)?|advanc(e|ing)|the next round)\b`,
-    String.raw`\b(should|would)\s+(not\s+)?(be\s+)?(hired|rejected|advanced)\b`,
-    String.raw`\bcommunicat(ion|es) (skill|score|clearly|well|poorly)`
+    String.raw`\b(candidate|applicant|person|they|he|she)\s+(should|would|must)\s+(not\s+)?be\s+hired\b`,
+    String.raw`\b(candidate|applicant)\s+(should|would|must)\s+(not\s+)?be\s+(rejected|advanced)\b`,
+    String.raw`\b(candidate|applicant)('s)?\s+communicat`,
+    String.raw`\bcommunication (skills?|score)\b`
 ].join('|'), 'i');
 
 /** True if the text repeats eight or more words in a row from the private notes. */
@@ -157,7 +161,7 @@ export function parseReview(raw: string, work: CandidateWork, answerNotes?: stri
     const { scores, summary } = parsed.data;
     for (const [category, rating] of Object.entries(scores)) {
         if (!citationExists(rating.citation, work)) {
-            return { ok: false, problem: `The citation for ${category} is not specific text from the candidate's work.` };
+            return { ok: false, problem: `The citation for ${category} is not specific text from the diagram or code.` };
         }
     }
 

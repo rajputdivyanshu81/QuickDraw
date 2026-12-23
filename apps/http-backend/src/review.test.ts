@@ -33,7 +33,15 @@ describe('checking the reply', () => {
 
     it('accepts a good review', () => {
         expect(ok(reply())).toBe(true);
-        expect(ok(reply(r => { r.summary = 'It rejects a full lot, and you could hire a car by the hour.'; }))).toBe(true);
+    });
+
+    it.each([
+        'It rejects a full lot, and you could hire a car by the hour.',
+        'Invalid coins should be rejected.',
+        'A vehicle would be rejected when the lot is full, and they should be rejected early.',
+        'The method name communicates clearly what it does.'
+    ])('accepts normal design feedback: %s', summary => {
+        expect(ok(reply(r => { r.summary = summary; }))).toBe(true);
     });
 
     it.each<[string, (r: Reply) => void]>([
@@ -50,6 +58,8 @@ describe('checking the reply', () => {
         ['punctuation', r => { r.scores.classDesign.citation = '--|>'; }],
         ['hire advice', r => { r.summary = 'Strong hire.'; }],
         ['reject advice', r => { r.scores.classDesign.comment = 'I would reject this candidate.'; }],
+        ['a passive decision', r => { r.summary = 'The candidate should be rejected.'; }],
+        ['praise for communication', r => { r.summary = 'The candidate communicates well.'; }],
         ['a recommendation', r => { r.summary = 'I recommend hiring them.'; }]
     ])('refuses %s', (_, change) => { expect(ok(reply(change))).toBe(false); });
 
@@ -70,11 +80,10 @@ describe('checking the reply', () => {
         expect(ok(reply(), work, notes)).toBe(true);
     });
 
-    it('matches citations with different spacing, from any part of the work', () => {
+    it('matches citations with different spacing, but not from the shared notes', () => {
         expect(citationExists('return new Ticket(v);', work)).toBe(true);
         expect(citationExists('Car --|> Vehicle', work)).toBe(true);
-        expect(citationExists('One entrance only', work)).toBe(true);
-        expect(citationExists('Two entrances', work)).toBe(false);
+        expect(citationExists('One entrance only', work)).toBe(false);
     });
 });
 

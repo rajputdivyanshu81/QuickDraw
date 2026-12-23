@@ -17,7 +17,8 @@ LLD rooms need their own voice interviewer and written feedback. When a person r
 **Review**
 - `POST /interviews/:roomId/review` runs only when asked, and does not depend on `aiEnabled`.
 - Private rooms: owner or interviewer. Solo rooms: owner only.
-- A review is stored only if its form is valid, every citation is found in the submitted work, and it gives no hiring advice. There is one retry.
+- A review is stored only if its form is valid, every citation is found in the submitted diagram or code, and it gives no hiring advice. There is one retry.
+- Room notes are sent as background only. They are shared and can hold the problem text or an interviewer's words, so they cannot be cited.
 - `codeQuality` is null when no code was sent, since a score would have nothing to cite.
 
 **Untrusted text**
