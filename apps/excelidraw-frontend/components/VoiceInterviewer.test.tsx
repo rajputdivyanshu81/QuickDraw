@@ -7,7 +7,7 @@ const lk = vi.hoisted(() => ({
     sendText: vi.fn(async () => { }),
     agent: undefined as { identity: string } | undefined
 }));
-vi.mock('@clerk/nextjs', () => ({ useAuth: () => ({ getToken: async () => 'jwt' }) }));
+vi.mock('@clerk/nextjs', () => ({ useAuth: () => ({ userId: 'me', getToken: async () => 'jwt' }) }));
 vi.mock('@livekit/components-styles', () => ({}));
 vi.mock('@livekit/components-react', () => {
     const room = { localParticipant: { sendText: lk.sendText } };
@@ -22,10 +22,12 @@ vi.mock('@livekit/components-react', () => {
 });
 
 import { VoiceInterviewer } from './VoiceInterviewer';
+import { AI_KEY_TOPIC, removeAiSettings, saveAiSettings } from '@/lib/ai-settings';
 import { MAX_CODE_CHARS, SEND_INTERVAL_MS, WORKSPACE_TOPIC } from '@/lib/ai-workspace';
 
 let root: Root, box: HTMLElement;
 const fetchMock = vi.fn();
+const ai = { provider: 'anthropic', apiKey: 'sk-ant-my-own-key', model: 'claude-opus-5-6' } as const;
 type Props = React.ComponentProps<typeof VoiceInterviewer>;
 const show = (props: Partial<Props> = {}) => act(async () => root.render(<VoiceInterviewer roomId="1" {...props} />));
 const start = () => act(async () => { box.querySelector('button')!.click(); });
@@ -37,6 +39,7 @@ beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ token: 't', url: 'wss://x' }) });
     lk.agent = undefined;
+    saveAiSettings('me', ai);
     box = document.createElement('div');
     root = createRoot(box);
 });
@@ -88,7 +91,7 @@ it('shows why the server refused', async () => {
 
 it('sends the newest work to the agent only, limited in size and rate', async () => {
     lk.agent = { identity: 'agent-1' };
-    await show({ diagramText: 'class A', codeText: 'x'.repeat(MAX_CODE_CHARS + 1) });
+    await show({ bringsKey: false, diagramText: 'class A', codeText: 'x'.repeat(MAX_CODE_CHARS + 1) });
     await start();
     await act(async () => { vi.advanceTimersByTime(0); });
     expect(lk.sendText).toHaveBeenCalledTimes(1);
@@ -97,7 +100,7 @@ it('sends the newest work to the agent only, limited in size and rate', async ()
     expect(JSON.parse(text).code).toHaveLength(MAX_CODE_CHARS);
 
     for (const name of ['B', 'C', 'D']) {
-        await show({ diagramText: `class ${name}`, codeText: '' });
+        await show({ bringsKey: false, diagramText: `class ${name}`, codeText: '' });
         await act(async () => { vi.advanceTimersByTime(500); });
     }
     expect(lk.sendText).toHaveBeenCalledTimes(1);
@@ -108,8 +111,40 @@ it('sends the newest work to the agent only, limited in size and rate', async ()
 
 it('sends nothing when no work is passed in', async () => {
     lk.agent = { identity: 'agent-1' };
-    await show();
+    await show({ bringsKey: false });
     await start();
     await act(async () => { vi.advanceTimersByTime(SEND_INTERVAL_MS * 2); });
     expect(lk.sendText).not.toHaveBeenCalled();
+});
+
+const keyMessages = () => (lk.sendText.mock.calls as unknown as [string, { topic: string; destinationIdentities: string[] }][])
+    .filter(([, options]) => options.topic === AI_KEY_TOPIC);
+
+it('sends the person\'s own key to the AI only', async () => {
+    lk.agent = { identity: 'agent-1' };
+    await show();
+    await start();
+    expect(keyMessages()).toEqual([[JSON.stringify(ai), { topic: AI_KEY_TOPIC, destinationIdentities: ['agent-1'] }]]);
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain(ai.apiKey);
+});
+
+it('without a key: asks for one instead of starting, and starts once it is added', async () => {
+    removeAiSettings('me', 'anthropic');
+    await show();
+    await start();
+    expect(inCall()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(box.querySelector('a')!.getAttribute('href')).toBe('/settings');
+    await act(async () => saveAiSettings('me', ai));
+    expect(box.querySelector('a')).toBe(null);
+    await start();
+    expect(inCall()).toBe(true);
+});
+
+it('candidate in a company interview: joins without a key and never sends theirs', async () => {
+    lk.agent = { identity: 'agent-1' };
+    await show({ aiAvailable: true, bringsKey: false });
+    await start();
+    expect(inCall()).toBe(true);
+    expect(keyMessages()).toEqual([]);
 });

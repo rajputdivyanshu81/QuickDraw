@@ -25,7 +25,7 @@
 .iv-columns > div > section + section { margin-top: 56px; }
 .iv-lead { margin-top: 8px; max-width: 60ch; color: var(--iv-muted); }
 .iv-empty { margin-top: 16px; padding: 18px 0; border-top: 2px solid var(--iv-line); color: var(--iv-muted); }
-.iv-nav-link { padding: 8px 0; font-size: 15px; text-decoration: none; }
+.iv-nav-link { padding: 8px 0; font-size: 15px; text-decoration: none; white-space: nowrap; }
 .iv-nav-link:hover { text-decoration: underline; }
 .iv-back { display: inline-block; margin-bottom: 14px; padding: 4px 0; color: var(--iv-muted); }
 .iv-title { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 20px 32px; }
@@ -73,6 +73,7 @@
 /* Shared by the pages and the room */
 .iv-label { display: block; margin-bottom: 8px; font-weight: 600; }
 .iv-hint { margin-top: 6px; color: var(--iv-muted); font-size: 14px; }
+.iv-hint a { color: var(--iv-text); text-decoration: underline; }
 .iv-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .iv-plain { min-width: 0; margin: 0; padding: 0; border: 0; }
 .iv .iv-input { display: block; width: 100%; min-height: 48px; padding: 10px 14px; border: 2px solid var(--iv-edge); border-radius: 10px; background: var(--iv-field); color: var(--iv-text); font: inherit; font-size: 16px; }
@@ -153,6 +154,7 @@
 }
 @media (max-width: 560px) {
   .iv-scores > div { column-gap: 8px; }
+  .iv-nav-more { display: none; }
   .iv-scores dt { font-size: 15px; }
   .iv-scores dd { gap: 8px; min-width: 182px; font-size: 14px; }
   .iv-pips { gap: 3px; }

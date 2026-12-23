@@ -115,7 +115,7 @@ export default function PracticeTracks() {
             </div>
 
             <div className="qd-audience">
-                <p><strong>Practising?</strong> Pick a problem and start drawing. The AI interviewer is in the room when you want it.</p>
+                <p><strong>Practising?</strong> Pick a problem and start drawing. Add your own AI key if you want an AI interviewer and feedback too. <Link href="/settings">Add a key</Link></p>
                 <p><strong>Hiring?</strong> Set up a private interview and invite the candidate. Keep your own notes, reveal new requirements and fill in a scorecard. <Link href="/interviews">Set up an interview</Link></p>
             </div>
         </section>

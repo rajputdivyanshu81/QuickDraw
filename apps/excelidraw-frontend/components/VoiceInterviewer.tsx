@@ -11,6 +11,8 @@ import {
 } from '@livekit/components-react';
 import '@livekit/components-styles';
 import { HTTP_BACKEND } from '@/config';
+import { useAiSettings } from '@/hooks/useAiSettings';
+import { AI_KEY_TOPIC } from '@/lib/ai-settings';
 import { WORKSPACE_TOPIC, packWorkspace, waitBeforeSending } from '@/lib/ai-workspace';
 
 interface VoiceInterviewerProps {
@@ -22,6 +24,8 @@ interface VoiceInterviewerProps {
    * Leave it out in solo rooms. The server checks this too.
    */
   aiAvailable?: boolean;
+  /** Whether this person's own AI key runs the call. False for the candidate in a company interview. */
+  bringsKey?: boolean;
   /** The class diagram as text. Sent to the AI while the call is open. */
   diagramText?: string;
   /** The candidate's code. Sent to the AI while the call is open. */
@@ -34,15 +38,19 @@ export function VoiceInterviewer(props: VoiceInterviewerProps) {
   return <Interviewer {...props} />;
 }
 
-function Interviewer({ roomId, inline = false, aiAvailable, diagramText, codeText }: VoiceInterviewerProps) {
+function Interviewer({ roomId, inline = false, aiAvailable, bringsKey = true, diagramText, codeText }: VoiceInterviewerProps) {
   const [token, setToken] = useState<string | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
   const [showUI, setShowUI] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const { getToken } = useAuth();
+  const { active: ai } = useAiSettings();
+  const [needsKey, setNeedsKey] = useState(false);
 
   const startInterview = useCallback(async () => {
+    setNeedsKey(bringsKey && !ai);
+    if (bringsKey && !ai) return;
     setIsConnecting(true);
     setError(null);
     try {
@@ -68,10 +76,15 @@ function Interviewer({ roomId, inline = false, aiAvailable, diagramText, codeTex
     } finally {
       setIsConnecting(false);
     }
-  }, [roomId, getToken]);
+  }, [roomId, getToken, bringsKey, ai]);
 
   const hasWorkspace = diagramText !== undefined || codeText !== undefined;
-  const notice = (error || aiAvailable) && (
+  const keySync = bringsKey && ai && <KeySync settings={JSON.stringify(ai)} />;
+  const notice = needsKey && !ai ? (
+    <span role="alert" className="rounded-lg border border-[#3a3a3a] bg-[#1e1e1e] px-3 py-2 text-xs text-gray-200 whitespace-nowrap">
+      The AI interviewer uses your own AI key. <a href="/settings" target="_blank" className="text-indigo-300 underline">Add your AI key</a>
+    </span>
+  ) : (error || aiAvailable) && (
     <span role="status" className={`text-xs whitespace-nowrap ${error ? 'text-red-400' : 'text-indigo-400'}`}>
       {error ?? 'AI interviewer is on'}
     </span>
@@ -142,7 +155,8 @@ function Interviewer({ roomId, inline = false, aiAvailable, diagramText, codeTex
           >
             <RoomAudioRenderer />
             {hasWorkspace && <WorkspaceSync diagram={diagramText ?? ''} code={codeText ?? ''} />}
-            <AgentUI onClose={() => setShowUI(false)} />
+            {keySync}
+            <AgentUI onClose={() => setShowUI(false)} waitsForInterviewer={!bringsKey} />
           </LiveKitRoom>
         </div>
       </div>
@@ -162,7 +176,8 @@ function Interviewer({ roomId, inline = false, aiAvailable, diagramText, codeTex
       >
         <RoomAudioRenderer />
         {hasWorkspace && <WorkspaceSync diagram={diagramText ?? ''} code={codeText ?? ''} />}
-        <AgentUI onClose={() => setToken(null)} />
+        {keySync}
+        <AgentUI onClose={() => setToken(null)} waitsForInterviewer={!bringsKey} />
       </LiveKitRoom>
     </div>
   );
@@ -190,7 +205,23 @@ function WorkspaceSync({ diagram, code }: { diagram: string; code: string }) {
   return null;
 }
 
-function AgentUI({ onClose }: { onClose: () => void }) {
+/** Gives the person's AI key to the agent, and to nobody else in the call. */
+function KeySync({ settings }: { settings: string }) {
+  const room = useRoomContext();
+  const { agent } = useVoiceAssistant();
+  const agentIdentity = agent?.identity;
+
+  useEffect(() => {
+    if (!agentIdentity) return;
+    room.localParticipant
+      .sendText(settings, { topic: AI_KEY_TOPIC, destinationIdentities: [agentIdentity] })
+      .catch(() => console.error('Could not send the AI settings to the interviewer'));
+  }, [room, agentIdentity, settings]);
+
+  return null;
+}
+
+function AgentUI({ onClose, waitsForInterviewer }: { onClose: () => void; waitsForInterviewer: boolean }) {
   const { state, audioTrack } = useVoiceAssistant();
   
   return (
@@ -206,7 +237,7 @@ function AgentUI({ onClose }: { onClose: () => void }) {
       </div>
       
       <div className="text-sm text-gray-400 text-center">
-        {state !== 'disconnected' && state !== 'initializing' && state !== 'connecting' ? 'Listening and thinking...' : 'Connecting to AI model...'}
+        {state !== 'disconnected' && state !== 'initializing' && state !== 'connecting' ? 'Listening and thinking...' : waitsForInterviewer ? 'Starting. An interviewer must be in this call too.' : 'Connecting to AI model...'}
       </div>
       
       <style>{`

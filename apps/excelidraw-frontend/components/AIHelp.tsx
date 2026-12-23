@@ -2,18 +2,24 @@
 
 import { useState, useRef, useEffect } from "react";
 import { usePathname } from "next/navigation";
+import { AI_PROVIDERS } from "@repo/common/ai";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bot, X, Send, Copy, Check } from "lucide-react";
-import axios from "axios";
-import { HTTP_BACKEND } from "@/config"; 
+import { useAiSettings } from "@/hooks/useAiSettings";
+import { useInterviewsApi } from "@/hooks/useInterviews";
+import { errorMessage } from "@/lib/interviews-api";
 
 interface Message {
     role: "user" | "assistant";
     content: string;
+    /** Shown to the person, but not part of the conversation. */
+    failed?: boolean;
 }
 
 export function AIHelp() {
     const pathname = usePathname();
+    const api = useInterviewsApi();
+    const { active: ai } = useAiSettings();
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState<Message[]>([]);
     const [input, setInput] = useState("");
@@ -37,12 +43,12 @@ export function AIHelp() {
 
     // Hide on the landing page (after all hooks), and on interview pages, where the
     // button covers controls and looks like the AI interviewer.
-    if (pathname === "/" || pathname === "/invite" || pathname?.startsWith("/interviews")) return null;
+    if (pathname === "/" || pathname === "/invite" || pathname === "/settings" || pathname?.startsWith("/interviews")) return null;
 
     const isCanvasPage = pathname?.includes("/canvas");
 
     const handleSend = async () => {
-        if (!input.trim() || loading) return;
+        if (!input.trim() || loading || !ai) return;
 
         const userMsg: Message = { role: "user", content: input };
         setMessages(prev => [...prev, userMsg]);
@@ -51,19 +57,12 @@ export function AIHelp() {
 
         try {
             // Include history (last 10 messages) for context
-            const history = messages.slice(-10);
-            const res = await axios.post(`${HTTP_BACKEND}/ai-chat`, {
-                messages: [...history, userMsg]
-            });
-            
-            const aiMsg: Message = { 
-                role: "assistant", 
-                content: res.data.choices[0].message.content 
-            };
-            setMessages(prev => [...prev, aiMsg]);
+            const history = [...messages.filter(m => !m.failed).slice(-10), userMsg]
+                .map(({ role, content }) => ({ role, content }));
+            const { content } = await api.askAssistant(history, ai);
+            setMessages(prev => [...prev, { role: "assistant", content }]);
         } catch (error) {
-            console.error("AI Chat Failed", error);
-            setMessages(prev => [...prev, { role: "assistant", content: "Sorry, I encountered an error. Please try again." }]);
+            setMessages(prev => [...prev, { role: "assistant", content: errorMessage(error), failed: true }]);
         } finally {
             setLoading(false);
         }
@@ -164,6 +163,10 @@ export function AIHelp() {
 
                         {/* Input */}
                         <div className="p-4 bg-white border-t border-gray-100">
+                            <p className="mb-2 px-2 text-xs text-gray-600">
+                                {ai ? `Using your ${AI_PROVIDERS[ai.provider].label} key. ` : "The assistant uses your own AI key. "}
+                                <a href="/settings" target="_blank" className="font-medium text-indigo-700 underline">{ai ? "Change" : "Add your AI key"}</a>
+                            </p>
                             <div className="flex gap-2 bg-gray-50 p-1.5 rounded-full border border-gray-200 focus-within:ring-2 focus-within:ring-indigo-100 focus-within:border-indigo-400 transition-all">
                                 <input 
                                     value={input}
@@ -171,11 +174,11 @@ export function AIHelp() {
                                     onKeyDown={(e) => e.key === "Enter" && handleSend()}
                                     placeholder="Ask anything..." 
                                     className="flex-1 bg-transparent border-none outline-none px-4 text-sm text-gray-700 placeholder:text-gray-400"
-                                    disabled={loading}
+                                    disabled={loading || !ai}
                                 />
                                 <button 
                                     onClick={handleSend}
-                                    disabled={!input.trim() || loading}
+                                    disabled={!input.trim() || loading || !ai}
                                     className="p-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-full disabled:opacity-50 disabled:grayscale transition-all shadow-sm active:scale-95"
                                 >
                                     <Send className="w-4 h-4" />

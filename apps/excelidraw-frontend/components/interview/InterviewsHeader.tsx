@@ -12,6 +12,7 @@ export function InterviewsHeader() {
             <div className="qd-nav-actions">
                 <SignedIn>
                     <Link href="/interviews" className="iv-nav-link">Interviews</Link>
+                    <Link href="/settings" className="iv-nav-link" aria-label="AI settings">AI<span className="iv-nav-more"> settings</span></Link>
                     <UserButton />
                 </SignedIn>
             </div>

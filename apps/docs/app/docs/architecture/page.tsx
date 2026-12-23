@@ -47,7 +47,7 @@ export default function ArchitecturePage() {
           { title: "Frontend", icon: Cpu, desc: "Next.js + Canvas API for smooth 120fps rendering.", color: "text-purple-600", bg: "blue-tint" },
           { title: "WebSocket", icon: Zap, desc: "Node.js cluster for global stroke broadcasting.", color: "text-orange-600", bg: "orange-tint" },
           { title: "Persistence", icon: Database, desc: "PostgreSQL with Prisma for reliable room storage.", color: "text-blue-600", bg: "green-tint" },
-          { title: "AI Sync", icon: Sparkles, desc: "Real-time design suggestions via Groq integration.", color: "text-green-600", bg: "pink-tint" },
+          { title: "AI Sync", icon: Sparkles, desc: "Design help from Claude, OpenAI, Grok or Groq, with your own key.", color: "text-green-600", bg: "pink-tint" },
         ].map((feat) => (
           <motion.div 
             key={feat.title} 

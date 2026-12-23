@@ -22,6 +22,7 @@
 .qd h1, .qd h2, .qd h3 { font-family: var(--hand); line-height: 1.1; text-wrap: balance; }
 .qd h2 { font-size: clamp(32px, 4.4vw, 56px); font-weight: 700; letter-spacing: -.02em; }
 .qd a { color: inherit; text-underline-offset: 4px; }
+.qd-audience a { color: var(--paper); text-decoration: underline; }
 .qd button { font: inherit; color: inherit; cursor: pointer; }
 .qd button:disabled { cursor: not-allowed; opacity: .55; }
 .qd :focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
@@ -67,7 +68,7 @@
   background: var(--board); border-bottom: 2px solid var(--line);
 }
 .qd-logo { display: inline-flex; align-items: center; gap: 8px; font-family: var(--hand); font-weight: 700; font-size: 20px; text-decoration: none; }
-.qd-nav nav { display: flex; gap: 28px; font-size: 15px; }
+.qd-nav nav { display: flex; gap: clamp(14px, 2vw, 28px); font-size: 15px; white-space: nowrap; }
 .qd-nav nav a, .qd-nav nav button { background: none; border: 0; padding: 8px 0; text-decoration: none; color: var(--muted); }
 .qd-nav nav a:hover, .qd-nav nav button:hover { color: var(--paper); }
 .qd-nav-actions { display: flex; align-items: center; gap: 14px; }

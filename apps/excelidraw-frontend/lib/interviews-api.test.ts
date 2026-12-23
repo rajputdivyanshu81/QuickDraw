@@ -44,10 +44,23 @@ describe("requests", () => {
 
     it("cuts long work to what the AI review accepts", async () => {
         const { api, send } = setup(reply(201));
-        await api.requestAiReview(7, { diagram: "d".repeat(20_000), code: "c".repeat(40_000) });
+        const ai = { provider: "groq", apiKey: "gsk_my-own-key", model: "m" } as const;
+        await api.requestAiReview(7, { diagram: "d".repeat(20_000), code: "c".repeat(40_000) }, ai);
         const body = JSON.parse(send.mock.calls[0]![1].body as string);
         expect(body.diagram).toHaveLength(MAX_DIAGRAM_CHARS);
         expect(body.code).toHaveLength(MAX_CODE_CHARS);
+        expect(body.ai).toEqual(ai);
+        expect(send.mock.calls[0]![0]).toBe("http://api/interviews/7/review");
+    });
+
+    it("sends an AI key in the body, never in the URL, and does not repeat a refused one", async () => {
+        const { api, send } = setup(reply(400, { message: "Claude did not accept your API key.", code: "AI_KEY_REJECTED" }));
+        const ai = { provider: "anthropic", apiKey: "sk-ant-my-own-key", model: "m" } as const;
+        expect((await failure(api.checkAiKey(ai))).message).toBe("Claude did not accept your API key.");
+        expect(send).toHaveBeenCalledOnce();
+        const [url, init] = send.mock.calls[0]!;
+        expect(url).toBe("http://api/ai/check");
+        expect(init.body).toBe(JSON.stringify({ ai }));
     });
 });
 

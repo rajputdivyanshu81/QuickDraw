@@ -1,4 +1,6 @@
-/** Typed client for the /interviews routes in apps/http-backend/src/interviews.ts. */
+/** Typed client for the /interviews and AI routes in apps/http-backend. */
+
+import type { AiSettings } from "@repo/common/ai";
 
 export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST";
 export type InviteRole = "INTERVIEWER" | "CANDIDATE";
@@ -71,6 +73,7 @@ export interface Report { interview: Interview; members: Member[]; notes: Note[]
 export const MAX_DIAGRAM_CHARS = 12_000;
 export const MAX_CODE_CHARS = 30_000;
 const AI_TIMEOUT_MS = 120_000;
+const AI_CHAT_TIMEOUT_MS = 70_000;
 
 /** May this role run the interview? The server makes the real decision. */
 export const canControl = (role: Role) => role === "OWNER" || role === "INTERVIEWER";
@@ -144,7 +147,7 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         // Asked for every time, because Clerk tokens last about a minute.
         const token = await getToken(skipCache ? { skipCache } : undefined);
         if (!token) throw new InterviewApiError(401, SESSION_MESSAGE, true);
-        const res = await (send ?? fetch)(`${baseUrl}/interviews${path}`, {
+        const res = await (send ?? fetch)(`${baseUrl}${path}`, {
             method,
             signal,
             headers: {
@@ -157,7 +160,7 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         return res.json();
     }
 
-    async function request<T>(method: string, path: string, body?: unknown, limitMs = timeoutMs): Promise<T> {
+    async function call<T>(method: string, path: string, body?: unknown, limitMs = timeoutMs): Promise<T> {
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
         // Raced as well as aborted, because getToken has no way to be aborted.
@@ -185,6 +188,8 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         }
     }
 
+    const request = <T>(method: string, path: string, body?: unknown, limitMs?: number) =>
+        call<T>(method, `/interviews${path}`, body, limitMs);
     const room = (roomId: number | string) => `/${encodeURIComponent(String(roomId))}`;
 
     return {
@@ -218,13 +223,19 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             request<{ revealedHints: number; followUps: string[] }>("POST", `${room(roomId)}/hints`, { current }),
         guide: (roomId: number | string) => request<{ guide: Guide | null }>("GET", `${room(roomId)}/guide`),
         /** The AI can take a minute to answer. Longer work is cut to what the server accepts. */
-        requestAiReview: (roomId: number | string, work: { diagram: string; code: string }) =>
+        requestAiReview: (roomId: number | string, work: { diagram: string; code: string }, ai: AiSettings) =>
             request<{ review: AiReview }>("POST", `${room(roomId)}/review`, {
                 diagram: work.diagram.slice(0, MAX_DIAGRAM_CHARS),
                 code: work.code.slice(0, MAX_CODE_CHARS),
+                ai,
             }, AI_TIMEOUT_MS),
         setAi: (roomId: number | string, enabled: boolean) =>
             request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+
+        /** Fails with the reason if the key or model does not work. */
+        checkAiKey: (ai: AiSettings) => call<{ ok: true }>("POST", "/ai/check", { ai }, AI_CHAT_TIMEOUT_MS),
+        askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings) =>
+            call<{ content: string }>("POST", "/ai-chat", { messages, ai }, AI_CHAT_TIMEOUT_MS),
     };
 }
 

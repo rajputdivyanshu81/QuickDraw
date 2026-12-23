@@ -450,6 +450,7 @@ export function Canvas({
                     roomId={roomId}
                     inline={true}
                     aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
+                    bringsKey={interview?.mode !== "company" || canControl(interview.role)}
                     {...(isLld && { diagramText, codeText })}
                 />
             </div>

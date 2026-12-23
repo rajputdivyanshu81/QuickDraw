@@ -29,7 +29,9 @@ QuickDraw is a high-performance, real-time collaborative whiteboarding applicati
 ## 🚀 Features
 
 - **Real-Time Collaboration**: Stroke synchronization (approx. 50ms latency) using WebSockets.
-- **AI Integration**: Built-in AI chat powered by Groq (Llama 3.3) for design assistance.
+- **LLD and HLD Interviews**: Practise alone or interview a candidate in a private room, with a problem brief, timed stages, UML class boxes, and a shared code editor for Java, Python, C++ and TypeScript.
+- **Interviewer Tools**: Invite links, private notes, follow-up requirements, a scorecard and a report.
+- **AI With Your Own Key**: An AI assistant, written feedback and an optional voice interviewer. Add a Claude, OpenAI, Grok or Groq key in AI settings; it stays in your browser.
 - **Private Drawing Rooms**: Create and join unique rooms for focused group brainstorming.
 
 <img width="2850" height="1566" alt="image" src="https://github.com/user-attachments/assets/439bf853-a3a0-460c-8ec4-848ad79323d2" />
@@ -47,7 +49,7 @@ QuickDraw is a high-performance, real-time collaborative whiteboarding applicati
 - **Frontend**: Next.js 15 (App Router), Tailwind CSS, Framer Motion, Lucide React.
 - **Backend**: Node.js, Express, WS (WebSocket).
 - **Database**: PostgreSQL with Prisma ORM.
-- **AI**: Groq API (Llama 3.3).
+- **AI**: Claude, OpenAI, Grok or Groq through each person's own key. LiveKit and Deepgram for the voice interviewer.
 - **Tooling**: TurboRepo, pnpm, Docker.
 
 ---
@@ -77,7 +79,8 @@ QuickDraw/
 ├── apps/
 │   ├── excelidraw-frontend/ # Main drawing application (Client)
 │   ├── http-backend/         # REST API for users, rooms, and AI
-│   ├── ws-backend/           # WebSocket server for stroke sync
+│   ├── ws-backend/           # WebSocket server for strokes, shared code and interview stages
+│   ├── ai-interviewer-agent/ # Voice AI interviewer (LiveKit Agents)
 │   └── web/                  # Landing page and secondary components
 ├── packages/
 │   ├── db/                   # Prisma schema and shared DB client

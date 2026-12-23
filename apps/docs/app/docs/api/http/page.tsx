@@ -27,10 +27,18 @@ export default function HttpApiPage() {
     {
       method: 'POST',
       path: '/ai-chat',
-      desc: 'Send a prompt to the AI Design Assistant (Groq/Llama 3.3).',
-      auth: false,
-      body: { messages: 'array' },
-      response: { choices: 'array' }
+      desc: 'Ask the AI assistant, using the caller\'s own AI key. The key is passed to the provider and never stored.',
+      auth: true,
+      body: { messages: 'array (1 to 20)', ai: '{ provider: anthropic | openai | xai | groq, apiKey, model }' },
+      response: { content: 'string' }
+    },
+    {
+      method: 'POST',
+      path: '/ai/check',
+      desc: 'Check an AI key and model by sending the provider one very short message.',
+      auth: true,
+      body: { ai: '{ provider, apiKey, model }' },
+      response: { ok: 'true' }
     },
     {
       method: 'POST',

@@ -5,7 +5,7 @@ import { useInterviewsApi } from "@/hooks/useInterviews";
 import { ErrorNote } from "./ErrorNote";
 
 export const AI_EXPLANATION =
-    "When it is on, an AI interviewer can join the voice call and ask questions. Everyone in the room is told.";
+    "When it is on, an AI interviewer can join the voice call and ask questions. Everyone in the room is told. It uses an interviewer's own AI key, so an interviewer with a key must join the call.";
 
 export function Switch({ checked, onChange, label, description, disabled }: {
     checked: boolean;
