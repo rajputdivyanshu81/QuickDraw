@@ -29,6 +29,7 @@ export default function Navbar() {
                 </SignedOut>
                 <SignedIn>
                     <button type="button" onClick={() => { closeMenu(); setPracticeOpen(true); }}>Practice</button>
+                    <Link href="/interviews" onClick={closeMenu}>My interviews</Link>
                 </SignedIn>
             </nav>
 

@@ -46,10 +46,10 @@ export const PRACTICE_TRACKS: PracticeTrack[] = [
         status: "live",
         summary: "Classes, interfaces and the code that joins them. Show how the design holds up when the requirements change.",
         capabilities: [
-            "Class diagrams and UML relationships",
-            "Object-oriented design problems",
-            "A voice interviewer that asks about SOLID and patterns",
-            "Code beside the diagram",
+            "Class boxes and UML connectors that stay attached",
+            "A shared code editor for Java, Python, C++ and TypeScript",
+            "Timed stages that end with a new requirement",
+            "A voice interviewer and written AI feedback, when you want them",
         ],
         problems: LLD_PROBLEMS.map(({ id, title, difficulty, description }) => ({
             id, title, difficulty, description,

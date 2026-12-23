@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { PRACTICE_TRACKS, TrackId } from "@/config/practice-tracks";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
@@ -43,21 +44,22 @@ function ClassBox({ x, y, w, name, members, seed, at }: {
     );
 }
 
+/** Not one of the practice problems, so it gives no answer away. */
 function LldDiagram() {
     return (
-        <svg viewBox="0 0 560 400" role="img" aria-label="Class diagram of a parking lot: ParkingLot has many Spots, a Spot holds a Vehicle, and Car and Bike extend Vehicle">
-            <ClassBox x={16} y={40} w={150} name="ParkingLot" members={["spots: Spot[]", "park(vehicle)"]} seed={51} at={0} />
+        <svg viewBox="0 0 560 400" role="img" aria-label="Class diagram of a shopping cart: Cart has many Items, an Item uses a Discount, and Coupon and Sale extend Discount">
+            <ClassBox x={16} y={40} w={150} name="Cart" members={["items: Item[]", "total()"]} seed={51} at={0} />
             <Ink d={`M168,84 l10,-7 l10,7 l-10,7 z ${sketchLine(188, 84, 218, 84, 53)}`} at={0.3} />
-            <ClassBox x={220} y={40} w={132} name="Spot" members={["size: Size", "fits(vehicle)"]} seed={55} at={0.4} />
+            <ClassBox x={220} y={40} w={132} name="Item" members={["price: Money", "cost()"]} seed={55} at={0.4} />
             <Ink d={sketchArrow(358, 84, 398, 84, 57)} at={0.7} />
-            <ClassBox x={406} y={40} w={138} name="Vehicle" members={["plate: string", "size: Size"]} seed={59} at={0.8} />
+            <ClassBox x={406} y={40} w={138} name="Discount" members={["ends: Date", "apply(price)"]} seed={59} at={0.8} />
             <Ink d="M475,134 l-10,16 h20 z M475,150 V200 M330,250 V200 H484 V250" at={1.1} />
             <Ink d={sketchRect(276, 252, 108, 50, 61)} at={1.3} />
-            <Note x={330} y={284} at={1.5}>Bike</Note>
+            <Note x={330} y={284} at={1.5}>Sale</Note>
             <Ink d={sketchRect(430, 252, 108, 50, 63)} at={1.3} />
-            <Note x={484} y={284} at={1.5}>Car</Note>
+            <Note x={484} y={284} at={1.5}>Coupon</Note>
             <Ink tone="orange" d={sketchArrow(206, 312, 266, 282, 65)} at={1.7} />
-            <Note x={16} y={322} at={1.8} tone="orange" size={21} anchor="start">Now add an EV.</Note>
+            <Note x={16} y={322} at={1.8} tone="orange" size={21} anchor="start">Now add gift cards.</Note>
             <Note x={16} y={350} at={1.9} tone="orange" size={21} anchor="start">What changes?</Note>
         </svg>
     );
@@ -114,7 +116,7 @@ export default function PracticeTracks() {
 
             <div className="qd-audience">
                 <p><strong>Practising?</strong> Pick a problem and start drawing. The AI interviewer is in the room when you want it.</p>
-                <p><strong>Hiring?</strong> Create a room and send the candidate one link. Draw, talk and take notes together.</p>
+                <p><strong>Hiring?</strong> Set up a private interview and invite the candidate. Keep your own notes, reveal new requirements and fill in a scorecard. <Link href="/interviews">Set up an interview</Link></p>
             </div>
         </section>
     );
