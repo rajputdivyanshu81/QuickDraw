@@ -7,7 +7,7 @@ const PLACE = "room-notices";
 
 /** Where notices show, over the top of the board. One after another, so none covers another. */
 export function NoticeArea() {
-    return <div id={PLACE} className="pointer-events-none absolute inset-x-0 top-[60px] z-[70] flex flex-col items-center gap-2 px-3" />;
+    return <div id={PLACE} className="pointer-events-none absolute inset-x-0 top-[112px] z-[70] flex flex-col items-center gap-2 px-3 md:top-[60px]" />;
 }
 
 /** A message for the person in the room. Give it buttons that make it go away. */

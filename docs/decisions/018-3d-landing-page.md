@@ -11,9 +11,9 @@ The landing page was a flat board in purple and orange. We wanted a page that sh
 
 **One scene for the whole page.** It stays pinned while the page scrolls over it. Every `[data-stop]` section is a camera stop, so these must have the same length and order: `STORY` in `Landing.tsx` (plus the headline and the ending), and `WIDE`, `TALL`, `GRADES` and `WORDS` in `StageScene.tsx`.
 
-**Colours are tokens on `.qd`** in `landing.css`. A `data-grade` attribute swaps them for one section. The interview and settings pages use the same tokens.
+**Colours are tokens** in `globals.css`. A `data-grade` attribute, in `landing.css`, swaps them for one section.
 
-**Themes.** `next-themes` sets `data-theme` on `<html>`. Dark is the default. Rooms and the interviewer's private window ignore it and stay dark, because their colours are fixed. Call view still has its own light mode.
+**Themes.** `next-themes` sets `data-theme` on `<html>`. Dark is the default. ADR 019 covers the rooms.
 
 ## Consequences
 - New dependencies: `three`, `@react-three/fiber`, `next-themes`. Three.js loads after the text, in its own file, and only on the landing page.

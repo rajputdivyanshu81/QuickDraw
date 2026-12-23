@@ -11,12 +11,12 @@
 }
 .iv [hidden] { display: none; }
 
-/* Pages */
+/* Pages. The headings start with .iv because landing.css also sizes them and may load later. */
 .iv-page { max-width: 1320px; margin: 0 auto; padding: clamp(28px, 5vw, 56px) var(--gutter) 96px; box-sizing: content-box; }
 .iv-page-narrow { max-width: 620px; }
-.iv-page h1 { font-size: clamp(34px, 5vw, 56px); font-weight: 800; letter-spacing: -.02em; }
-.iv-page h2 { font-size: clamp(24px, 2.6vw, 30px); letter-spacing: 0; }
-.iv-page h3 { font-size: 20px; font-weight: 700; }
+.iv .iv-page h1 { font-size: clamp(34px, 5vw, 56px); font-weight: 800; letter-spacing: -.02em; }
+.iv .iv-page h2 { font-size: clamp(24px, 2.6vw, 30px); letter-spacing: 0; }
+.iv .iv-page h3 { font-size: 20px; font-weight: 700; }
 .iv-page-narrow > * + * { margin-top: 20px; }
 .iv-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 56px clamp(32px, 5vw, 80px); align-items: start; margin-top: 40px; }
 .iv-columns > div > section + section { margin-top: 56px; }
@@ -96,6 +96,7 @@
 .iv-work figcaption { font-weight: 600; }
 .iv-work pre { margin-top: 6px; padding: 16px; overflow-x: auto; background: var(--iv-field); font-family: var(--font-geist-mono), monospace; font-size: 14px; line-height: 1.5; }
 .iv-room-notes { max-width: 75ch; margin-top: 14px; }
+.iv .iv-room-notes :is(h1, h2, h3) { margin: 16px 0 6px; font-size: 18px; letter-spacing: 0; }
 .iv-invitation { margin-top: 14px; }
 .iv-invitation summary { min-height: 32px; font-weight: 600; cursor: pointer; }
 .iv-invitation pre { margin: 8px 0 12px; font: inherit; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }

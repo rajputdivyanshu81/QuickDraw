@@ -52,6 +52,7 @@
     font-family: var(--font-archivo), system-ui, sans-serif;
   }
   :focus-visible { outline: 2px solid var(--marigold); outline-offset: 2px; }
+  :is(input, textarea)::placeholder { color: var(--muted); }
 }
 
 [data-theme="light"] .theme-dark-icon, html:not([data-theme="light"]) .theme-light-icon { display: none; }
@@ -90,7 +91,6 @@
     min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 0;
     background: var(--board-raised); color: var(--paper); font-size: 14px;
   }
-  .rm-field::placeholder { color: var(--muted); opacity: 1; }
   .rm-field:disabled { opacity: .5; }
 
   .rm-float { border: 1px solid var(--line); background: var(--board); color: var(--paper); box-shadow: 5px 5px 0 var(--slab); }
@@ -168,17 +168,20 @@
   }
 }
 
-/* The AI call, which comes with its own colours */
-[data-lk-theme="default"] {
+/* The AI call. #room, because LiveKit sets its own colours in a file that loads later. */
+#room [data-lk-theme="default"] {
   color-scheme: inherit;
   --lk-bg: transparent; --lk-bg2: var(--board-raised); --lk-bg3: var(--rule); --lk-bg4: var(--rule); --lk-bg5: var(--rule);
-  --lk-fg: var(--paper); --lk-border-color: var(--rule); --lk-danger: var(--warn); --lk-danger-fg: var(--board);
+  --lk-fg: var(--paper); --lk-border-color: var(--rule); --lk-accent-bg: var(--paper); --lk-accent-fg: var(--board);
+  --lk-danger: var(--warn); --lk-danger2: var(--warn); --lk-danger3: var(--warn); --lk-danger-fg: var(--board);
   --lk-va-bar-bg: var(--line); --lk-va-bar-border-radius: 0; --lk-border-radius: 0;
   --lk-font-family: inherit; --lk-font-size: 14px; --lk-box-shadow: 5px 5px 0 var(--slab);
 }
-/* It would open past the edge of the panel */
-.lk-device-menu { left: 0 !important; max-width: 280px; transform: translateY(calc(-100% - 8px)) !important; border-radius: 0; }
-.lk-device-menu > li { overflow: hidden; text-overflow: ellipsis; }
+/* The list of microphones is as wide as the panel. By itself it opens past the edge of a phone. */
+#room .lk-agent-control-bar { position: relative; }
+#room .lk-button-group-menu { position: static; }
+#room .lk-device-menu { inset: auto 0 calc(100% + 4px) !important; width: auto; transform: none !important; border-radius: 0; }
+#room .lk-device-menu li { overflow: hidden; text-overflow: ellipsis; }
 
 /* In call view the text of the brief and the notes grows for people watching a shared screen */
 [data-paper-text] { zoom: var(--call-zoom, 1); }
