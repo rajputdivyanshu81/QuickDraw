@@ -3,14 +3,15 @@ import { Router } from 'express';
 import type { Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, ClueSchema, CreateInterviewSchema, CreateInviteSchema,
-    InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID, RevealHintSchema, ScorecardSchema, ScoresSchema,
-    ShareReviewSchema, type Setup
+    AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
+    CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
+    RevealHintSchema, ScorecardSchema, ScoresSchema, ShareReviewSchema, type Schedule, type Setup
 } from '@repo/common/interview';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
+import { removeFromCall } from './calls.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { cluesFor, problemOf, readCluesUsed, readSetup } from './problem.js';
@@ -22,6 +23,8 @@ interface InterviewsRouterOptions {
 }
 
 const PAGE_SIZE = 50;
+const MAX_UPCOMING = 100;
+const HOUR_MS = 60 * 60_000;
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const errorCode = (e: unknown) => (e as { code?: unknown } | null)?.code;
@@ -29,6 +32,7 @@ const errorCode = (e: unknown) => (e as { code?: unknown } | null)?.code;
 const interviewFields = {
     id: true, roomId: true, stage: true, stageEndsAt: true, startedAt: true, endedAt: true,
     aiEnabled: true, revealedHints: true, createdAt: true, pausedSeconds: true, setup: true, cluesUsed: true,
+    title: true, startsAt: true, candidateEmail: true, candidateNotes: true, cancelledAt: true,
     room: { select: { track: true, problemId: true, visibility: true } }
 } as const;
 
@@ -115,7 +119,31 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
                 return [stage, { shown: all.slice(0, used[stage] ?? 0), total: all.length }];
             }))
         }),
-        createdAt: interview.createdAt
+        createdAt: interview.createdAt,
+        title: interview.title,
+        startsAt: interview.startsAt,
+        candidateNotes: interview.candidateNotes,
+        cancelledAt: interview.cancelledAt,
+        ...(canControlInterview(role) && { candidateEmail: interview.candidateEmail })
+    };
+}
+
+/** For lists: the caller's own role, and who the candidate is. */
+const listFields = {
+    ...interviewFields,
+    room: {
+        select: { ...interviewFields.room.select, adminId: true, members: { select: { userId: true, role: true, user: { select: { name: true } } } } }
+    }
+} as const;
+
+function listView(row: InterviewRow & {
+    room: { adminId: string; members: { userId: string; role: Exclude<RoomAccessRole, 'GUEST'>; user: { name: string } }[] }
+}, userId: string) {
+    const { adminId, members } = row.room;
+    const role = adminId === userId ? 'OWNER' : members.find(m => m.userId === userId)?.role ?? 'GUEST';
+    return {
+        ...publicView(row, role),
+        ...(canControlInterview(role) && { candidateName: members.find(m => m.role === 'CANDIDATE')?.user.name ?? null })
     };
 }
 
@@ -273,29 +301,70 @@ async function saveScorecard(
 
 interface NewInterview {
     mode: 'company' | 'solo';
-    track: 'HLD' | 'LLD';
-    problemId: string;
+    /** Both are empty when the interviewer chooses the question later. */
+    track?: 'HLD' | 'LLD';
+    problemId?: string;
     aiEnabled: boolean;
     setup: Setup;
+    schedule?: Schedule;
 }
 
-async function createInterview(userId: string, { mode, track, problemId, aiEnabled, setup }: NewInterview) {
+const scheduleData = ({ title, startsAt, candidateEmail, candidateNotes }: Schedule) =>
+    ({ title, startsAt: startsAt === null ? null : new Date(startsAt), candidateEmail, candidateNotes });
+
+async function createInterview(userId: string, { mode, track, problemId, aiEnabled, setup, schedule }: NewInterview) {
     // One nested write, so the room, owner and interview are saved together or not at all.
     const room = await prismaClient.room.create({
         data: {
             // Not "interview-...": the voice route strips that prefix from room names.
-            slug: `${track.toLowerCase()}-${randomUUID()}`,
+            slug: `${track?.toLowerCase() ?? 'room'}-${randomUUID()}`,
             adminId: userId,
             track,
             problemId,
             visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
             members: { create: { userId, role: 'OWNER' } },
-            interview: { create: { aiEnabled, setup } }
+            interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
         },
         select: { id: true, interview: { select: interviewFields } }
     });
     return { interview: publicView(room.interview!, 'OWNER') };
 }
+
+type Transaction = Parameters<Parameters<typeof prismaClient.$transaction>[0]>[0];
+
+/**
+ * Changes the plan of an interview that has not started. `setup` holds the round length and the
+ * question, which two people may be changing at once, so it is read again once the row is locked.
+ */
+async function changePlan(
+    viewer: Viewer,
+    fields: ReturnType<typeof scheduleData> | { revealedHints: number },
+    newSetup: (current: Setup) => Setup,
+    alsoChange: (tx: Transaction) => Promise<unknown>
+) {
+    const { interview: { id }, roomId, role } = viewer;
+    await prismaClient.$transaction(async tx => {
+        // Checked by the update itself, so a start at the same moment wins
+        const { count } = await tx.interview.updateMany({ where: { id, startedAt: null }, data: fields });
+        if (count === 0) throw new HttpError(409, 'This interview has already started');
+        const current = await tx.interview.findUnique({ where: { id }, select: { setup: true } });
+        await tx.interview.update({ where: { id }, data: { setup: newSetup(readSetup(current?.setup)) }, select: { id: true } });
+        await alsoChange(tx);
+    });
+    return { interview: publicView((await findInterview(roomId))!, role) };
+}
+
+/** An invite for a planned interview has to work on the day itself, and for someone who is late. */
+function inviteNeededUntil(startsAt: Date | null, roundMinutes: number): Date | null {
+    return startsAt && new Date(startsAt.getTime() + roundMinutes * 60_000 + 24 * HOUR_MS);
+}
+
+/**
+ * The editor for shared notes puts the brief of a system design problem in the notes, and leaves
+ * a brief that is there alone. Without this the candidate would read the problem that was replaced.
+ */
+const withoutBrief = (notes: string) =>
+    notes.replace(/<div[^>]*contenteditable="false"[^>]*>\s*<div[^>]*>[^]*?<\/div>[^]*?<\/div>/, '');
 
 export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRouterOptions = {}): Router {
     const router = Router();
@@ -316,8 +385,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const userId = userIdOf(req);
         const question = input.questionId === undefined ? undefined : await loadReadyQuestion(userId, input.questionId);
         const created = await createInterview(userId, {
-            mode: input.mode, track: input.track, aiEnabled: input.aiEnabled,
-            problemId: question ? OWN_QUESTION_ID : input.problemId!,
+            mode: input.mode, track: input.track, aiEnabled: input.aiEnabled, schedule: input.schedule,
+            problemId: question ? OWN_QUESTION_ID : input.problemId,
             setup: { roundMinutes: input.roundMinutes, ...(question && { question }) }
         });
         res.status(201);
@@ -347,26 +416,35 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
             orderBy: { id: 'desc' },
             take: PAGE_SIZE + 1,
             select: {
-                ...interviewFields,
+                ...listFields,
                 // Scores someone gave themselves after practising
-                reviews: { where: { author: 'HUMAN', authorId: userId }, select: { scores: true }, take: 1 },
-                room: {
-                    select: {
-                        ...interviewFields.room.select,
-                        adminId: true,
-                        members: { where: { userId }, select: { role: true } }
-                    }
-                }
+                reviews: { where: { author: 'HUMAN', authorId: userId }, select: { scores: true }, take: 1 }
             }
         });
         const page = rows.slice(0, PAGE_SIZE);
         return {
-            interviews: page.map(row => {
-                const item = publicView(row, row.room.adminId === userId ? 'OWNER' : row.room.members[0]?.role ?? 'GUEST');
-                return { ...item, ownScore: averageScore(row.reviews[0]?.scores) };
-            }),
+            interviews: page.map(row => ({ ...listView(row, userId), ownScore: averageScore(row.reviews[0]?.scores) })),
             nextBefore: rows.length > PAGE_SIZE ? page[page.length - 1]!.id : null
         };
+    }));
+
+    // Before /:roomId, which would take "upcoming" for the name of a room.
+    router.get('/upcoming', handle(async req => {
+        const userId = userIdOf(req);
+        const hoursAgo = (hours: number) => new Date(Date.now() - hours * HOUR_MS);
+        const rows = await prismaClient.interview.findMany({
+            where: {
+                endedAt: null,
+                cancelledAt: null,
+                room: { visibility: 'PRIVATE', OR: [{ adminId: userId }, { members: { some: { userId } } }] },
+                // Nobody ended the older ones, but they are not coming up any more
+                OR: [{ startsAt: { gte: hoursAgo(12) } }, { startsAt: null, createdAt: { gte: hoursAgo(24) } }]
+            },
+            orderBy: [{ startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'desc' }],
+            take: MAX_UPCOMING,
+            select: listFields
+        });
+        return { interviews: rows.map(row => listView(row, userId)) };
     }));
 
     // The token travels in the body so it stays out of request logs.
@@ -408,12 +486,14 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const viewer = await enterAsCompanyInterviewer(req);
         const input = parse(CreateInviteSchema, req.body);
         const token = randomBytes(32).toString('base64url');
+        const asked = new Date(Date.now() + input.expiresInHours * HOUR_MS);
+        const needed = inviteNeededUntil(viewer.interview.startsAt, readSetup(viewer.interview.setup).roundMinutes);
         const invite = await prismaClient.roomInvite.create({
             data: {
                 roomId: viewer.roomId,
                 role: input.role,
                 tokenHash: hashToken(token),
-                expiresAt: new Date(Date.now() + input.expiresInHours * 60 * 60 * 1000),
+                expiresAt: needed && needed > asked ? needed : asked,
                 createdById: viewer.userId
             },
             select: { id: true, role: true, expiresAt: true }
@@ -446,6 +526,45 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         return { shown: all.slice(0, count), total: all.length };
     }));
 
+    router.put('/:roomId/schedule', handle(async req => {
+        const viewer = await enterAsCompanyInterviewer(req);
+        const { roundMinutes, ...schedule } = parse(EditScheduleSchema, req.body);
+        const fields = scheduleData(schedule);
+        return changePlan(viewer, fields, current => ({ ...current, roundMinutes }), async tx => {
+            // Links that were already sent have to last until the new time
+            const needed = inviteNeededUntil(fields.startsAt, roundMinutes);
+            if (!needed) return;
+            await tx.roomInvite.updateMany({
+                where: { roomId: viewer.roomId, usedAt: null, expiresAt: { gt: new Date(), lt: needed } },
+                data: { expiresAt: needed }
+            });
+        });
+    }));
+
+    router.put('/:roomId/question', handle(async req => {
+        const viewer = await enterAsCompanyInterviewer(req);
+        const { track, problemId, questionId } = parse(ChooseQuestionSchema, req.body);
+        const question = questionId === undefined ? undefined : await loadReadyQuestion(viewer.userId, questionId);
+        // Follow-ups revealed for the old question would show the same number of the new one
+        return changePlan(viewer, { revealedHints: 0 }, ({ roundMinutes }) => ({ roundMinutes, ...(question && { question }) }), async tx => {
+            const where = { id: viewer.roomId };
+            const notes = (await tx.room.findUnique({ where, select: { document: true } }))?.document ?? '';
+            await tx.room.update({
+                where,
+                data: { track, problemId: question ? OWN_QUESTION_ID : problemId, document: withoutBrief(notes) },
+                select: { id: true }
+            });
+        });
+    }));
+
+    router.put('/:roomId/cancelled', handle(async req => {
+        const viewer = await enterAsCompanyInterviewer(req);
+        const { cancelled } = parse(CancelInterviewSchema, req.body);
+        const cancelledAt = cancelled ? viewer.interview.cancelledAt ?? new Date() : null;
+        await prismaClient.interview.update({ where: { id: viewer.interview.id }, data: { cancelledAt }, select: { id: true } });
+        return { interview: publicView({ ...viewer.interview, cancelledAt }, viewer.role) };
+    }));
+
     // Afterwards the caller sends `member_removed` over the socket, which closes the room for that person.
     router.delete('/:roomId/members/:userId', handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
@@ -456,6 +575,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
             }
         });
         if (count === 0) throw new HttpError(404, 'You cannot remove this person');
+        // Not waited for: the caller still has to close the room for them, however slow the video service is
+        void removeFromCall(viewer.roomId, req.params.userId as string);
         return { success: true };
     }));
 

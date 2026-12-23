@@ -23,7 +23,8 @@ let enabled: (boolean | null)[];
 
 beforeAll(async () => {
     Object.assign(process.env, {
-        CLERK_SECRET_KEY: 'x', LIVEKIT_API_KEY: 'k', LIVEKIT_API_SECRET: 's'.repeat(32), LIVEKIT_URL: 'wss://test.invalid'
+        CLERK_SECRET_KEY: 'x', LIVEKIT_API_KEY: 'k', LIVEKIT_API_SECRET: 's'.repeat(32), LIVEKIT_URL: 'wss://test.invalid',
+        STREAM_API_KEY: '', STREAM_API_SECRET: ''
     });
     const { app } = await import('./index.ts');
     ({ stopAiInterviewer } = await import('./ai-interviewer.js'));

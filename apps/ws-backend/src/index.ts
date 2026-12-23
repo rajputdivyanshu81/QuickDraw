@@ -20,8 +20,8 @@ interface User {
   rooms: Map<number, string>,
   userId: string,
   name: string,
-  /** Rooms where this window is in the voice call. */
-  voice: Set<number>,
+  /** Rooms where this window is in the video call. */
+  inCall: Set<number>,
   /** Closes the room for this window if the person may no longer be there. */
   recheck(roomId: number): Promise<void>
 }
@@ -80,25 +80,30 @@ function broadcast(roomId: number, payload: Record<string, unknown>, except?: We
   }
 }
 
-function sendToUser(roomId: number, targetUserId: string, payload: Record<string, unknown>) {
-  const windows = users.filter(u => u.userId === targetUserId && u.rooms.has(roomId));
-  if (windows.length === 0) {
-    console.warn(`Target user is not in room ${roomId}, dropped ${payload.type}`);
-    return;
+/** Who is in the room's video call. Someone with two windows in it counts once. */
+function peopleInCall(roomId: number) {
+  const people = new Map<string, { userId: string, name: string }>();
+  for (const { inCall, rooms, userId, name } of users) {
+    if (inCall.has(roomId) && rooms.has(roomId) && !people.has(userId)) people.set(userId, { userId, name });
   }
-  // Only the window in the call may answer. Nobody is in it yet while someone asks to join.
-  const inCall = windows.filter(u => u.voice.has(roomId));
-  for (const target of inCall.length ? inCall : windows) {
-    target.ws.send(JSON.stringify({ ...payload, roomId: target.rooms.get(roomId) }));
-  }
+  return [...people.values()];
 }
 
-/** Tells the room someone left the call, unless another window of theirs is still in it. */
-function leaveVoice(roomId: number, user: User) {
-  const wasInCall = user.voice.delete(roomId);
-  const others = users.filter(u => u !== user && u.userId === user.userId && u.rooms.has(roomId));
-  if (others.some(u => !wasInCall || u.voice.has(roomId))) return;
-  broadcast(roomId, { type: "voice_left", userId: user.userId }, undefined, user.userId);
+/** Makes a change to who is in the call, and tells the room if that changed the list. */
+function changeCall(roomId: number, change: () => void): boolean {
+  const list = () => JSON.stringify(peopleInCall(roomId).map(p => p.userId).sort());
+  const before = list();
+  change();
+  if (list() === before) return false;
+  broadcast(roomId, { type: "call_people", people: peopleInCall(roomId) });
+  return true;
+}
+
+function leaveRoom(roomId: number, user: User) {
+  changeCall(roomId, () => {
+    user.rooms.delete(roomId);
+    user.inCall.delete(roomId);
+  });
 }
 
 async function checkUser(token: string): Promise<{ userId: string, email: string, name: string } | null> {
@@ -209,7 +214,7 @@ wss.on('connection', async function connection(ws, request) {
       joined.delete(key);
       codeRooms.leave(ws, key);
       const user = users.find(u => u.ws === ws);
-      if (user?.rooms.delete(roomId)) leaveVoice(roomId, user);
+      if (user) leaveRoom(roomId, user);
       ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: now.status }));
     }
   }
@@ -225,7 +230,7 @@ wss.on('connection', async function connection(ws, request) {
       rooms: new Map(),
       ws,
       name: userData.name,
-      voice: new Set(),
+      inCall: new Set(),
       recheck
     });
 
@@ -235,8 +240,8 @@ wss.on('connection', async function connection(ws, request) {
       if (index !== -1) {
         const user = users[index];
         if (user) {
+          user.inCall.forEach(roomId => leaveRoom(roomId, user));
           users.splice(index, 1);
-          user.rooms.forEach((_, roomId) => leaveVoice(roomId, user));
         }
       }
     });
@@ -313,7 +318,7 @@ wss.on('connection', async function connection(ws, request) {
       codeRooms.leave(ws, event.roomId);
       const user = users.find(u => u.ws === ws);
       user?.rooms.forEach((key, id) => {
-        if (key === event.roomId) user.rooms.delete(id);
+        if (key === event.roomId) leaveRoom(id, user);
       });
       return;
     }
@@ -364,32 +369,16 @@ wss.on('connection', async function connection(ws, request) {
         return;
       }
 
-      case "voice_query":
-        broadcast(roomId, { type: "voice_query" }, ws, userId);
-        return;
-
-      case "voice_ready":
-      case "voice_request":
-        if (event.type === "voice_ready") self?.voice.add(roomId);
-        broadcast(roomId, { type: event.type, userId, name }, ws, userId);
-        return;
-
-      case "voice_left":
-        if (self) leaveVoice(roomId, self);
-        return;
-
-      case "voice_signal":
-        sendToUser(roomId, event.targetUserId, {
-          type: "voice_signal",
-          senderId: userId,
-          senderName: name,
-          signal: event.signal
+      case "call_presence": {
+        if (!self) return;
+        const changed = changeCall(roomId, () => {
+          if (event.inCall) self.inCall.add(roomId);
+          else self.inCall.delete(roomId);
         });
+        // The sender always gets an answer, because a page that just opened asks this way
+        if (!changed) ws.send(JSON.stringify({ type: "call_people", roomId: event.roomId, people: peopleInCall(roomId) }));
         return;
-
-      case "voice_accept":
-        sendToUser(roomId, event.targetUserId, { type: "voice_accept" });
-        return;
+      }
 
       case "laser_pointer":
         broadcast(roomId, { type: "laser_pointer", userId, name, x: event.x, y: event.y }, ws);

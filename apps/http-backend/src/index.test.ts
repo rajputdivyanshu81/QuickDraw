@@ -21,7 +21,7 @@ vi.mock('@clerk/backend', () => ({
 // '.ts' is needed: src/ also holds an old compiled index.js
 let server: Server, base: string;
 beforeAll(async () => {
-    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_API_KEY: 'k', LIVEKIT_API_SECRET: 's'.repeat(32), LIVEKIT_URL: 'wss://test.invalid' });
+    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_API_KEY: 'k', LIVEKIT_API_SECRET: 's'.repeat(32), LIVEKIT_URL: 'wss://test.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '' });
     const { app } = await import('./index.ts');
     server = app.listen(0);
     base = `http://localhost:${(server.address() as AddressInfo).port}`;

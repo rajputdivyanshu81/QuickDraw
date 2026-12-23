@@ -15,6 +15,16 @@ services:
         sync: false
       - key: FRONTEND_URL
         sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: STREAM_API_KEY
+        sync: false
+      - key: STREAM_API_SECRET
+        sync: false
 
   - type: web
     name: ws-backend

@@ -18,6 +18,8 @@ vi.mock('livekit-server-sdk', async load => ({
     ...(await load<typeof import('livekit-server-sdk')>()),
     RoomServiceClient: class { deleteRoom = deleteRoom; }
 }));
+// So that the keys of whoever runs this are never used
+vi.mock('@stream-io/node-sdk', () => ({ StreamClient: class { constructor() { throw new Error('not in this test'); } } }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }
@@ -49,10 +51,13 @@ let rooms: any[], members: any[], interviews: any[], reviews: any[], invites: an
 function matches(row: any, where: any = {}): boolean {
     return Object.entries(where).every(([key, want]: [string, any]) => {
         if (key === 'OR') return want.some((w: any) => matches(row, w));
-        if (want instanceof Object && 'gt' in want) return row[key] > want.gt;
-        if (want instanceof Object && 'lt' in want) return row[key] < want.lt;
-        if (want instanceof Object && 'not' in want) return row[key] !== want.not;
-        return row[key] === want;
+        if (!(want instanceof Object)) return row[key] === want;
+        const has = row[key];
+        return Object.entries(want).every(([op, value]: [string, any]) => {
+            if (op === 'not') return has !== value;
+            if (has === null) return false; // as in SQL
+            return { gt: has > value, gte: has >= value, lt: has < value }[op] ?? expect.fail(`unknown operator ${op}`);
+        });
     });
 }
 const updateMany = (table: () => any[]) => async ({ where, data }: any) => {
@@ -70,7 +75,7 @@ const fullInterview = (i: any, userId?: string) =>
 let server: Server, toggleServer: Server, base: string, toggleBase: string;
 const onAiDisabled = vi.fn();
 beforeAll(async () => {
-    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid' });
+    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '' });
     const { app } = await import('./index.ts');
     const { createInterviewsRouter } = await import('./interviews.ts');
     const toggleApp = express().use(express.json()).use('/interviews', createInterviewsRouter({ onAiDisabled }));
@@ -93,7 +98,8 @@ beforeEach(() => {
         .map(([userId, role]) => ({ roomId: COMPANY, userId, role, user: user(userId!) }));
     interviews = rooms.map(r => ({
         id: r.id * 10, roomId: r.id, stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null,
-        aiEnabled: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null
+        aiEnabled: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null,
+        title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null
     }));
     const review = (id: number, interviewId: number, author: string, authorId: string | null, shared: boolean, s: any, summary: string) =>
         ({ id, interviewId, author, authorId, shared, scores: s, summary, createdAt: new Date(0), user: authorId && user(authorId) });
@@ -140,17 +146,21 @@ beforeEach(() => {
     db.room.create.mockImplementation(async ({ data }: any) => ({
         id: 99, interview: {
             ...interviews[0], ...data.interview.create, roomId: 99,
-            room: { track: data.track, problemId: data.problemId, visibility: data.visibility, slug: data.slug }
+            room: { track: data.track ?? null, problemId: data.problemId ?? null, visibility: data.visibility, slug: data.slug }
         }
     }));
     db.interview.findUnique.mockImplementation(async ({ where }: any) => fullInterview(interviews.find(i => matches(i, where))));
     db.interview.findMany.mockImplementation(async ({ where, take, select }: any) => {
-        const uid = select.room.select.members.where.userId;
-        return interviews.filter(i => (!where.id || i.id < where.id.lt))
-            .map(i => ({ ...fullInterview(i, uid), reviews: reviews.filter(r => r.interviewId === i.id && matches(r, select.reviews.where)) }))
-            .filter(i => i.room.adminId === uid || i.room.members.length)
-            .sort((a, b) => b.id - a.id).slice(0, take);
+        const { room, ...own } = where;
+        const uid = room.OR[0].adminId;
+        const planned = (i: any) => i.startsAt?.getTime() ?? Infinity;
+        return interviews.filter(i => matches(i, own))
+            .map(i => ({ ...fullInterview(i), reviews: reviews.filter(r => r.interviewId === i.id && matches(r, select.reviews?.where)) }))
+            .filter(i => i.room.adminId === uid || i.room.members.some((m: any) => m.userId === uid))
+            .filter(i => !room.visibility || i.room.visibility === room.visibility)
+            .sort((a, b) => (where.OR ? planned(a) - planned(b) || 0 : 0) || b.id - a.id).slice(0, take);
     });
+    db.room.update.mockImplementation(async ({ where, data }: any) => { Object.assign(rooms.find(r => r.id === where.id), data); });
     db.interview.updateMany.mockImplementation(updateMany(() => interviews));
     db.interview.update.mockImplementation(async (a: any) => { await updateMany(() => interviews)(a); return {}; });
     db.interviewReview.findMany.mockImplementation(async ({ where }: any) => reviews.filter(r => matches(r, where)));
@@ -204,6 +214,8 @@ async function call(who: string, method: string, path: string, body?: unknown, r
 const accept = (who: string, t: string) => call(who, 'POST', '/invites/accept', { token: t });
 const card = { scores, summary: 'ok' };
 
+const plan = { title: 'Backend round', startsAt: null, candidateEmail: 'c@test.dev', candidateNotes: 'Bring water', roundMinutes: 45 };
+
 //  method, path, body, then status for: company owner, interviewer, candidate, outsider | solo owner, guest
 const routes: [string, string, unknown, number, number, number, number, number, number][] = [
     ['GET', '', undefined, 200, 200, 200, 403, 200, 200],
@@ -220,12 +232,15 @@ const routes: [string, string, unknown, number, number, number, number, number, 
     ['POST', '/clues', { stage: 'CLARIFY', current: 0 }, 409, 409, 403, 403, 200, 403],
     ['PUT', '/reviews/1/share', { shared: true }, 200, 200, 403, 403, 409, 403],
     ['POST', '/hints', { current: 0 }, 200, 200, 403, 403, 200, 403],
-    ['PUT', '/ai', { enabled: true }, 200, 200, 403, 403, 200, 403]
+    ['PUT', '/ai', { enabled: true }, 200, 200, 403, 403, 200, 403],
+    ['PUT', '/schedule', plan, 200, 200, 403, 403, 409, 403],
+    ['PUT', '/question', { track: 'LLD', problemId: 'elevator' }, 200, 200, 403, 403, 409, 403],
+    ['PUT', '/cancelled', { cancelled: true }, 200, 200, 403, 403, 409, 403]
 ];
 const writes = () => [
     db.interview.update, db.interview.updateMany, db.interviewReview.create, db.interviewReview.update,
     db.interviewReview.updateMany, db.interviewNote.upsert, db.roomInvite.create, db.roomInvite.updateMany,
-    db.roomInvite.deleteMany, db.roomMember.create, db.roomMember.deleteMany, db.room.create
+    db.roomInvite.deleteMany, db.roomMember.create, db.roomMember.deleteMany, db.room.create, db.room.update, db.$transaction
 ];
 
 describe.each(routes)('%s /:roomId%s', (method, path, body, owner, int, cand, outsider, soloOwner, guest) => {
@@ -255,8 +270,8 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 });
 
 describe('what each role sees', () => {
-    const publicKeys = ['aiEnabled', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
-        'role', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'track', 'workLocksAt'];
+    const publicKeys = ['aiEnabled', 'cancelledAt', 'candidateNotes', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
+        'role', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
         const { body } = await call('cand', 'GET', '/2');
@@ -362,11 +377,143 @@ describe('creating', () => {
         expect((await call('u', 'POST', '', { ...input, mode: 'company', aiEnabled: 'false' })).status).toBe(400);
     });
 
-    it.each([{ mode: 'company' }, { ...input }, { ...input, mode: 'solo', problemId: '../x' }, { ...input, mode: 'solo', track: 'X' }])(
+    it.each([{ mode: 'company', track: 'LLD' }, { mode: 'company', problemId: 'parking-lot' }, { ...input }, { ...input, mode: 'solo', problemId: '../x' }, { ...input, mode: 'solo', track: 'X' }])(
         'refuses %j', async body => {
             expect((await call('u', 'POST', '', body)).status).toBe(400);
             expect(db.room.create).not.toHaveBeenCalled();
         });
+});
+
+describe('planning', () => {
+    const DAY = 24 * 60 * 60_000;
+    const mine = () => interviews.find(i => i.roomId === COMPANY);
+    const room = () => rooms.find(r => r.id === COMPANY);
+    const inDays = (days: number) => new Date(Date.now() + days * DAY).toISOString();
+    const put = (who: string, path: string, body: unknown) => call(who, 'PUT', `/2${path}`, body);
+
+    it('an interview can be made with a time and without a question', async () => {
+        const startsAt = inDays(3);
+        const res = await call('u', 'POST', '', { mode: 'company', schedule: { ...plan, roundMinutes: undefined, startsAt } });
+        expect(res).toMatchObject({ status: 201, body: { interview: { title: 'Backend round', startsAt, candidateEmail: 'c@test.dev', track: null, problemId: null } } });
+        const { data } = db.room.create.mock.calls[0]![0];
+        expect(data.slug).toMatch(/^room-[0-9a-f-]{36}$/);
+        expect(data).toMatchObject({ visibility: 'PRIVATE', interview: { create: { startsAt: new Date(startsAt), candidateNotes: 'Bring water' } } });
+        expect((await call('u', 'POST', '', { mode: 'solo', track: 'LLD', problemId: 'parking-lot', schedule: plan })).status).toBe(400);
+        expect((await call('u', 'POST', '', { mode: 'solo' })).status).toBe(400);
+    });
+
+    it('the candidate reads the plan, but not the address or the question', async () => {
+        const seen = await put('int', '/schedule', { ...plan, startsAt: inDays(1) });
+        expect(seen.body.interview).toMatchObject({ role: 'INTERVIEWER', candidateEmail: 'c@test.dev', roundMinutes: 45 });
+        for (const path of ['/2', '/2?only=interview', '', '/upcoming']) {
+            const res = await call('cand', 'GET', path);
+            expect(res.body.interview ?? res.body.interviews[0]).toMatchObject({ title: 'Backend round', candidateNotes: 'Bring water', startsAt: expect.any(String) });
+            expect(res.text).not.toMatch(/candidateEmail|c@test.dev|candidateName|parking-lot/);
+        }
+        for (const path of ['', '/upcoming']) {
+            const res = await call('int', 'GET', path);
+            expect(res.body.interviews[0]).toMatchObject({ candidateEmail: 'c@test.dev', candidateName: 'Name cand' });
+        }
+        members = members.filter(m => m.userId !== 'cand');
+        expect((await call('int', 'GET', '/upcoming')).body.interviews[0].candidateName).toBeNull();
+        expect((await put('int', '/schedule', { ...plan, roundMinutes: 0 })).status).toBe(400);
+        expect((await put('int', '/schedule', { ...plan, title: '' })).status).toBe(400);
+    });
+
+    it('changing the time and the question keeps the other part of the setup', async () => {
+        mine().setup = { roundMinutes: 90, question: own };
+        mine().revealedHints = 1;
+        await put('int', '/schedule', plan);
+        expect(mine().setup).toEqual({ roundMinutes: 45, question: own });
+        expect((await put('int', '/question', { track: 'HLD', problemId: 'url-shortener' })).body.interview)
+            .toMatchObject({ track: 'HLD', problemId: 'url-shortener', question: null, roundMinutes: 45, revealedHints: 0 });
+        expect(mine().setup).toEqual({ roundMinutes: 45 });
+        expect((await put('owner', '/question', { track: 'LLD', questionId: 1 })).body.interview).toMatchObject({ problemId: 'own-question', question: { title: own.title } });
+        expect(mine().setup).toEqual({ roundMinutes: 45, question: own });
+        expect((await call('cand', 'GET', '/2')).text).not.toMatch(/Coffee|url-shortener|own-question/);
+        // Only your own finished questions
+        expect((await put('int', '/question', { track: 'LLD', questionId: 1 })).status).toBe(404);
+        expect((await put('owner', '/question', { track: 'LLD', questionId: 2 })).status).toBe(409);
+        expect((await put('owner', '/question', { track: 'LLD' })).status).toBe(400);
+    });
+
+    it('takes the brief of the old problem out of the shared notes, and nothing else', async () => {
+        room().document = '<div contenteditable="false"><div><span>System design practice</span><span>Easy</span></div><h1>OLD problem</h1><p>x</p>'
+            + '<h3>Assumed scale</h3><ul><li>1</li></ul></div><div>my notes<br></div><div>more</div>';
+        await put('int', '/question', { track: 'HLD', problemId: 'url-shortener' });
+        expect(room().document).toBe('<div>my notes<br></div><div>more</div>');
+        room().document = null;
+        expect((await put('int', '/question', { track: 'HLD', problemId: 'url-shortener' })).status).toBe(200);
+    });
+
+    it('nothing changes after the start, not even when it starts at that moment', async () => {
+        // The route has read the interview, and then the interviewer presses Start
+        db.$transaction.mockImplementation(async (fn: any) => { mine().startedAt = new Date(); return fn(db); });
+        expect(await put('int', '/schedule', plan)).toMatchObject({ status: 409, body: { message: 'This interview has already started' } });
+        expect((await put('int', '/question', { track: 'LLD', problemId: 'elevator' })).status).toBe(409);
+        expect(mine()).toMatchObject({ title: null, setup: null });
+        expect(room().problemId).toBe('parking-lot');
+        expect(db.room.update).not.toHaveBeenCalled();
+    });
+
+    it('can be cancelled and put back', async () => {
+        expect((await put('int', '/cancelled', { cancelled: true })).body.interview.cancelledAt).toEqual(expect.any(String));
+        const at = mine().cancelledAt;
+        await put('owner', '/cancelled', { cancelled: true });
+        expect(mine().cancelledAt).toEqual(at);
+        expect((await call('cand', 'GET', '/2')).body.interview.cancelledAt).toBe(at.toISOString());
+        expect((await put('owner', '/cancelled', { cancelled: false })).body.interview.cancelledAt).toBeNull();
+        expect((await put('owner', '/cancelled', {})).status).toBe(400);
+    });
+
+    it('invites last until a day after the interview, also when it is moved', async () => {
+        const startsAt = inDays(10);
+        const needed = Date.parse(startsAt) + 60 * 60_000 + DAY;
+        mine().startsAt = new Date(startsAt);
+        const make = (expiresInHours: number) => call('owner', 'POST', '/2/invites', { role: 'CANDIDATE', expiresInHours });
+        expect(Date.parse((await make(1)).body.expiresAt)).toBe(needed);
+        mine().startsAt = new Date();
+        expect(Date.parse((await make(168)).body.expiresAt)).toBeGreaterThan(Date.now() + 6 * DAY);
+
+        const expiry = (id: string) => invites.find(i => i.id === id).expiresAt.getTime();
+        const [expired, used, elsewhere] = ['expired', 'used', 'elsewhere'].map(expiry);
+        await put('int', '/schedule', { ...plan, roundMinutes: 60, startsAt });
+        expect(expiry('good')).toBe(needed);
+        expect(['expired', 'used', 'elsewhere'].map(expiry)).toEqual([expired, used, elsewhere]);
+        await put('int', '/schedule', { ...plan, startsAt: inDays(1) });
+        expect(expiry('good')).toBe(needed); // never shorter
+    });
+
+    it('lists what is coming up, soonest first', async () => {
+        const make = (id: number, extra: object, visibility = 'PRIVATE') => {
+            rooms.push({ ...room(), id, visibility, slug: `s${id}` });
+            interviews.push({ ...mine(), id: id * 10, roomId: id, ...extra });
+        };
+        const at = (days: number) => ({ startsAt: new Date(Date.now() + days * DAY) });
+        make(11, at(5)); make(12, at(1)); make(13, at(-0.4)); make(14, at(-0.6));
+        make(15, { createdAt: new Date() }); make(16, { createdAt: new Date(Date.now() - 2 * DAY) });
+        make(17, { ...at(2), endedAt: new Date() }); make(18, { ...at(2), cancelledAt: new Date() }); make(19, at(2), 'LINK');
+        const { status, body } = await call('owner', 'GET', '/upcoming');
+        expect(status).toBe(200);
+        expect(body.interviews.map((i: any) => i.roomId)).toEqual([13, 12, 11, 15]);
+        expect(db.interview.findMany.mock.calls[0]![0]).toMatchObject({ take: 100, orderBy: [{ startsAt: { sort: 'asc', nulls: 'last' } }, { id: 'desc' }] });
+        expect((await call('outsider', 'GET', '/upcoming')).body).toEqual({ interviews: [] });
+        expect((await call('', 'GET', '/upcoming')).status).toBe(403);
+    });
+
+    it('every page still works without a question, and "use again" leaves the plan empty', async () => {
+        Object.assign(room(), { track: null, problemId: null });
+        for (const path of ['', '/report', '/notes', '/invites']) expect((await call('int', 'GET', `/2${path}`)).status).toBe(200);
+        expect((await call('int', 'GET', '/2/guide')).body).toEqual({ guide: null, ownGuide: null });
+        expect((await call('int', 'POST', '/2/hints', { current: 0 })).status).toBe(409);
+        expect((await call('int', 'POST', '/2/again')).status).toBe(409);
+        expect((await call('int', 'POST', '/2/review', { diagram: 'x' })).status).toBe(400);
+
+        Object.assign(room(), { track: 'LLD', problemId: 'parking-lot' });
+        Object.assign(mine(), { title: 'Old', startsAt: new Date(), candidateEmail: 'old@test.dev' });
+        expect((await call('int', 'POST', '/2/again')).status).toBe(201);
+        expect(JSON.stringify(db.room.create.mock.calls[0]![0].data)).not.toMatch(/Old|startsAt|old@/);
+    });
 });
 
 describe('own questions', () => {

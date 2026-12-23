@@ -20,7 +20,7 @@ const ASSISTANT_RULES = `You are the QuickDraw Workspace Assistant, an AI helper
 Your scope is STRICTLY LIMITED to helping users with topics directly related to this application:
 1. QuickDraw Whiteboard & Canvas (drawing shapes like rectangles, circles, pencils, lines, arrows, erasing, color palettes, laser pointers, zoom, panning).
 2. QuickDraft Document Editor (writing notes, document block/inline formatting, titles, syncing).
-3. Workspace Collaboration (real-time rooms, voice chat, room text chat).
+3. Workspace Collaboration (real-time rooms, video calls, room text chat).
 4. PPT Slide Generation (capturing whiteboard elements, building slides, presentations).
 5. Brainstorming, structuring documentation, sketching layouts, and collaborating inside this workspace.
 

@@ -118,12 +118,6 @@ const events = [
     { type: 'update_shape', roomId: '2', shape: { id: 'abc' } },
     { type: 'delete_shape', roomId: '2', shapeId: 'abc' },
     { type: 'group_message', roomId: '2', message: 'hi' },
-    { type: 'voice_query', roomId: '2' },
-    { type: 'voice_ready', roomId: '2' },
-    { type: 'voice_left', roomId: '2' },
-    { type: 'voice_request', roomId: '2' },
-    { type: 'voice_accept', roomId: '2', targetUserId: 'cand' },
-    { type: 'voice_signal', roomId: '2', targetUserId: 'cand', signal: { type: 'offer' } },
     { type: 'laser_pointer', roomId: '2', x: 1, y: 2 }
 ];
 it.each(events)('$type stays inside the room', async (event) => {
@@ -145,18 +139,6 @@ it.each(events)('$type stays inside the room', async (event) => {
     await until(() => expect(c.got).toContainEqual(expect.objectContaining({ type: event.type, roomId: '2' })));
     await settle(o);
     expect(withoutPings(s)).toEqual([]);
-});
-
-it.each([
-    { type: 'voice_accept', roomId: '2', targetUserId: 'stranger' },
-    { type: 'voice_signal', roomId: '2', targetUserId: 'stranger', signal: {} }
-])('$type cannot be aimed at someone outside the room', async (event) => {
-    const o = await connect('owner'), s = await connect('stranger');
-    await join(o, '2'); await join(s, '1');
-    reset();
-    o.send(event);
-    await settle(o);
-    expect(s.got).toEqual([]);
 });
 
 it('only changes shapes in its own room', async () => {
@@ -224,34 +206,109 @@ it('every window of one person stays live', async () => {
     for (const c of [room, desk]) await until(() => expect(c.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
 });
 
-describe('voice with two windows', () => {
-    const left = { type: 'voice_left', roomId: '1', userId: 'owner' };
-    async function call() {
-        const talking = await connect('owner'), other = await connect('owner'), friend = await connect('friend');
-        for (const c of [talking, other, friend]) await join(c, '1');
+describe('who is in the video call', () => {
+    const presence = (inCall: boolean, roomId: string | number = '1') => ({ type: 'call_presence', roomId, inCall });
+    const lists = (c: Client) => c.got.filter(m => m.type === 'call_people').map(m => m.people.map((p: any) => p.userId));
+    const owner = { userId: 'owner', name: 'owner' }, friend = { userId: 'friend', name: 'friend' };
+    async function inside(...names: string[]) {
+        const all = [];
+        for (const name of names) { const c = await connect(name); await join(c, '1'); all.push(c); }
         reset();
-        talking.send({ type: 'voice_ready', roomId: '1' });
-        await until(() => expect(friend.got).toContainEqual(expect.objectContaining({ type: 'voice_ready' })));
-        return { talking, other, friend };
+        return all as [Client, Client, Client];
     }
 
-    it('signals go to the window in the call, and no window hears itself', async () => {
-        const { talking, other, friend } = await call();
-        friend.send({ type: 'voice_signal', roomId: '1', targetUserId: 'owner', signal: { type: 'offer' } });
-        await until(() => expect(talking.got).toContainEqual(expect.objectContaining({ type: 'voice_signal' })));
-        await settle(other);
-        expect(withoutPings(other)).toEqual([]);
+    it('tells everyone in the room, each with their own room key, and the sender once', async () => {
+        const [a, b] = await inside('owner', 'friend');
+        const named = await connect('third');
+        await join(named, 'open');
+        a.send(presence(true));
+        await until(() => expect(withoutPings(b)).toEqual([{ type: 'call_people', roomId: '1', people: [owner] }]));
+        await until(() => expect(named.got).toContainEqual({ type: 'call_people', roomId: 'open', people: [owner] }));
+        b.send(presence(true));
+        await until(() => expect(lists(a)).toEqual([['owner'], ['owner', 'friend']]));
+        expect(a.got.at(-1)).toEqual({ type: 'call_people', roomId: '1', people: [owner, friend] });
+        a.send(presence(false));
+        await until(() => expect(lists(b).at(-1)).toEqual(['friend']));
+        await settle(a);
+        expect(lists(a)).toEqual([['owner'], ['owner', 'friend'], ['friend']]);
     });
 
-    it('closing the other window does not end the call, closing this one does', async () => {
-        const { talking, other, friend } = await call();
-        other.ws.close();
-        await pause(100);
-        await settle(friend);
-        expect(friend.got).not.toContainEqual(left);
-        talking.ws.close();
-        await until(() => expect(friend.got).toContainEqual(left));
+    it('always answers the sender, and bothers nobody when nothing changed', async () => {
+        const [a, b] = await inside('owner', 'friend');
+        a.send(presence(true));
+        await until(() => expect(lists(b)).toHaveLength(1));
+        b.send(presence(false)); // how a page that just opened asks
+        await until(() => expect(lists(b)).toEqual([['owner'], ['owner']]));
+        a.send(presence(true));
+        await until(() => expect(lists(a)).toEqual([['owner'], ['owner']]));
+        await settle(a);
+        expect(lists(b)).toHaveLength(2);
     });
+
+    it('counts one person with two windows once, until the last one leaves', async () => {
+        const [first, second, other] = await inside('owner', 'owner', 'friend');
+        first.send(presence(true));
+        await until(() => expect(lists(other)).toEqual([['owner']]));
+        second.send(presence(true));
+        await until(() => expect(lists(second)).toEqual([['owner'], ['owner']]));
+        first.ws.close();
+        await pause(100);
+        await settle(other);
+        expect(lists(other)).toEqual([['owner']]);
+        second.ws.close();
+        await until(() => expect(lists(other)).toEqual([['owner'], []]));
+    });
+
+    it('ends when someone leaves the room, and does not come back by joining again', async () => {
+        const [a, b] = await inside('owner', 'friend');
+        b.send(presence(true));
+        await until(() => expect(lists(a)).toEqual([['friend']]));
+        b.send({ type: 'leave_room', roomId: '1' });
+        await until(() => expect(lists(a)).toEqual([['friend'], []]));
+        await join(b, '1');
+        a.send(presence(false));
+        await until(() => expect(lists(a)).toEqual([['friend'], [], []]));
+    });
+
+    it('ends when someone is removed', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        c.send(presence(true, '2'));
+        await until(() => expect(lists(o)).toEqual([['cand']]));
+        rooms[1]!.members = [];
+        o.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+        await until(() => expect(lists(o)).toEqual([['cand'], []]));
+        reset();
+        c.send(presence(true, '2'));
+        await settle(c);
+        expect(lists(o).concat(lists(c))).toEqual([]);
+    });
+
+    it('stays inside the room', async () => {
+        const [stranger] = await inside('stranger');
+        const o = await connect('owner');
+        await join(o, '2');
+        stranger.send(presence(true, '2'));
+        await settle(stranger);
+        expect(lists(o).concat(lists(stranger))).toEqual([]);
+        o.send(presence(true, '2'));
+        await until(() => expect(lists(o)).toEqual([['owner']]));
+        stranger.send(presence(false));
+        await until(() => expect(lists(stranger)).toEqual([[]]));
+    });
+});
+
+it('ignores the old voice messages of a browser that was not reloaded, and keeps it connected', async () => {
+    const old = await connect('owner'), other = await connect('friend');
+    await join(old, '1'); await join(other, '1');
+    reset();
+    for (const type of ['voice_query', 'voice_ready', 'voice_request', 'voice_left']) old.send({ type, roomId: '1' });
+    old.send({ type: 'voice_accept', roomId: '1', targetUserId: 'friend' });
+    old.send({ type: 'voice_signal', roomId: '1', targetUserId: 'friend', signal: { type: 'offer' } });
+    old.send(draw('1'));
+    await until(() => expect(other.got).toEqual([expect.objectContaining({ type: 'chat' })]));
+    expect(withoutPings(old).map(m => m.type)).toEqual(['chat']);
+    expect(old.ws.readyState).toBe(WebSocket.OPEN);
 });
 
 it('removing someone closes the room in all their windows', async () => {
