@@ -103,3 +103,44 @@ it('public lookup survives a database error', async () => {
     db.room.findFirst.mockResolvedValue({ id: 1, slug: 'x' });
     expect((await call('', '/room/x')).status).toBe(200);
 });
+
+it('hands out the whole board one page at a time', async () => {
+    const page = Array.from({ length: 1000 }, (_, i) => ({ id: i + 1, message: 'm' }));
+    db.chat.findMany.mockResolvedValueOnce(page).mockResolvedValueOnce([{ id: 1001, message: 'new' }]);
+
+    expect((await call('u', '/chats/1')).body.nextCursor).toBe(1000);
+    const second = await call('u', '/chats/1?after=1000');
+    expect(second.body).toEqual({ messages: [{ id: 1001, message: 'new' }], nextCursor: null });
+    expect(db.chat.findMany.mock.calls[1]![0].where).toEqual({ roomId: 1, id: { gt: 1000 } });
+});
+
+it('does not report a failed page as the end of the board', async () => {
+    db.chat.findMany.mockRejectedValueOnce(new Error('db down'));
+    expect((await call('u', '/chats/1')).status).toBe(500);
+    for (const after of ['x', '-1', '1.5', '99999999999']) {
+        expect((await call('u', `/chats/1?after=${after}`)).status).toBe(400);
+    }
+});
+
+it('puts class diagrams and arrows on slides', async () => {
+    const res = await fetch(base + '/generate-ppt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slides: [{ width: 800, height: 450, bgColor: '#ffffff', elements: [
+            { type: 'rect', x: 10, y: 10, width: 180, height: 80, color: 'black' },
+            { type: 'label', text: 'ParkingLot', x: 18, y: 15, width: 164, height: 18, fontSize: 13, bold: true, italic: false, align: 'center', color: 'black' },
+            { type: 'path', points: [{ x: 190, y: 50 }, { x: 300, y: 50 }], closed: false, fill: 'none', dashed: true, color: 'black' },
+            { type: 'path', points: [{ x: 320, y: 50 }, { x: 300, y: 43 }, { x: 300, y: 57 }], closed: true, fill: 'background', dashed: false, color: 'black' },
+            { type: 'arrow', startX: 100, startY: 200, endX: 50, endY: 150, color: '#ef4444' }
+        ] }] })
+    });
+    expect(res.status).toBe(200);
+    // Files in the .pptx are stored uncompressed, so the slide can be read directly
+    const slide = Buffer.from(await res.arrayBuffer()).toString('utf8');
+    expect(slide).toContain('ParkingLot');
+    expect(slide.match(/<a:custGeom>/g)).toHaveLength(2);
+    expect(slide.match(/<a:close \/>/g)).toHaveLength(1);
+    expect(slide).toContain('prstDash val="dash"');
+    expect(slide).toContain('tailEnd type="triangle"');
+    expect(slide).not.toContain('NaN');
+});

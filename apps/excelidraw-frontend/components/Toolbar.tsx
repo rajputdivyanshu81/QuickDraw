@@ -1,7 +1,7 @@
-import { Pencil, Square, Circle, Eraser, Type, MousePointer2, Share2, Check, Download, Image as ImageIcon, FileText, Minus, Hand, Zap, ArrowRight, MessageSquare, Scissors } from "lucide-react";
+import { Pencil, Square, Circle, Eraser, Type, MousePointer2, Share2, Check, Download, Image as ImageIcon, FileText, Minus, Hand, Zap, ArrowRight, MessageSquare, Scissors, TableProperties, Workflow } from "lucide-react";
 import { useState } from "react";
 
-export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "lasso-copy";
+export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "lasso-copy" | "class" | "connector";
 
 export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, onDownload, onImageUpload, onResetView, zoom, vertical = false, pptOpen = false, onPptToggle, chatOpen = false, onChatToggle }: { 
     selectedTool: Tool, 
@@ -51,7 +51,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
 
     const containerClasses = vertical
         ? "fixed right-4 top-1/2 transform -translate-y-1/2 bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl p-3 flex flex-col items-center gap-3 border border-gray-200 z-50 h-auto max-h-[80vh] overflow-y-auto no-scrollbar"
-        : `fixed bottom-6 md:bottom-auto md:top-4 left-1/2 transform -translate-x-1/2 bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl md:rounded-full px-2 py-1.5 md:px-3 md:py-2 flex items-center gap-1.5 md:gap-4 border border-gray-200 z-50 w-[95vw] md:w-auto max-w-full no-scrollbar ${downloadOpen ? 'overflow-visible' : 'overflow-x-auto'}`;
+        : `fixed bottom-6 md:bottom-auto md:top-4 left-1/2 md:left-[72px] md:right-4 md:mx-auto transform -translate-x-1/2 md:translate-x-0 bg-white/90 backdrop-blur-sm shadow-xl rounded-2xl md:rounded-full px-2 py-1.5 md:px-3 md:py-2 flex items-center gap-1.5 md:gap-4 border border-gray-200 z-50 w-[95vw] md:w-fit max-w-full md:max-w-[calc(100vw-88px)] no-scrollbar ${downloadOpen ? 'overflow-visible' : 'overflow-x-auto'}`;
 
     const toolsWrapperClasses = vertical
         ? "flex flex-col gap-1.5 border-b border-gray-200 pb-3 shrink-0"
@@ -125,6 +125,20 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                     <Circle className="w-4 h-4 md:w-5 md:h-5" />
                 </button>
                 <button 
+                    onClick={() => onSelect("class")}
+                    className={`p-1.5 md:p-2 rounded-xl md:rounded-full hover:bg-gray-100 transition-colors ${selectedTool === "class" ? "bg-indigo-100 text-indigo-600" : "text-gray-600"}`}
+                    title="Class Box"
+                >
+                    <TableProperties className="w-4 h-4 md:w-5 md:h-5" />
+                </button>
+                <button 
+                    onClick={() => onSelect("connector")}
+                    className={`p-1.5 md:p-2 rounded-xl md:rounded-full hover:bg-gray-100 transition-colors ${selectedTool === "connector" ? "bg-indigo-100 text-indigo-600" : "text-gray-600"}`}
+                    title="Connect Classes"
+                >
+                    <Workflow className="w-4 h-4 md:w-5 md:h-5" />
+                </button>
+                <button 
                     onClick={() => onSelect("text")}
                     className={`p-1.5 md:p-2 rounded-xl md:rounded-full hover:bg-gray-100 transition-colors ${selectedTool === "text" ? "bg-indigo-100 text-indigo-600" : "text-gray-600"}`}
                     title="Text (T)"
@@ -177,7 +191,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                     className="flex items-center justify-center p-1.5 md:px-3 md:py-1.5 rounded-xl md:rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs md:text-sm font-medium transition-colors shadow-sm"
                     title="Reset View (Esc)"
                 >
-                    <span className={vertical ? "hidden" : "hidden lg:inline mr-1"}>Reset View</span>
+                    <span className={vertical ? "hidden" : "hidden 2xl:inline mr-1"}>Reset View</span>
                     <Hand className="w-4 h-4" />
                 </button>
 
@@ -191,7 +205,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                     ) : (
                         <Share2 className="w-4 h-4" />
                     )}
-                    <span className={vertical ? "hidden" : "hidden lg:inline ml-1"}>{copied ? "Copied!" : "Share"}</span>
+                    <span className={vertical ? "hidden" : "hidden 2xl:inline ml-1"}>{copied ? "Copied!" : "Share"}</span>
                 </button>
 
                 <button 
@@ -209,7 +223,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                     title="Upload Image"
                 >
                     <ImageIcon className="w-4 h-4" />
-                    <span className={vertical ? "hidden" : "hidden lg:inline ml-1"}>Image</span>
+                    <span className={vertical ? "hidden" : "hidden 2xl:inline ml-1"}>Image</span>
                 </button>
 
                 <div className="relative shrink-0">
@@ -219,7 +233,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                         title="Export Canvas"
                     >
                         <Download className="w-4 h-4" />
-                        <span className={vertical ? "hidden" : "hidden lg:inline ml-1"}>Download</span>
+                        <span className={vertical ? "hidden" : "hidden 2xl:inline ml-1"}>Download</span>
                     </button>
 
                     {downloadOpen && (
@@ -257,7 +271,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                             title="Toggle PPT Slides"
                         >
                             <FileText className="w-4 h-4" />
-                            <span className="hidden lg:inline ml-1">PPT</span>
+                            <span className="hidden 2xl:inline ml-1">PPT</span>
                         </button>
 
                         <button 
@@ -270,7 +284,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                             title="Toggle Room Chat"
                         >
                             <MessageSquare className="w-4 h-4" />
-                            <span className="hidden lg:inline ml-1">Chat</span>
+                            <span className="hidden 2xl:inline ml-1">Chat</span>
                         </button>
                     </>
                 )}
