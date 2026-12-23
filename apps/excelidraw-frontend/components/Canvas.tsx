@@ -1,6 +1,6 @@
 "use client";
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo} from "react";
-import { initDraw, type UmlTarget } from "@/draw";
+import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
 import type { ClassKind, Relation } from "@/draw/uml";
 import { Toolbar, Tool } from "./Toolbar";
 import { Sidebar } from "./Sidebar";
@@ -14,6 +14,7 @@ import { VoiceChat } from "./VoiceChat";
 import { DocumentEditor } from "./DocumentEditor";
 import { Timer } from "./Timer";
 import { VoiceInterviewer } from "./VoiceInterviewer";
+import { MARGIN as SEQUENCE_EDITOR_GAP, MAX_HEIGHT as SEQUENCE_EDITOR_HEIGHT, SequenceEditor } from "./SequenceEditor";
 import { UmlEditor } from "./UmlEditor";
 import { UmlOptions } from "./UmlOptions";
 import dynamic from "next/dynamic";
@@ -143,6 +144,12 @@ export function Canvas({
     const [relation, setRelation] = useState<Relation>("association");
     const [umlTarget, setUmlTarget] = useState<UmlTarget | null>(null);
     const closeUmlEditor = useCallback(() => setUmlTarget(null), []);
+    const [sequenceTarget, setSequenceTarget] = useState<SequenceTarget | null>(null);
+    // The classes on the board when the editor opened, offered while typing
+    const boardClasses = useMemo(
+        () => sequenceTarget ? drawerRef.current?.shapes().filter((s) => s.type === "class") ?? [] : [],
+        [sequenceTarget]
+    );
 
     const { getToken } = useAuth();
     const getTokenRef = useRef(getToken);
@@ -281,7 +288,10 @@ export function Canvas({
     lockedRef.current = locked;
     useEffect(() => {
         drawerRef.current?.setReadOnly(locked);
-        if (locked) setUmlTarget(null);
+        if (locked) {
+            setUmlTarget(null);
+            setSequenceTarget(null);
+        }
     }, [locked]);
 
     const [pptOpen, setPptOpen] = useState(false);
@@ -359,7 +369,9 @@ export function Canvas({
                     backgroundColor,
                     handleCapture, // Pass capture callback
                     // A double click asks twice. The second must not reset what was typed.
-                    (target) => setUmlTarget(prev => prev?.shape.id === target.shape.id ? prev : target),
+                    (target) => "clientX" in target
+                        ? setUmlTarget(prev => prev?.shape.id === target.shape.id ? prev : target)
+                        : setSequenceTarget(prev => prev?.shape.id === target.shape.id ? prev : target),
                     {
                         getToken: () => getTokenRef.current(),
                         onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
@@ -429,6 +441,15 @@ export function Canvas({
         const board = canvasRef.current?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
         return { left: board.left + 8, top: board.top + 8, right: board.right - (viewMode === "both" ? 128 : 8), bottom: board.bottom - 88 };
     };
+
+    const keepSequenceVisible = (id: string) => {
+        const area = boardArea();
+        drawerRef.current?.showAbove(id, area.bottom - SEQUENCE_EDITOR_GAP - Math.min(SEQUENCE_EDITOR_HEIGHT, (area.bottom - area.top) * 0.4));
+    };
+    useEffect(() => {
+        if (sequenceTarget) keepSequenceVisible(sequenceTarget.shape.id);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sequenceTarget]);
 
     return (
         <div
@@ -710,6 +731,28 @@ export function Canvas({
                             onSave={(id, content) => drawerRef.current?.updateUml(id, content) ?? false}
                             onDelete={(id) => drawerRef.current?.deleteShape(id)}
                             onClose={closeUmlEditor}
+                        />
+                    )}
+
+                    {sequenceTarget && (
+                        <SequenceEditor
+                            key={sequenceTarget.shape.id}
+                            shape={sequenceTarget.shape}
+                            classes={boardClasses}
+                            area={boardArea()}
+                            onChange={(id, content) => {
+                                const saved = drawerRef.current?.updateSequence(id, content) ?? false;
+                                keepSequenceVisible(id);
+                                return saved;
+                            }}
+                            onDelete={(id) => drawerRef.current?.deleteShape(id)}
+                            onClose={() => {
+                                const shape = drawerRef.current?.shapes().find((s) => s.id === sequenceTarget.shape.id);
+                                // Opened by mistake, so leave nothing behind
+                                if (shape?.type === "sequence" && !shape.text.trim() && !shape.title.trim()) drawerRef.current?.deleteShape(shape.id);
+                                setSequenceTarget(null);
+                                setSelectedTool("select");
+                            }}
                         />
                     )}
 

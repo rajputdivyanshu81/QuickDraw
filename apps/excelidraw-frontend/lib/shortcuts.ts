@@ -18,6 +18,7 @@ export const TOOL_KEYS: Partial<Record<Tool, { key: string; label: string }>> = 
     circle: { key: "C", label: "Circle" },
     class: { key: "U", label: "Class box" },
     connector: { key: "K", label: "Connect classes" },
+    sequence: { key: "S", label: "Sequence diagram" },
     text: { key: "T", label: "Text" },
     eraser: { key: "E", label: "Eraser" },
 };

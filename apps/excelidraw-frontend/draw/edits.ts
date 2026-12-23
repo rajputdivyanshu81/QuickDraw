@@ -26,8 +26,9 @@ export function changedFields<T extends object>(before: object, after: T): Parti
 
 /** Someone else's version of a shape this user is dragging: their content, our position. */
 export function mergeWhileDragging(ours: Shape, theirs: Shape): Shape {
-    if (ours.type !== "class" || theirs.type !== "class") return ours;
-    return { ...theirs, x: ours.x, y: ours.y, width: ours.width };
+    if (ours.type === "class" && theirs.type === "class") return { ...theirs, x: ours.x, y: ours.y, width: ours.width };
+    if (ours.type === "sequence" && theirs.type === "sequence") return { ...theirs, x: ours.x, y: ours.y };
+    return ours;
 }
 
 /** Deletes shapes together with the connectors attached to them. Connectors go first. */
@@ -75,9 +76,19 @@ function withAttached(shapes: Shape[], edit: Edit): Edit {
 export class History {
     private undoStack: Edit[] = [];
     private redoStack: Edit[] = [];
+    private openGroup: string | undefined;
 
-    record(edit: Edit) {
+    /** Edits in a row with the same `group`, such as typing in one diagram, become one undo step. */
+    record(edit: Edit, group?: string) {
         if (edit.length === 0) return;
+        const last = this.undoStack.at(-1);
+        const continues = group !== undefined && group === this.openGroup && last?.length === 1 && edit.length === 1;
+        this.openGroup = group;
+        if (continues) {
+            last[0]!.after = edit[0]!.after && cloneShape(edit[0]!.after);
+            this.redoStack.length = 0;
+            return;
+        }
         this.undoStack.push(edit.map(({ before, after }) => ({
             before: before && cloneShape(before),
             after: after && cloneShape(after)
@@ -86,6 +97,7 @@ export class History {
     }
 
     undo(shapes: Shape[]): OutgoingMessage[] {
+        this.openGroup = undefined;
         const edit = this.undoStack.pop();
         if (!edit) return [];
         const backwards = withAttached(shapes, reverse(edit));
@@ -94,6 +106,7 @@ export class History {
     }
 
     redo(shapes: Shape[]): OutgoingMessage[] {
+        this.openGroup = undefined;
         const edit = this.redoStack.pop();
         if (!edit) return [];
         const forwards = withAttached(shapes, edit);

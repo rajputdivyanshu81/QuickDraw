@@ -1,4 +1,5 @@
 import type { ClassShape, ConnectorShape } from "./uml";
+import { MAX_SEQUENCE_CHARS, MAX_SEQUENCE_TITLE, type SequenceShape } from "./sequence";
 import { CLASS_KINDS, DEFAULT_CLASS_WIDTH, MAX_LABEL_LENGTH, MAX_LINE_LENGTH, MAX_MEMBERS, MAX_NAME_LENGTH, RELATIONS, clampClassWidth } from "./uml";
 
 export type Point = { x: number; y: number };
@@ -42,7 +43,7 @@ export type Shape = ({
     y: number;
     width: number;
     height: number;
-} | ClassShape | ConnectorShape) & { id: string; color?: string };
+} | ClassShape | ConnectorShape | SequenceShape) & { id: string; color?: string };
 
 /** The server only accepts ids matching ^[A-Za-z0-9-]{1,64}$. */
 export function newShapeId(): string {
@@ -91,6 +92,7 @@ const NUMBER_FIELDS: Record<string, string[]> = {
     arrow: ["startX", "startY", "endX", "endY"],
     text: ["x", "y"],
     class: ["x", "y"],
+    sequence: ["x", "y"],
     pencil: [],
     connector: []
 };
@@ -135,6 +137,11 @@ export function parseShape(raw: unknown, fallbackId?: string): Shape | null {
             result.width = clampClassWidth(isNumber(shape.width) ? shape.width : DEFAULT_CLASS_WIDTH);
             break;
         }
+        case "sequence":
+            if (typeof shape.title !== "string" || typeof shape.text !== "string") return null;
+            result.title = shape.title.slice(0, MAX_SEQUENCE_TITLE);
+            result.text = shape.text.slice(0, MAX_SEQUENCE_CHARS);
+            break;
         case "connector":
             if (typeof shape.fromId !== "string" || typeof shape.toId !== "string") return null;
             if (!RELATIONS.some(r => r.relation === shape.relation)) return null;

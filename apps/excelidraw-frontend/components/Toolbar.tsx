@@ -1,7 +1,7 @@
-import { Pencil, Square, Circle, Eraser, Type, MousePointer2, Share2, Check, Download, Image as ImageIcon, FileText, Minus, Hand, Zap, ArrowRight, MessageSquare, Scissors, TableProperties, Workflow, Maximize, Keyboard } from "lucide-react";
+import { Pencil, Square, Circle, Eraser, Type, MousePointer2, Share2, Check, Download, Image as ImageIcon, FileText, Minus, Hand, Zap, ArrowRight, MessageSquare, Scissors, TableProperties, Workflow, Maximize, Keyboard, ArrowRightLeft } from "lucide-react";
 import { useState } from "react";
 
-export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "lasso-copy" | "class" | "connector";
+export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "lasso-copy" | "class" | "connector" | "sequence";
 
 export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, onDownload, onImageUpload, onResetView, onFit, onHelp, zoom, vertical = false, pptOpen = false, onPptToggle, chatOpen = false, onChatToggle }: { 
     selectedTool: Tool, 
@@ -139,6 +139,13 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                     title="Connect Classes (K)"
                 >
                     <Workflow className="w-4 h-4 md:w-5 md:h-5" />
+                </button>
+                <button 
+                    onClick={() => onSelect("sequence")}
+                    className={`p-1.5 md:p-2 rounded-xl md:rounded-full hover:bg-gray-100 transition-colors ${selectedTool === "sequence" ? "bg-indigo-100 text-indigo-600" : "text-gray-600"}`}
+                    title="Sequence Diagram (S)"
+                >
+                    <ArrowRightLeft className="w-4 h-4 md:w-5 md:h-5" />
                 </button>
                 <button 
                     onClick={() => onSelect("text")}

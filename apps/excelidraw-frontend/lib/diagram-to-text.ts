@@ -1,4 +1,5 @@
 import type { Shape } from "../draw/shapes";
+import { sequenceToText } from "../draw/sequence";
 import type { Relation } from "../draw/uml";
 
 const PHRASES: Record<Relation, string> = {
@@ -13,8 +14,13 @@ const PHRASES: Record<Relation, string> = {
 // Names come from the board, so keep each on one line
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** Describes the class diagram on a board in a few lines, for the AI interviewer. Empty if there is none. */
+/** Describes the class and sequence diagrams on a board, for the AI interviewer. Empty if there are none. */
 export function diagramToText(shapes: Shape[]): string {
+    const flows = shapes.flatMap((shape) => (shape.type === "sequence" && sequenceToText(shape)) || []);
+    return [classesToText(shapes), ...flows].filter(Boolean).join("\n\n");
+}
+
+function classesToText(shapes: Shape[]): string {
     const names = new Map<string, string>();
     const classes: string[] = [];
     for (const shape of shapes) {

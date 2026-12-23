@@ -8,6 +8,8 @@ import {
 } from "./uml";
 import { drawClass, drawConnector } from "./uml-render";
 import { umlSlideElements } from "./uml-slides";
+import { sequenceBox } from "./sequence";
+import { drawSequence } from "./sequence-render";
 import type { ReconnectedDetail } from "@/lib/room-socket";
 import { isTyping } from "@/lib/shortcuts";
 
@@ -18,11 +20,12 @@ interface BoardOptions {
     onShapes?: (shapes: Shape[]) => void;
 }
 
-export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "marquee-copy" | "lasso-copy" | "class" | "connector";
+export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "marquee-copy" | "lasso-copy" | "class" | "connector" | "sequence";
 
 export type UmlShape = Extract<Shape, { type: "class" | "connector" }>;
 /** A class box or connector the user asked to edit, and where on the screen they did it. */
 export type UmlTarget = { shape: UmlShape; clientX: number; clientY: number };
+export type SequenceTarget = { shape: Extract<Shape, { type: "sequence" }> };
 
 type LaserPointerData = {
     points: { x: number, y: number, timestamp: number }[],
@@ -34,7 +37,7 @@ const isTextShape = (shape: Shape): shape is Extract<Shape, { type: "text" }> =>
     return shape.type === "text";
 };
 
-export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = "#ffffff", onCapture?: (captureData: any) => void, onEditUml?: (target: UmlTarget) => void, { getToken, onShapes }: BoardOptions = {}) {
+export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = "#ffffff", onCapture?: (captureData: any) => void, onEdit?: (target: UmlTarget | SequenceTarget) => void, { getToken, onShapes }: BoardOptions = {}) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -214,9 +217,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     const shapeById = (id: string) => existingShapes.find(s => s.id === id);
 
     /** Makes a change on this board, tells the room, and keeps it as one undo step. */
-    const commit = (edit: Edit) => {
+    const commit = (edit: Edit, group?: string) => {
         if (readOnly) return;
-        history.record(edit);
+        history.record(edit, group);
         applyEdit(existingShapes, edit).forEach(send);
         syncSelection();
         redraw();
@@ -257,16 +260,18 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         // Do not pull a shape out of the user's hand. Letting go sends their version.
         const held = [startDragShape, ...(startDragShapes ?? [])].find(s => s?.id === updated.id);
         const moved = held && JSON.stringify(held) !== JSON.stringify(existingShapes[index]);
-        if (moved && updated.type !== "class") return;
+        if (moved && updated.type !== "class" && updated.type !== "sequence") return;
         existingShapes[index] = moved ? mergeWhileDragging(existingShapes[index], updated) : updated;
         if (startDragShape?.id === updated.id) startDragShape = cloneShape(updated);
         if (startDragShapes) startDragShapes = startDragShapes.map(s => s.id === updated.id ? cloneShape(updated) : s);
         syncSelection();
     };
 
-    const openUmlEditor = (shape: Shape, clientX: number, clientY: number) => {
+    const openEditor = (shape: Shape, clientX: number, clientY: number) => {
         if (shape.type === "class" || shape.type === "connector") {
-            onEditUml?.({ shape: cloneShape(shape), clientX, clientY });
+            onEdit?.({ shape: cloneShape(shape), clientX, clientY });
+        } else if (shape.type === "sequence") {
+            onEdit?.({ shape: cloneShape(shape) });
         }
     };
 
@@ -429,7 +434,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                     if (selectedShape.type === "circle") {
                         dragOffsetX = worldPos.x - selectedShape.centerX;
                         dragOffsetY = worldPos.y - selectedShape.centerY;
-                    } else if (selectedShape.type === "text") {
+                    } else if (selectedShape.type === "text" || selectedShape.type === "sequence") {
                         dragOffsetX = worldPos.x - selectedShape.x;
                         dragOffsetY = worldPos.y - selectedShape.y;
                     } else if (selectedShape.type === "pencil") {
@@ -555,7 +560,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         if (shape && shape.type === "text") {
             showTextInput(e.clientX, e.clientY, worldPos, shape);
         } else if (shape && (selectedTool === "select" || selectedTool === "class" || selectedTool === "connector")) {
-            openUmlEditor(shape, e.clientX, e.clientY);
+            openEditor(shape, e.clientX, e.clientY);
         }
     };
 
@@ -598,9 +603,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                     const elements = [];
                     const connectorPaths = layoutConnectors(existingShapes);
                     for (const shape of existingShapes) {
-                        if (shape.type === "class" || shape.type === "connector") {
+                        if (shape.type === "class" || shape.type === "connector" || shape.type === "sequence") {
                             const path = connectorPaths.get(shape.id);
-                            const box = shape.type === "class" ? classBox(shape) : path?.bounds;
+                            const box = getShapeBoundingBox(shape, ctx, connectorPaths);
                             if (box && box.x <= x + width && box.x + box.width >= x && box.y <= y + height && box.y + box.height >= y) {
                                 elements.push(...umlSlideElements(shape, path, { x, y }));
                             }
@@ -688,7 +693,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         } else if (selectedTool === "class") {
             const pressed = classAt(existingShapes, { x: startX, y: startY });
             if (pressed && Math.abs(width) < MIN_CLASS_WIDTH) {
-                openUmlEditor(pressed, e.clientX, e.clientY);
+                openEditor(pressed, e.clientX, e.clientY);
             } else {
                 shape = { ...draftClass(worldPos), id: newShapeId(), color: selectedColor };
             }
@@ -699,14 +704,18 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                 shape = { type: "connector", id: newShapeId(), fromId: from.id, toId: to.id, relation, color: selectedColor };
             } else if (!from && Math.hypot(width, height) < 5) {
                 const pressed = findShapeAt(worldPos.x, worldPos.y, existingShapes, ctx);
-                if (pressed) openUmlEditor(pressed, e.clientX, e.clientY);
+                if (pressed) openEditor(pressed, e.clientX, e.clientY);
             }
             connectFromId = null;
+        } else if (selectedTool === "sequence") {
+            const pressed = findShapeAt(worldPos.x, worldPos.y, existingShapes, ctx);
+            if (pressed?.type === "sequence") openEditor(pressed, e.clientX, e.clientY);
+            else shape = { type: "sequence", id: newShapeId(), title: "", text: "", x: worldPos.x, y: worldPos.y, color: selectedColor };
         }
 
         if (shape) {
             commit([{ after: shape }]);
-            if (shape.type === "class") openUmlEditor(shape, e.clientX, e.clientY);
+            if (shape.type === "class" || shape.type === "sequence") openEditor(shape, e.clientX, e.clientY);
         } else {
             redraw(); // clears any preview
         }
@@ -848,7 +857,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                 if (selectedShape.type === "circle") {
                     selectedShape.centerX = worldPos.x - dragOffsetX;
                     selectedShape.centerY = worldPos.y - dragOffsetY;
-                } else if (selectedShape.type === "text") {
+                } else if (selectedShape.type === "text" || selectedShape.type === "sequence") {
                     selectedShape.x = worldPos.x - dragOffsetX;
                     selectedShape.y = worldPos.y - dragOffsetY;
                 } else if (selectedShape.type === "pencil") {
@@ -1049,7 +1058,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             button: 0
         } as any);
 
-        if (selectedTool === "class" || selectedTool === "connector") {
+        if (selectedTool === "class" || selectedTool === "connector" || selectedTool === "sequence") {
             // Browsers follow a tap with mouse events, which would add a second box
             e.preventDefault();
         } else if (selectedTool === "select" && !readOnly) {
@@ -1060,7 +1069,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                 ? findShapeAt(point.x, point.y, existingShapes, ctx) : null;
             if (tapped && tapped.id === lastTap.id && Date.now() - lastTap.time < 400) {
                 e.preventDefault();
-                openUmlEditor(tapped, lastMouseX, lastMouseY);
+                openEditor(tapped, lastMouseX, lastMouseY);
                 lastTap = { id: "", time: 0 };
             } else {
                 lastTap = { id: tapped?.id ?? "", time: Date.now() };
@@ -1160,6 +1169,28 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         return true;
     };
 
+    /** Saves what was typed so far. All the typing in one session is one undo step. */
+    const updateSequence = (id: string, content: { title: string; text: string }): boolean => {
+        const current = shapeById(id);
+        if (readOnly || current?.type !== "sequence") return false;
+        if (current.title !== content.title || current.text !== content.text) commit([{ before: current, after: { ...current, ...content } }], `sequence:${id}`);
+        return true;
+    };
+
+    /** Moves the board so the end of a diagram shows above `clientY`, where an editor starts. */
+    const showAbove = (id: string, clientY: number) => {
+        const shape = shapeById(id);
+        if (shape?.type !== "sequence") return;
+        const box = sequenceBox(shape);
+        const limit = clientY - canvas.getBoundingClientRect().top - 12;
+        const bottom = (box.y + box.height) * camera.scale + camera.y;
+        if (bottom <= limit) return;
+        camera.y -= bottom - limit;
+        redraw();
+    };
+
+    const shapes = (): Shape[] => existingShapes.map(cloneShape);
+
     /** Deletes a shape and anything attached to it. */
     const deleteShape = (id: string) => commit(deletionOf(existingShapes, [id]));
 
@@ -1212,6 +1243,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         updateClassKind,
         updateRelation,
         updateUml,
+        updateSequence,
+        showAbove,
+        shapes,
         deleteShape,
         cleanup
     };
@@ -1240,8 +1274,8 @@ function getShapeCenter(shape: Shape): {x: number, y: number} {
         return { x: (shape.startX + shape.endX) / 2, y: (shape.startY + shape.endY) / 2 };
     } else if (shape.type === "text") {
         return { x: shape.x, y: shape.y };
-    } else if (shape.type === "class") {
-        const box = classBox(shape);
+    } else if (shape.type === "class" || shape.type === "sequence") {
+        const box = shape.type === "class" ? classBox(shape) : sequenceBox(shape);
         return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     } else if (shape.type === "pencil") {
         if (shape.points.length === 0) return {x: 0, y: 0};
@@ -1325,6 +1359,8 @@ function findShapeAt(x: number, y: number, existingShapes: Shape[], ctx: CanvasR
             }
         } else if (shape.type === "class") {
             if (boxContains(classBox(shape), { x, y })) return shape;
+        } else if (shape.type === "sequence") {
+            if (boxContains(sequenceBox(shape), { x, y })) return shape;
         } else if (shape.type === "connector") {
             const path = connectorPaths.get(shape.id);
             if (path && isOnConnector(path, { x, y })) return shape;
@@ -1343,6 +1379,7 @@ function getShapeBoundingBox(shape: Shape, ctx: CanvasRenderingContext2D, connec
         return { x, y, width, height };
     }
     if (shape.type === "class") return classBox(shape);
+    if (shape.type === "sequence") return sequenceBox(shape);
     if (shape.type === "connector") return connectorPaths?.get(shape.id)?.bounds ?? null;
     if (shape.type === "circle") {
         return {
@@ -1464,6 +1501,8 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
             }
         } else if (shape.type === "class") {
             drawClass(ctx, shape, backgroundColor);
+        } else if (shape.type === "sequence") {
+            drawSequence(ctx, shape, backgroundColor);
         } else if (shape.type === "connector") {
             const path = connectorPaths.get(shape.id);
             if (path) drawConnector(ctx, path, shape.color || "black", backgroundColor);

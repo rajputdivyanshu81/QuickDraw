@@ -1,5 +1,6 @@
 /** Turns UML shapes into the simple pieces the PowerPoint endpoint knows how to draw. */
 import type { Box, Point, Shape } from "./shapes";
+import { SEQUENCE_FONT_SIZE, SEQUENCE_TITLE_SIZE, layoutSequence, type TextBox } from "./sequence";
 import { BOX_PADDING, CHAR_WIDTH, FONT_SIZE, ROW_HEIGHT, layoutClass, type ConnectorPath } from "./uml";
 
 export type SlideElement =
@@ -30,6 +31,31 @@ export function umlSlideElements(shape: Shape, path: ConnectorPath | undefined, 
                 row.style === "member" ? "left" : "center",
                 { bold: row.style === "name", italic: row.italic, fontSize: row.style === "stereotype" ? FONT_SIZE - 2 : FONT_SIZE }
             ))
+        ];
+    }
+
+    if (shape.type === "sequence") {
+        const { title, heads, lifelines, steps, x, y, width, height } = layoutSequence(shape);
+        const style = { bold: false, italic: false, fontSize: SEQUENCE_FONT_SIZE };
+        const box = ({ width, height, ...at }: Box): SlideElement => ({ type: "rect", ...move(at), width, height, color });
+        const words = ({ text, x, y, width, height }: TextBox, align: "left" | "center" = "center", look = style) =>
+            label(text, { x, y, width, height }, align, look);
+        return [
+            box({ x, y, width, height }),
+            ...(title ? [words(title, "left", { ...style, bold: true, fontSize: SEQUENCE_TITLE_SIZE })] : []),
+            ...lifelines.map(l => line([{ x: l.x, y: l.top }, { x: l.x, y: l.bottom }])),
+            ...heads.flatMap(head => [box(head), words(head, "center", { ...style, bold: true })]),
+            ...steps.flatMap(({ arrow, reply, label: text, result }): SlideElement[] => {
+                const tip = arrow[arrow.length - 1];
+                const back = tip.x > arrow[arrow.length - 2].x ? -13 : 13;
+                const head = [{ x: tip.x + back, y: tip.y - 6 }, tip, { x: tip.x + back, y: tip.y + 6 }].map(move);
+                return [
+                    line(arrow, reply),
+                    { type: "path", points: head, closed: !reply, fill: reply ? "none" : "color", dashed: false, color },
+                    ...(text ? [words(text, arrow.length > 2 ? "left" : "center")] : []),
+                    ...(result ? [box(result), words(result)] : [])
+                ];
+            })
         ];
     }
 

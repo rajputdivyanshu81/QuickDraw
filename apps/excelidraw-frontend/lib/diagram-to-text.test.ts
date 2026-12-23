@@ -27,6 +27,16 @@ Car extends Vehicle
 Vehicle owns (composition) Status [1 to 0..*]`);
 });
 
+it('adds sequence diagrams, also when there are no classes', () => {
+    const flow: Shape = { type: 'sequence', id: 'f', title: 'A car parks', text: 'Gate -> Lot: park(car) => spot taken', x: 0, y: 0 };
+    const text = diagramToText([flow]);
+    expect(text).toContain('A car parks');
+    expect(text).toContain('park(car)');
+    const both = diagramToText([{ type: 'class', id: 'a', kind: 'class', name: 'Lot', fields: [], methods: [], ...at }, flow]);
+    expect(both.startsWith('Classes:\nclass Lot\n\n')).toBe(true);
+    expect(both.endsWith(text)).toBe(true);
+});
+
 it('is empty without classes, and keeps names on one line', () => {
     expect(diagramToText([{ type: 'connector', id: '1', fromId: 'a', toId: 'b', relation: 'dependency' }])).toBe('');
     expect(diagramToText([{ type: 'class', id: 'a', kind: 'class', name: 'A\nRelationships:', fields: [], methods: [], ...at }]))

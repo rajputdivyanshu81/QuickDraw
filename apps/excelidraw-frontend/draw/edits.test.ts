@@ -155,6 +155,56 @@ describe('loading', () => {
     });
 });
 
+describe('sequence diagrams', () => {
+    const flow = (text: string, x = 0): Shape => ({ type: 'sequence', id: 'f', title: '', text, x, y: 0 });
+    const type = (history: History, board: Shape[], text: string, group = 'sequence:f') => {
+        const edit: Edit = [{ before: board[0]!, after: flow(text) }];
+        history.record(edit, group);
+        applyEdit(board, edit);
+    };
+
+    it('makes one undo step of the typing in one diagram', () => {
+        const history = new History(), board = [flow('')];
+        for (const text of ['A', 'A ->', 'A -> B']) type(history, board, text);
+        history.undo(board);
+        expect(board).toEqual([flow('')]);
+        history.redo(board);
+        expect(board).toEqual([flow('A -> B')]);
+        // Typing after an undo or redo starts a new step
+        type(history, board, 'A -> B: go');
+        history.undo(board);
+        expect(board).toEqual([flow('A -> B')]);
+    });
+
+    it('does not swallow an edit made in between', () => {
+        const history = new History(), board = [flow('')];
+        type(history, board, 'A');
+        const move: Edit = [{ before: flow('A'), after: flow('A', 50) }];
+        history.record(move);
+        applyEdit(board, move);
+        type(history, board, 'B');
+        history.undo(board);
+        expect(board).toEqual([flow('A', 50)]);
+    });
+
+    it('keeps what someone types while another person drags it', () => {
+        expect(mergeWhileDragging(flow('old', 90), flow('new', 0))).toEqual(flow('new', 90));
+    });
+
+    it('checks saved diagrams and cuts long ones', () => {
+        expect(parseShape({ ...flow('x'), text: 5 })).toBeNull();
+        expect(parseShape({ ...flow('x'), x: 'left' })).toBeNull();
+        expect(parseShape(flow('x'.repeat(9000)))).toMatchObject({ text: 'x'.repeat(4000) });
+    });
+
+    it('goes onto slides as shapes, not a picture', () => {
+        const elements = umlSlideElements(flow('Gate -> Lot: park(car) => taken'), undefined, { x: 0, y: 0 });
+        const words = elements.flatMap(e => e.type === 'label' ? e.text : []);
+        expect(words).toEqual(expect.arrayContaining(['Gate', 'Lot', 'park(car)', 'taken']));
+        expect(elements.filter(e => e.type === 'path' && e.closed)).toHaveLength(1);
+    });
+});
+
 it('slides get positions relative to the captured area', () => {
     const shapes = board();
     const paths = layoutConnectors(shapes);
