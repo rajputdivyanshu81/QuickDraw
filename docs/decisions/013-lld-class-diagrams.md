@@ -19,4 +19,4 @@ LLD interviews need class boxes and relationships that stay connected when boxes
 - **Pros**: Lines cannot come loose, geometry and undo are tested without a browser, and long sessions load in full.
 - **Cons**: If someone adds a connector while another person deletes its box, an invisible connector row stays in the database. It comes back if the delete is undone.
 - Connectors are straight lines and are not drawn while their boxes overlap.
-- Two people editing the same box at once: the last save wins, as with every other shape.
+- Saving a box sends only the parts that were changed, so two people can edit its fields and its methods at once. If both change the same part, the last save wins.

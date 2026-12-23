@@ -16,6 +16,20 @@ function attachedConnectors(shapes: Shape[], ids: Set<string>): Shape[] {
     return shapes.filter(s => s.type === "connector" && !ids.has(s.id) && (ids.has(s.fromId) || ids.has(s.toId)));
 }
 
+/** The fields of `after` that differ, so saving does not undo what someone else changed meanwhile. */
+export function changedFields<T extends object>(before: object, after: T): Partial<T> {
+    const old = before as Record<string, unknown>;
+    return Object.fromEntries(
+        Object.entries(after).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(old[key]))
+    ) as Partial<T>;
+}
+
+/** Someone else's version of a shape this user is dragging: their content, our position. */
+export function mergeWhileDragging(ours: Shape, theirs: Shape): Shape {
+    if (ours.type !== "class" || theirs.type !== "class") return ours;
+    return { ...theirs, x: ours.x, y: ours.y, width: ours.width };
+}
+
 /** Deletes shapes together with the connectors attached to them. Connectors go first. */
 export function deletionOf(shapes: Shape[], ids: string[]): Edit {
     const wanted = new Set(ids);

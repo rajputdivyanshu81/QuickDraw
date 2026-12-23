@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cloneShape, newShapeId, parseShape, shapesFromRows, type Shape } from './shapes';
-import { History, applyEdit, copyShapes, deletionOf, mergeSaved, pasteShapes, type Edit } from './edits';
+import { History, applyEdit, changedFields, copyShapes, deletionOf, mergeSaved, mergeWhileDragging, pasteShapes, type Edit } from './edits';
 import { umlSlideElements } from './uml-slides';
 import { layoutConnectors } from './uml';
 
@@ -69,6 +69,21 @@ describe('undo', () => {
         expect(history.undo(shapes)).toEqual([]);
         expect(shapes).toEqual([]);
         expect(history.undo(shapes)).toEqual([]);
+    });
+});
+
+describe('two people at once', () => {
+    it('saves only what was changed, including a cleared label', () => {
+        const opened = box('A') as Extract<Shape, { type: 'class' }>;
+        expect(changedFields(opened, { kind: 'class', name: 'A', fields: ['f'], methods: ['m'] })).toEqual({ methods: ['m'] });
+        expect(changedFields(opened, { name: 'A', fields: ['f'] })).toEqual({});
+        const cleared = changedFields({ relation: 'dependency', fromLabel: '1' }, { relation: 'dependency', fromLabel: undefined, toLabel: undefined });
+        expect(Object.keys(cleared)).toEqual(['fromLabel']);
+    });
+
+    it('keeps their text and our position while dragging', () => {
+        const theirs = { ...box('A', 0), name: 'Renamed' } as Shape;
+        expect(mergeWhileDragging(box('A', 70), theirs)).toMatchObject({ name: 'Renamed', x: 70 });
     });
 });
 

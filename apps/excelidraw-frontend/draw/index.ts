@@ -1,7 +1,7 @@
 import axios from "axios";
 import { HTTP_BACKEND } from "@/config";
 import { cloneShape, moveShape, newShapeId, parseShape, shapesFromRows, type Shape } from "./shapes";
-import { History, applyEdit, copyShapes, deletionOf, mergeSaved, pasteShapes, type Edit, type OutgoingMessage } from "./edits";
+import { History, applyEdit, copyShapes, deletionOf, mergeSaved, mergeWhileDragging, pasteShapes, type Edit, type OutgoingMessage } from "./edits";
 import {
     CLASS_KINDS, DEFAULT_CLASS_WIDTH, MIN_CLASS_WIDTH, clampClassWidth, classAt, classBox, boxContains, edgeToEdge, isOnConnector, layoutConnectors, widthFor,
     type ClassContent, type ClassKind, type ClassShape, type ConnectorContent, type ConnectorShape, type Relation
@@ -252,8 +252,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         }
         // Do not pull a shape out of the user's hand. Letting go sends their version.
         const held = [startDragShape, ...(startDragShapes ?? [])].find(s => s?.id === updated.id);
-        if (held && JSON.stringify(held) !== JSON.stringify(existingShapes[index])) return;
-        existingShapes[index] = updated;
+        const moved = held && JSON.stringify(held) !== JSON.stringify(existingShapes[index]);
+        if (moved && updated.type !== "class") return;
+        existingShapes[index] = moved ? mergeWhileDragging(existingShapes[index], updated) : updated;
         if (startDragShape?.id === updated.id) startDragShape = cloneShape(updated);
         if (startDragShapes) startDragShapes = startDragShapes.map(s => s.id === updated.id ? cloneShape(updated) : s);
         syncSelection();
@@ -1115,8 +1116,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         redraw();
     };
 
-    /** Saves the editor's text. False when the shape is no longer on the board. */
-    const updateUml = (id: string, content: ClassContent | ConnectorContent): boolean => {
+    /** Saves the fields changed in the editor. False when the shape is no longer on the board. */
+    const updateUml = (id: string, content: Partial<ClassContent> | Partial<ConnectorContent>): boolean => {
         const current = shapeById(id);
         if (current?.type !== "class" && current?.type !== "connector") return false;
         const after = { ...current, ...content } as UmlShape;

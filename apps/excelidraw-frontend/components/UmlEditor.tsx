@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { UmlTarget } from "@/draw";
+import { changedFields } from "@/draw/edits";
 import {
     CLASS_KINDS, MAX_LABEL_LENGTH, MAX_LINE_LENGTH, MAX_MEMBERS, MAX_NAME_LENGTH, RELATIONS,
     type ClassContent, type ClassKind, type ConnectorContent, type Relation
@@ -18,8 +19,8 @@ const labelClasses = "block text-xs font-medium text-gray-600 mb-1";
 /** Edits one class box or connector. Clicking anywhere else saves, Escape cancels. */
 export function UmlEditor({ target, onSave, onDelete, onClose }: {
     target: UmlTarget;
-    /** Returns false when the shape is no longer on the board. */
-    onSave: (id: string, content: ClassContent | ConnectorContent) => boolean;
+    /** Gets only the fields that were changed here. Returns false when the shape is no longer on the board. */
+    onSave: (id: string, content: Partial<ClassContent> | Partial<ConnectorContent>) => boolean;
     onDelete: (id: string) => void;
     onClose: () => void;
 }) {
@@ -41,7 +42,8 @@ export function UmlEditor({ target, onSave, onDelete, onClose }: {
         const content = isClass
             ? { kind, name: name.trim() || shape.name, fields: toLines(fields), methods: toLines(methods) }
             : { relation, fromLabel: fromLabel.trim() || undefined, toLabel: toLabel.trim() || undefined };
-        if (gone || onSave(shape.id, content)) onClose();
+        const changes = changedFields(shape, content);
+        if (gone || Object.keys(changes).length === 0 || onSave(shape.id, changes)) onClose();
         else setGone(true);
     };
 
