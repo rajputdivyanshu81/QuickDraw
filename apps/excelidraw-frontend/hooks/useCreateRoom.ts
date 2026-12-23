@@ -1,0 +1,60 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@clerk/nextjs";
+import axios from "axios";
+import { HTTP_BACKEND } from "@/config";
+
+interface CreateRoomOptions {
+    prefix?: "room" | "hld" | "lld";
+    problemId?: string;
+}
+
+/** The backend only accepts room names of 3 to 20 characters, and they must be unique. */
+function uniqueRoomName(prefix: string) {
+    const random = Math.random().toString(36).slice(2, 6);
+    return `${prefix}-${Date.now().toString(36)}${random}`.slice(0, 20);
+}
+
+/** Creates a room and opens it. Signed-out visitors go to sign-up instead. */
+export function useCreateRoom() {
+    const router = useRouter();
+    const { getToken, isLoaded, isSignedIn } = useAuth();
+    const [isCreating, setIsCreating] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const createRoom = useCallback(async ({ prefix = "room", problemId }: CreateRoomOptions = {}) => {
+        if (!isLoaded) {
+            setError("Still checking your login. Try again in a moment.");
+            return;
+        }
+        if (!isSignedIn) {
+            router.push("/signup");
+            return;
+        }
+
+        setIsCreating(true);
+        setError(null);
+        try {
+            const token = await getToken();
+            const res = await axios.post(
+                `${HTTP_BACKEND}/room`,
+                { name: uniqueRoomName(prefix) },
+                { headers: { Authorization: token } }
+            );
+            // Validation failures come back as a 200 without a roomId.
+            if (!res.data?.roomId) throw new Error(res.data?.message || "No room id returned");
+
+            const query = problemId ? `?problemId=${encodeURIComponent(problemId)}` : "";
+            router.push(`/canvas/${res.data.roomId}${query}`);
+        } catch (e) {
+            console.error("Failed to create room", e);
+            setError("We couldn't create your room. Check your connection and try again.");
+        } finally {
+            setIsCreating(false);
+        }
+    }, [getToken, isLoaded, isSignedIn, router]);
+
+    return { createRoom, isCreating, error };
+}
