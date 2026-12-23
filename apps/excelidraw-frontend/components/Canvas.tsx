@@ -85,7 +85,7 @@ export function Canvas({
     };
 
     const [viewMode, setViewMode] = useState<"canvas" | "document" | "both">(problemId ? "both" : "canvas");
-    const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+    const [dimensions, setDimensions] = useState({ width: 0, height: 0, ratio: 1 });
     const [splitRatio, setSplitRatio] = useState(50);
     const [isResizingSplit, setIsResizingSplit] = useState(false);
 
@@ -106,16 +106,20 @@ export function Canvas({
 
     useEffect(() => {
         const updateDimensions = () => {
+            // One canvas pixel per screen pixel. Anything else is stretched and looks blurry.
+            const ratio = Math.min(window.devicePixelRatio || 1, 3);
+            const fit = (size: number) => Math.round(size * ratio) / ratio;
             const navHeight = (viewMode === "both" ? 56 : 0) + stageBarHeight;
             if (viewMode === "canvas") {
-                setDimensions({ width: window.innerWidth, height: window.innerHeight - navHeight });
+                setDimensions({ width: fit(window.innerWidth), height: fit(window.innerHeight - navHeight), ratio });
             } else if (viewMode === "document") {
-                setDimensions({ width: 0, height: window.innerHeight - navHeight });
+                setDimensions({ width: 0, height: fit(window.innerHeight - navHeight), ratio });
             } else {
                 const canvasPercentage = 100 - splitRatio;
                 setDimensions({ 
-                    width: (window.innerWidth * canvasPercentage) / 100, 
-                    height: window.innerHeight - navHeight 
+                    width: fit((window.innerWidth * canvasPercentage) / 100),
+                    height: fit(window.innerHeight - navHeight),
+                    ratio
                 });
             }
         };
@@ -632,9 +636,10 @@ export function Canvas({
 
                     <canvas 
                         ref={canvasRef} 
-                        width={dimensions.width} 
-                        height={dimensions.height} 
-                        className={`border-l border-gray-200 shadow-inner ${selectedTool === "ppt-capture" ? "cursor-crosshair" : ""}`}
+                        width={Math.round(dimensions.width * dimensions.ratio)}
+                        height={Math.round(dimensions.height * dimensions.ratio)}
+                        style={{ width: dimensions.width, height: dimensions.height }}
+                        className={`shrink-0 ${selectedTool === "ppt-capture" ? "cursor-crosshair" : ""}`}
                     ></canvas>
                 </div>
             )}

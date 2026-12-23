@@ -1364,7 +1364,9 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
     ctx.fillStyle = backgroundColor;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    ctx.setTransform(camera.scale, 0, 0, camera.scale, camera.x, camera.y);
+    // The board has more pixels than its size on the page on scaled and high-density screens
+    const ratio = canvas.width / (parseFloat(canvas.style.width) || canvas.width);
+    ctx.setTransform(camera.scale * ratio, 0, 0, camera.scale * ratio, camera.x * ratio, camera.y * ratio);
 
     const connectorPaths = layoutConnectors(existingShapes);
 
