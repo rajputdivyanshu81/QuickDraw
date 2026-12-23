@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { groqModel } from './groq.js';
+import type { AiSettings } from '@repo/common/ai';
+import { askAi, type AiMessage } from './ai-provider.js';
 
 export const REVIEW_CATEGORIES = [
     'requirements', 'classDesign', 'relationships', 'solidPatterns', 'codeQuality', 'extensibility'
@@ -11,8 +12,8 @@ export const MAX_DIAGRAM_CHARS = 12_000;
 export const MAX_CODE_CHARS = 30_000;
 export const MAX_NOTES_CHARS = 6_000;
 
-const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const TIMEOUT_MS = 30_000;
+// Two attempts must fit in the 120 seconds the browser waits.
+const TIMEOUT_MS = 55_000;
 const MAX_ATTEMPTS = 2;
 
 /** What the AI reviews. All of it is untrusted. */
@@ -64,7 +65,7 @@ export class ReviewError extends Error {}
 
 const hasText = (s: string) => s.trim().length > 0;
 
-export function buildReviewMessages(work: CandidateWork, problemId: string | null, answerNotes?: string) {
+export function buildReviewMessages(work: CandidateWork, problemId: string | null, answerNotes?: string): AiMessage[] {
     const categories = REVIEW_CATEGORIES.filter(c => c !== 'codeQuality' || hasText(work.code));
     // The candidate cannot guess this, so they cannot write a line that closes the section early.
     const boundary = randomBytes(12).toString('hex');
@@ -147,7 +148,8 @@ export function parseReview(raw: string, work: CandidateWork, answerNotes?: stri
     { ok: true; review: Review } | { ok: false; problem: string } {
     let json: unknown;
     try {
-        json = JSON.parse(raw);
+        // Some models wrap the object in a Markdown code block
+        json = JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
     } catch {
         return { ok: false, problem: 'The reply was not valid JSON.' };
     }
@@ -175,27 +177,6 @@ export function parseReview(raw: string, work: CandidateWork, answerNotes?: stri
     return { ok: true, review: { summary, scores: { codeQuality: null, ...scores } } };
 }
 
-async function askGroq(messages: { role: string; content: string }[]): Promise<string> {
-    let data: any;
-    try {
-        const response = await fetch(GROQ_URL, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...groqModel(), messages, temperature: 0.2, response_format: { type: 'json_object' } }),
-            signal: AbortSignal.timeout(TIMEOUT_MS)
-        });
-        // Groq answers 400 with this code when the model's own output was not JSON
-        data = await response.json();
-        if (!response.ok && data?.error?.code !== 'json_validate_failed') {
-            throw new Error(`status ${response.status}`);
-        }
-    } catch (e) {
-        throw new ReviewError(`AI provider failed: ${e instanceof Error ? e.message : e}`);
-    }
-    const content = data?.choices?.[0]?.message?.content;
-    return typeof content === 'string' ? content : '';
-}
-
 /** Cuts the work to what the AI is sent, so citations are checked against the same text. */
 export function limitWork(work: CandidateWork): CandidateWork {
     return {
@@ -205,14 +186,14 @@ export function limitWork(work: CandidateWork): CandidateWork {
     };
 }
 
-/** Throws ReviewError if no valid review could be made. */
-export async function reviewWork(input: CandidateWork, problemId: string | null, answerNotes?: string): Promise<Review> {
+/** Throws ReviewError if no valid review could be made, or AiProviderError if the AI could not be used. */
+export async function reviewWork(ai: AiSettings, input: CandidateWork, problemId: string | null, answerNotes?: string): Promise<Review> {
     const work = limitWork(input);
     const messages = buildReviewMessages(work, problemId, answerNotes);
     let problem = '';
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-        const retryNote = problem && [{ role: 'system', content: `Your last reply was not usable. ${problem} Write the whole JSON object again.` }];
-        const result = parseReview(await askGroq([...messages, ...(retryNote || [])]), work, answerNotes);
+        const retryNote: AiMessage[] = !problem ? [] : [{ role: 'system', content: `Your last reply was not usable. ${problem} Write the whole JSON object again.` }];
+        const result = parseReview(await askAi(ai, [...messages, ...retryNote], TIMEOUT_MS), work, answerNotes);
         if (result.ok) return result.review;
         problem = result.problem;
     }

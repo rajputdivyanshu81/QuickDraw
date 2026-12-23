@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
 import { middleware } from './middleware.js';
+import { requireAiSettings } from './ai-provider.js';
+import { sendAiError } from './ai-routes.js';
 import { MAX_CODE_CHARS, MAX_DIAGRAM_CHARS, reviewWork, ReviewError } from './review.js';
 
 const BodySchema = z.object({
@@ -78,12 +80,8 @@ export function createReviewRouter(getAnswerNotes: (problemId: string) => string
                 res.status(400).json({ message: 'Draw a class or write some code first' });
                 return;
             }
-            if (!process.env.GROQ_API_KEY) {
-                res.status(500).json({ message: 'AI service not configured' });
-                return;
-            }
-
             const review = await reviewWork(
+                requireAiSettings(req.body.ai),
                 { ...body.data, notes: notesToText(room.document ?? '') },
                 room.problemId,
                 room.problemId ? getAnswerNotes(room.problemId) : undefined
@@ -108,6 +106,7 @@ export function createReviewRouter(getAnswerNotes: (problemId: string) => string
             });
             res.status(201).json({ review: saved });
         } catch (e) {
+            if (sendAiError(res, e)) return;
             if (e instanceof ReviewError) {
                 console.error('AI review failed:', e.message);
                 res.status(502).json({ message: 'The AI could not write a review this time. Please try again.' });

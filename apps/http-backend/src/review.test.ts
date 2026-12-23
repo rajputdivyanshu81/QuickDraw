@@ -106,11 +106,12 @@ describe('route', () => {
     let server: Server, base: string, room: Record<string, unknown>;
     const realFetch = globalThis.fetch;
     const groq = vi.fn();
+    const ai = { provider: 'groq', apiKey: 'gsk_the-users-own-key', model: 'openai/gpt-oss-120b' };
     const answers = (...contents: string[]) => contents.forEach(content =>
         groq.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content } }] }))));
 
     beforeAll(async () => {
-        Object.assign(process.env, { CLERK_SECRET_KEY: 'x', GROQ_API_KEY: 'test' });
+        Object.assign(process.env, { CLERK_SECRET_KEY: 'x' });
         const { createReviewRouter } = await import('./review-routes.js');
         server = express().use(express.json()).use(createReviewRouter(id => `notes for ${id}`)).listen(0);
         base = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -132,11 +133,11 @@ describe('route', () => {
         db.interviewReview.create.mockImplementation(async ({ data }: any) => ({ id: 1, ...data }));
     });
 
-    async function ask(user: string, body: unknown = { diagram: work.diagram, code: work.code }) {
+    async function ask(user: string, body: object = { diagram: work.diagram, code: work.code }) {
         const res = await realFetch(`${base}/interviews/7/review`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
+            body: JSON.stringify({ ai, ...body })
         });
         return { status: res.status, body: await res.json() as any };
     }
@@ -149,6 +150,7 @@ describe('route', () => {
         expect(db.interviewReview.create.mock.calls[0]![0].data).toMatchObject({ interviewId: 70, author: 'AI', shared: false });
         expect(db.interviewReview.create.mock.calls[0]![0].data).not.toHaveProperty('authorId');
         const sent = JSON.parse(groq.mock.calls[0]![1].body);
+        expect(groq.mock.calls[0]![1].headers.Authorization).toBe(`Bearer ${ai.apiKey}`);
         expect(sent.messages[0].content).toContain('notes for parking-lot');
         expect(sent.messages[1].content).toContain('One entrance\nonly');
     });
@@ -181,6 +183,29 @@ describe('route', () => {
         expect(groq).toHaveBeenCalledTimes(2);
         expect(db.interview.upsert).not.toHaveBeenCalled();
         expect(db.interviewReview.create).not.toHaveBeenCalled();
+    });
+
+    it('without a key of their own: refused, even if the server has one', async () => {
+        vi.stubEnv('GROQ_API_KEY', 'the-owners-key');
+        const { status, body } = await ask('boss7', { diagram: work.diagram, ai: undefined });
+        expect(status).toBe(400);
+        expect(body.code).toBe('AI_KEY_MISSING');
+        expect(groq).not.toHaveBeenCalled();
+        vi.unstubAllEnvs();
+    });
+
+    it('does not ask twice after the provider refuses the key', async () => {
+        groq.mockResolvedValue(new Response(`{"error":{"message":"Invalid API Key ${ai.apiKey}"}}`, { status: 401 }));
+        const { status, body } = await ask('boss7');
+        expect(status).toBe(400);
+        expect(body.code).toBe('AI_KEY_REJECTED');
+        expect(groq).toHaveBeenCalledOnce();
+        expect(JSON.stringify([body, vi.mocked(console.error).mock.calls])).not.toContain(ai.apiKey);
+    });
+
+    it('accepts JSON inside a Markdown code block', async () => {
+        answers('```json\n' + reply() + '\n```');
+        expect((await ask('boss7')).status).toBe(201);
     });
 
     it('fails cleanly when the provider is down', async () => {

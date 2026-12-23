@@ -11,7 +11,7 @@ import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
 import { answerNotesFor } from './lld-answers.js';
-import { groqModel } from "./groq.js";
+import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
 
 dotenv.config();
@@ -182,88 +182,7 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 
 app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
-app.post("/ai-chat", async (req: Request, res: Response) => {
-    const { messages } = req.body;
-    const apiKey = process.env.GROQ_API_KEY;
-
-    if (!apiKey) {
-        res.status(500).json({ message: "AI service not configured" });
-        return;
-    }
-
-    const systemPrompt = {
-        role: "system",
-        content: `You are the QuickDraw Workspace Assistant, an AI helper embedded inside the QuickDraw collaborative whiteboard and QuickDraft document editor workspace application.
-
-Your scope is STRICTLY LIMITED to helping users with topics directly related to this application:
-1. QuickDraw Whiteboard & Canvas (drawing shapes like rectangles, circles, pencils, lines, arrows, erasing, color palettes, laser pointers, zoom, panning).
-2. QuickDraft Document Editor (writing notes, document block/inline formatting, titles, syncing).
-3. Workspace Collaboration (real-time rooms, voice chat, room text chat).
-4. PPT Slide Generation (capturing whiteboard elements, building slides, presentations).
-5. Brainstorming, structuring documentation, sketching layouts, and collaborating inside this workspace.
-
-GUARDRAILS:
-- You must ONLY assist with questions, writing, brainstorming, and tasks directly relevant to this collaborative workspace.
-- If the user asks about unrelated topics (e.g., cooking recipes, general history, math solver, non-workspace coding, trivia, unrelated science, travel, general essays, etc.), you must politely but firmly decline to answer, explaining that you are a specialized assistant dedicated only to this collaborative workspace.`
-    };
-
-    const MAX_RETRIES = 3;
-    const TIMEOUT_MS = 15000;
-
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-        try {
-            const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-                method: "POST",
-                headers: {
-                    "Authorization": `Bearer ${apiKey}`,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    messages: [systemPrompt, ...messages],
-                    ...groqModel()
-                }),
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-
-            const data = await response.json();
-            if (!response.ok) {
-                // If it's a 4xx error (other than 429), it's likely a bad request, don't retry
-                if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-                    res.status(response.status).json({ message: data.error?.message || "Bad Request to AI provider" });
-                    return;
-                }
-                throw new Error(data.error?.message || "Failed to fetch from Groq");
-            }
-
-            // Basic validation to ensure the JSON isn't completely hallucinatory
-            if (!data.choices || !Array.isArray(data.choices) || data.choices.length === 0) {
-                throw new Error("AI returned malformed or empty response structure");
-            }
-
-            res.json(data);
-            return; // Success, exit loop
-        } catch (e: any) {
-            clearTimeout(timeoutId);
-            
-            const isAbort = e.name === "AbortError";
-            console.error(`AI Chat Attempt ${attempt} Failed:`, isAbort ? "Request timed out" : e.message);
-
-            if (attempt === MAX_RETRIES) {
-                const status = isAbort ? 504 : 500;
-                const message = isAbort ? "The AI took too long to respond." : "Internal Server Error";
-                res.status(status).json({ message: e.message || message });
-                return;
-            }
-
-            // Exponential backoff: wait 1s, then 2s
-            await new Promise(resolve => setTimeout(resolve, attempt * 1000));
-        }
-    }
-});
+app.use(createAiRouter());
 
 app.post("/generate-ppt", async (req: Request, res: Response) => {
     try {

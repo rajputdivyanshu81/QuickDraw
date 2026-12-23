@@ -4,7 +4,8 @@
   "exports": {
     "./types": "./src/types.ts",
     "./interview": "./src/interview.ts",
-    "./code": "./src/code.ts"
+    "./code": "./src/code.ts",
+    "./ai": "./src/ai.ts"
   },
   "main": "index.js",
   "scripts": {

@@ -1,0 +1,93 @@
+import type { llm } from '@livekit/agents';
+import * as anthropic from '@livekit/agents-plugin-anthropic';
+import * as openai from '@livekit/agents-plugin-openai';
+
+/**
+ * Must match lib/ai-settings.ts in the frontend. The key is sent straight to the agent and not
+ * put in the voice token or metadata, because everyone in the call can read those.
+ */
+export const AI_KEY_TOPIC = 'quickdraw.ai-key';
+const MAX_MESSAGE_CHARS = 1_000;
+
+// Fixed here, so a message can never choose where a key is sent.
+const BASE_URLS = {
+  anthropic: 'https://api.anthropic.com',
+  openai: 'https://api.openai.com/v1',
+  xai: 'https://api.x.ai/v1',
+  groq: 'https://api.groq.com/openai/v1',
+} as const;
+
+export interface AiSettings {
+  provider: keyof typeof BASE_URLS;
+  apiKey: string;
+  model: string;
+}
+
+/** The same rules as readAiSettings in packages/common/src/ai.ts. */
+export function readAiSettings(text: string): AiSettings | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  const { provider, apiKey, model } = value as Record<string, unknown>;
+  if (typeof provider !== 'string' || !Object.hasOwn(BASE_URLS, provider)) return null;
+  if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{8,400}$/.test(apiKey)) return null;
+  if (typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(model)) return null;
+  return { provider: provider as AiSettings['provider'], apiKey, model };
+}
+
+type TextChunks = { [Symbol.asyncIterator](): { next(): Promise<IteratorResult<string>> } };
+
+/** Holds the first usable key sent by someone who may provide one. */
+export class KeyInbox {
+  private readonly arrived: Promise<AiSettings | null>;
+  private settle!: (settings: AiSettings | null) => void;
+
+  constructor(private readonly mayProvide: (identity: string) => boolean) {
+    this.arrived = new Promise((resolve) => { this.settle = resolve; });
+  }
+
+  async receive(chunks: TextChunks, identity: string): Promise<void> {
+    let text = '';
+    for await (const chunk of chunks) {
+      text += chunk;
+      if (text.length > MAX_MESSAGE_CHARS) return;
+    }
+    const settings = this.mayProvide(identity) ? readAiSettings(text) : null;
+    if (settings) this.settle(settings);
+  }
+
+  close(): void {
+    this.settle(null);
+  }
+
+  /** Resolves to null if the inbox closes, or no key arrives within `timeoutMs`. */
+  wait(timeoutMs?: number): Promise<AiSettings | null> {
+    if (timeoutMs !== undefined) {
+      const timer = setTimeout(() => this.close(), timeoutMs);
+      void this.arrived.then(() => clearTimeout(timer));
+    }
+    return this.arrived;
+  }
+}
+
+/** Claude 5 and later think before they answer, and here every pause is heard. */
+export class QuickClaude extends anthropic.LLM {
+  override chat(options: Parameters<anthropic.LLM['chat']>[0]) {
+    return super.chat({ ...options, extraKwargs: { ...options.extraKwargs, output_config: { effort: 'low' } } });
+  }
+}
+
+export function createLlm({ provider, apiKey, model }: AiSettings): llm.LLM {
+  const baseURL = BASE_URLS[provider];
+  if (provider === 'anthropic') {
+    const Claude = /^claude-(opus|sonnet|haiku|fable)-5/.test(model) ? QuickClaude : anthropic.LLM;
+    return new Claude({ apiKey, model, baseURL });
+  }
+  // Others may refuse this option.
+  const thinksFirst = model.startsWith('openai/gpt-oss') || model.startsWith('gpt-6');
+  return new openai.LLM({ apiKey, model, baseURL, ...(thinksFirst && { reasoningEffort: 'low' as const }) });
+}
