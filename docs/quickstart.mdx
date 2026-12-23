@@ -1,0 +1,47 @@
+---
+title: "Quickstart"
+description: "Run QuickDraw locally."
+---
+
+## Prerequisites
+
+- Node.js 20 or 22
+- pnpm 9
+- Docker, for PostgreSQL
+- A [Clerk](https://clerk.com) application
+
+<Steps>
+  <Step title="Install">
+    ```bash
+    git clone https://github.com/rajputdivyanshu81/QuickDraw.git
+    cd QuickDraw
+    pnpm install
+    ```
+  </Step>
+  <Step title="Configure environment">
+    Each app has its own `.env.example`. Copy it to `.env` in `apps/excelidraw-frontend`, `apps/http-backend` and `apps/ws-backend`, then fill in your keys. Set the same `DATABASE_URL` in `packages/db/.env`.
+
+    For voice features, also set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` in the HTTP backend.
+
+    For the bundled database, use `postgresql://postgres:mysecretpassword@localhost:5432/quickdraw`.
+  </Step>
+  <Step title="Start the database">
+    ```bash
+    docker-compose up -d
+    pnpm --filter @repo/db exec prisma db push
+    ```
+
+    The local database credentials are in `docker-compose.yml`.
+  </Step>
+  <Step title="Run">
+    ```bash
+    pnpm dev
+    ```
+
+    | Service | Address |
+    | --- | --- |
+    | Frontend | `http://localhost:3000` |
+    | HTTP backend | `http://localhost:3001` |
+    | WebSocket server | `ws://localhost:8080` |
+  </Step>
+</Steps>

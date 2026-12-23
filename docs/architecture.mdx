@@ -1,0 +1,31 @@
+---
+title: "Architecture"
+description: "A pnpm and Turborepo monorepo with a Next.js frontend and two Node.js backends."
+---
+
+| Path | Purpose |
+| --- | --- |
+| `apps/excelidraw-frontend` | Next.js app and canvas drawing engine |
+| `apps/http-backend` | Express REST API: rooms, documents, AI, PowerPoint export, voice tokens |
+| `apps/ws-backend` | WebSocket server (`ws`) for real-time sync |
+| `apps/ai-interviewer-agent` | LiveKit voice agent |
+| `packages/db` | Prisma schema and client (PostgreSQL) |
+| `packages/common` | Shared Zod schemas and types |
+
+## How a stroke travels
+
+```mermaid
+sequenceDiagram
+  participant A as Client A
+  participant S as WebSocket server
+  participant D as PostgreSQL
+  participant B as Client B
+  A->>S: chat (shape)
+  S->>D: save
+  S-->>A: chat
+  S-->>B: chat
+```
+
+The server saves a shape before it broadcasts it. Clients load existing shapes from `GET /chats/{roomId}` and then apply WebSocket events.
+
+Connected users and their rooms are held in the WebSocket server's memory, so it currently runs as a single instance.

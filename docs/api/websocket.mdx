@@ -1,0 +1,58 @@
+---
+title: "WebSocket API"
+description: "Real-time events served by apps/ws-backend."
+---
+
+## Connect
+
+```text
+ws://localhost:8080?token=<clerk-session-token>
+```
+
+The server closes the connection if the token is invalid. Messages are JSON with a `type` field. Send `roomId` as a string.
+
+## Rooms
+
+```json
+{ "type": "join_room", "roomId": "42" }
+{ "type": "leave_room", "roomId": "42" }
+```
+
+`roomId` can be a numeric ID or a slug. Joining a room that does not exist creates it.
+
+## Drawing
+
+Each event is sent to everyone in the room, including the sender.
+
+| Type | Fields | Effect |
+| --- | --- | --- |
+| `chat` | `roomId`, `message` | Saves and broadcasts a shape. `message` is a JSON string. |
+| `update_shape` | `roomId`, `shape` (with `id`) | Updates the stored shape and broadcasts it. |
+| `delete_shape` | `roomId`, `shapeId` | Deletes the stored shape and broadcasts the removal. |
+
+```json
+{ "type": "chat", "roomId": "42", "message": "{\"shape\":{\"id\":\"abc\",\"type\":\"rect\"}}" }
+```
+
+## Group chat
+
+Send `group_message` with `roomId` and `message`. The room receives:
+
+```json
+{ "type": "group_message", "roomId": "42", "message": "hi", "userId": "user_123", "name": "Sam", "id": 7 }
+```
+
+## Laser pointer
+
+Send `laser_pointer` with `roomId`, `x` and `y`. Other users receive it with `userId` and `name` added. It is not stored.
+
+## Voice signaling
+
+| Type | You send | Delivered to |
+| --- | --- | --- |
+| `voice_query` | `roomId` | Others in the room |
+| `voice_ready` | `roomId` | Others in the room |
+| `voice_request` | `roomId` | Others in the room |
+| `voice_accept` | `roomId`, `targetUserId` | The target user |
+| `voice_signal` | `roomId`, `targetUserId`, `signal` | The target user, with `senderId` and `senderName` |
+| `voice_left` | `roomId` | Others in the room |

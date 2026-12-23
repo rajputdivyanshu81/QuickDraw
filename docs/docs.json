@@ -1,0 +1,16 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "QuickDraw",
+  "colors": { "primary": "#7c3aed", "light": "#a78bfa", "dark": "#6d28d9" },
+  "navigation": {
+    "groups": [
+      { "group": "Overview", "pages": ["index", "quickstart", "architecture"] },
+      { "group": "API reference", "pages": ["api/http", "api/websocket"] },
+      { "group": "Community", "pages": ["contributing", "security"] }
+    ]
+  },
+  "navbar": {
+    "links": [{ "label": "GitHub", "href": "https://github.com/rajputdivyanshu81/QuickDraw" }]
+  }
+}

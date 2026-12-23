@@ -1,0 +1,90 @@
+---
+title: "HTTP API"
+description: "REST endpoints served by apps/http-backend."
+---
+
+The local base URL is `http://localhost:3001`. Where authentication is required, send a Clerk session token:
+
+```text
+Authorization: Bearer <token>
+```
+
+A missing or invalid token returns `403`.
+
+## Rooms
+
+### `POST /room`
+
+Creates a room. **Requires authentication.** `name` must be 3 to 20 characters.
+
+```json Request
+{ "name": "design-review" }
+```
+
+```json Response
+{ "roomId": 42 }
+```
+
+A name that is already taken returns `411`. Invalid input returns `200` with `{ "message": "Incorrect inputs" }`.
+
+### `GET /room/{slug}`
+
+Returns `{ "room": { ... } }`, or `{ "room": null }` if there is no match. No authentication.
+
+### `GET /chats/{roomId}`
+
+Returns up to 1000 stored shapes, oldest first, as `{ "messages": [] }`. **Requires authentication.** Accepts a room ID or slug.
+
+## Documents
+
+### `GET /document/{roomId}`
+
+Returns `{ "document": "..." }`. **Requires authentication.** Accepts a room ID or slug. Unknown rooms return `404`.
+
+### `PUT /document/{roomId}`
+
+Replaces the room's document. **Requires authentication.** Returns `{ "success": true }`.
+
+```json Request
+{ "document": "..." }
+```
+
+## AI and export
+
+### `POST /ai-chat`
+
+Sends a conversation to the workspace assistant and returns a chat completion with a `choices` array. No authentication. Needs `GROQ_API_KEY` on the server.
+
+```json Request
+{ "messages": [{ "role": "user", "content": "Outline a URL shortener" }] }
+```
+
+### `POST /generate-ppt`
+
+Returns a `.pptx` file. No authentication.
+
+```json Request
+{
+  "slides": [
+    { "width": 800, "height": 600, "bgColor": "#ffffff", "elements": [] }
+  ]
+}
+```
+
+Each slide takes `elements` (`rect`, `circle`, `line`, `pencil`, `text`, `image`), or a single base64 `image` when there are no elements.
+
+## Voice
+
+### `POST /api/livekit/token`
+
+Issues a LiveKit access token. **Requires authentication.** Limited to 20 requests per minute per IP.
+
+```json Request
+{ "roomName": "design-review" }
+```
+
+```json Response
+{ "token": "...", "roomName": "design-review", "url": "wss://..." }
+```
+
+`roomName` is optional and defaults to `interview-{userId}`.
