@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
 import { ClientMessageSchema } from '@repo/common/types';
 import { CodeSync } from './code-sync';
 
@@ -11,6 +12,7 @@ class FakeSocket extends EventTarget {
     readyState: number = WebSocket.OPEN;
     sent: any[] = [];
     answering = true;
+    cursors: string[] = [];
     constructor(readonly server: Y.Doc) { super(); }
     send(data: string) {
         const message = JSON.parse(data);
@@ -21,7 +23,7 @@ class FakeSocket extends EventTarget {
             type: 'code_sync',
             update: b64(Y.encodeStateAsUpdate(this.server, bytes(message.stateVector))),
             stateVector: b64(Y.encodeStateVector(this.server)),
-            awareness: []
+            awareness: this.cursors
         });
     }
     reply(message: Record<string, unknown>, roomId = '1') {
@@ -77,6 +79,29 @@ it('sends edits made while offline through the next socket, and never sends othe
     vi.advanceTimersByTime(1000);
     expect(text(sync.doc).toString()).toMatch(/^more /);
     expect(socket.updates()).toHaveLength(count);
+});
+
+it('cursors that did not move are visible again on both sides after a reconnect', () => {
+    const other = new Awareness(new Y.Doc());
+    other.setLocalState({ user: { name: 'Other' } });
+    const theirCursor = b64(encodeAwarenessUpdate(other, [other.clientID]));
+    const lastCursor = (s: FakeSocket) => bytes(s.sent.filter(m => m.type === 'code_awareness').at(-1).update);
+    const mine = sync.awareness.clientID;
+
+    const first = connect();
+    first.reply({ type: 'code_awareness', update: theirCursor });
+    applyAwarenessUpdate(other, lastCursor(first), null);
+    first.close();
+    expect(sync.awareness.getStates().has(other.clientID)).toBe(false);
+    removeAwarenessStates(other, [mine], null); // the server told them we left
+
+    const second = new FakeSocket(server);
+    second.cursors = [theirCursor];
+    sync.attach(second as unknown as WebSocket);
+    expect(sync.awareness.getStates().has(other.clientID)).toBe(true);
+    applyAwarenessUpdate(other, lastCursor(second), null);
+    expect(other.getStates().has(mine)).toBe(true);
+    other.destroy();
 });
 
 it('asks again until the server answers', () => {

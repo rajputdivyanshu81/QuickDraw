@@ -47,10 +47,11 @@ interface CodeRoom {
 }
 
 const yjsId = z.object({ client: z.number().int().nonnegative(), clock: z.number().int().nonnegative() });
+/** A place inside a file. Anything looser can crash the cursor display of everyone else in the room. */
 const position = z.object({
-  type: yjsId.nullish(),
-  tname: z.string().max(100).nullish(),
-  item: yjsId.nullish(),
+  type: yjsId,
+  tname: z.null(),
+  item: yjsId.nullable(),
   assoc: z.number().int().optional()
 });
 /** Editors put these colours straight into a style attribute, so only plain hex may pass. */

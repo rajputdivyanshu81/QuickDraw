@@ -146,6 +146,8 @@ export class CodeSync {
         clearTimeout(this.retryTimer);
         const others = [...this.awareness.getStates().keys()].filter(id => id !== this.awareness.clientID);
         removeAwarenessStates(this.awareness, others, this);
+        // Otherwise cursors that have not moved are ignored as old news after a reconnect
+        for (const id of [...this.awareness.meta.keys()]) if (id !== this.awareness.clientID) this.awareness.meta.delete(id);
         this.setStatus('offline');
     };
 
@@ -165,6 +167,8 @@ export class CodeSync {
                     if (missing.length > 2) this.send({ type: 'code_update', update: toBase64(missing) });
                     this.loaded = true;
                     this.setStatus('live');
+                    // Others were told we left, so they ignore our state unless its clock moves on
+                    this.awareness.setLocalState(this.awareness.getLocalState());
                     this.sendCursor();
                     return;
                 }

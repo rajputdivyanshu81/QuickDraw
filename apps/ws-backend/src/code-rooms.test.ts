@@ -400,6 +400,7 @@ it('shows cursors to others and to late joiners, and removes them on leaving', a
     const cursors = () => a.got.filter(m => m.type === 'code_awareness');
     say({ user: { ...user, color: 'red;background:url(//evil)' }, cursor: null });
     say({ user, cursor: { anchor: { type: 'nonsense' }, head: position } });
+    say({ user, cursor: { anchor: {}, head: {} } });
     await pause();
     expect(cursors()).toEqual([]);
 
