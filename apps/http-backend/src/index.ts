@@ -4,6 +4,7 @@ import { createInterviewsRouter } from './interviews.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
+import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
 import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
@@ -134,6 +135,12 @@ app.get("/document/:roomId", middleware, async (req: Request, res: Response) => 
             return;
         }
 
+        // System design notes start with the problem, which is secret until the interview starts
+        if (await loadCandidatePhase(prismaClient, access.role, access.roomId) === "waiting") {
+            res.json({ document: "" });
+            return;
+        }
+
         const room = await prismaClient.room.findUnique({
             where: { id: access.roomId },
             select: { document: true }
@@ -161,6 +168,12 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
         }
         if (access.status === "denied") {
             res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
+
+        const phase = await loadCandidatePhase(prismaClient, access.role, access.roomId);
+        if (phase !== "open") {
+            res.status(409).json({ message: phase === "waiting" ? "The interview has not started" : "The interview is finished" });
             return;
         }
 

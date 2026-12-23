@@ -40,6 +40,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     const imageCache = new Map<string, HTMLImageElement>();
 
     let selectedTool: Tool = initialTool;
+    /** You can look around and point, but not change anything. */
+    let readOnly = false;
     let selectedColor: string = "black";
     let classKind: ClassKind = "class";
     let relation: Relation = "association";
@@ -212,6 +214,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     /** Makes a change on this board, tells the room, and keeps it as one undo step. */
     const commit = (edit: Edit) => {
+        if (readOnly) return;
         history.record(edit);
         applyEdit(existingShapes, edit).forEach(send);
         syncSelection();
@@ -305,6 +308,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     let isSpacePressed = false;
 
+    const restingCursor = () => isSpacePressed || readOnly || selectedTool === "pan" ? "grab" : "default";
+
     const selectedIds = () => selectedShape ? [selectedShape.id] : selectedShapes.map(s => s.id);
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -355,7 +360,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     const handleKeyUp = (e: KeyboardEvent) => {
         if (e.code === "Space") {
             isSpacePressed = false;
-            canvas.style.cursor = selectedTool === "pan" ? "grab" : "default";
+            canvas.style.cursor = restingCursor();
         }
     };
 
@@ -369,7 +374,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
 
-        if (e.button === 1 || (e.button === 0 && e.altKey) || selectedTool === "pan" || isSpacePressed) {
+        if (e.button === 1 || (e.button === 0 && e.altKey) || selectedTool === "pan" || readOnly || isSpacePressed) {
             clicked = true;
             canvas.style.cursor = "grabbing";
             return;
@@ -552,6 +557,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     };
 
     const handleDoubleClick = (e: MouseEvent) => {
+        if (readOnly) return;
         const worldPos = screenToWorld(e.offsetX, e.offsetY);
         const shape = findShapeAt(worldPos.x, worldPos.y, existingShapes, ctx);
         if (shape && shape.type === "text") {
@@ -567,8 +573,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
         const worldPos = screenToWorld(e.offsetX, e.offsetY);
 
-        if (selectedTool === "pan" || isSpacePressed || e.button === 1 || (e.button === 0 && e.altKey)) {
-            canvas.style.cursor = isSpacePressed || selectedTool === "pan" ? "grab" : "default";
+        if (selectedTool === "pan" || readOnly || isSpacePressed || e.button === 1 || (e.button === 0 && e.altKey)) {
+            canvas.style.cursor = restingCursor();
             return;
         }
 
@@ -756,7 +762,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     const handleMouseMove = (e: MouseEvent) => {
         // Handle Panning (Middle Mouse, Alt+Left Click, Pan Tool, Spacebar)
-        if (clicked && (selectedTool === "pan" || isSpacePressed || e.buttons === 4 || (e.buttons === 1 && e.altKey))) {
+        if (clicked && (selectedTool === "pan" || readOnly || isSpacePressed || e.buttons === 4 || (e.buttons === 1 && e.altKey))) {
             const deltaX = e.clientX - lastMouseX;
             const deltaY = e.clientY - lastMouseY;
             camera.x += deltaX;
@@ -948,7 +954,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             }
         }
 
-        if (selectedTool === "pan" || isSpacePressed) {
+        if (selectedTool === "pan" || readOnly || isSpacePressed) {
             canvas.style.cursor = clicked ? "grabbing" : "grab";
         }
 
@@ -1054,7 +1060,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         if (selectedTool === "class" || selectedTool === "connector") {
             // Browsers follow a tap with mouse events, which would add a second box
             e.preventDefault();
-        } else if (selectedTool === "select") {
+        } else if (selectedTool === "select" && !readOnly) {
             // Double-tap edits, as double-click does with a mouse
             const rect = canvas.getBoundingClientRect();
             const point = screenToWorld(lastMouseX - rect.left, lastMouseY - rect.top);
@@ -1082,7 +1088,22 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     const updateTool = (newTool: Tool) => {
         selectedTool = newTool;
-        canvas.style.cursor = newTool === "pan" ? "grab" : "default";
+        canvas.style.cursor = restingCursor();
+    };
+
+    const setReadOnly = (value: boolean) => {
+        if (readOnly === value) return;
+        readOnly = value;
+        // Put back anything that was being dragged, because it was never saved
+        for (const old of startDragShapes ?? (startDragShape ? [startDragShape] : [])) {
+            const index = existingShapes.findIndex(s => s.id === old.id);
+            if (index !== -1) existingShapes[index] = old;
+        }
+        clicked = isResizing = false;
+        startDragShape = startDragShapes = startDragShapeBox = selectedShape = null;
+        selectedShapes = [];
+        canvas.style.cursor = restingCursor();
+        redraw();
     };
 
     const updateColor = (newColor: string) => {
@@ -1105,12 +1126,14 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     };
 
     const undo = () => {
+        if (readOnly) return;
         history.undo(existingShapes).forEach(send);
         syncSelection();
         redraw();
     };
 
     const redo = () => {
+        if (readOnly) return;
         history.redo(existingShapes).forEach(send);
         syncSelection();
         redraw();
@@ -1119,7 +1142,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     /** Saves the fields changed in the editor. False when the shape is no longer on the board. */
     const updateUml = (id: string, content: Partial<ClassContent> | Partial<ConnectorContent>): boolean => {
         const current = shapeById(id);
-        if (current?.type !== "class" && current?.type !== "connector") return false;
+        if (readOnly || (current?.type !== "class" && current?.type !== "connector")) return false;
         const after = { ...current, ...content } as UmlShape;
         if (after.type === "class") after.width = widthFor(after, after.width);
         if (JSON.stringify(after) !== JSON.stringify(current)) commit([{ before: current, after }]);
@@ -1165,6 +1188,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     return {
         camera,
         updateTool,
+        setReadOnly,
         updateColor,
         updateBackgroundColor,
         resetView,

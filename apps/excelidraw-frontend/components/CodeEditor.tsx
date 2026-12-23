@@ -37,6 +37,8 @@ interface CodeEditorProps {
     /** The room's socket. Pass a new one after a reconnect: unsent edits are kept as long as this stays mounted. */
     socket: WebSocket | null;
     userName: string;
+    /** Someone else may still type. */
+    readOnly?: boolean;
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
     /** Called with every file as one text when any of them changes, by anyone. */
@@ -75,7 +77,7 @@ const iconClass = "p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-[#2a
     + "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50";
 
 /** Shared code files for a room. Code is written here, not run. */
-export function CodeEditor({ roomId, socket, userName, onFileChange, onCodeChange }: CodeEditorProps) {
+export function CodeEditor({ roomId, socket, userName, readOnly = false, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -125,7 +127,7 @@ export function CodeEditor({ roomId, socket, userName, onFileChange, onCodeChang
 
     const active = files.find(file => file.id === activeId) ?? files[0] ?? null;
     const stopped = status === "too_large" || status === "invalid";
-    const editable = !!sync?.loaded && !stopped;
+    const editable = !!sync?.loaded && !stopped && !readOnly;
 
     useEffect(() => {
         if (!notice) return;
@@ -291,7 +293,7 @@ export function CodeEditor({ roomId, socket, userName, onFileChange, onCodeChang
                         key={`${generation}:${active.id}`}
                         sync={sync}
                         file={active}
-                        readOnly={stopped}
+                        readOnly={stopped || readOnly}
                         onLimit={() => setNotice("This room has reached its code size limit.")}
                     />
                 ) : (

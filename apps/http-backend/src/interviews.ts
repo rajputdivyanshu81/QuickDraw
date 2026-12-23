@@ -10,7 +10,7 @@ import {
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
-import { canControlInterview, interviewMode } from '@repo/db/interview-access';
+import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { getLldAnswer, getRevealedFollowUps } from './lld-answers.js';
 import { middleware } from './middleware.js';
 
@@ -118,19 +118,22 @@ function followUpsOf({ room: { track, problemId } }: InterviewRow, revealed: num
 
 /** Safe for everyone who may enter the room, including candidates and guests. */
 function publicView(interview: InterviewRow, role: RoomAccessRole) {
+    // An invite is often opened days early. Nothing about the problem goes out before the start.
+    const secret = candidatePhase(role, interview) === 'waiting';
     return {
         roomId: interview.roomId,
         mode: interviewMode(interview.room.visibility),
         role,
         track: interview.room.track,
-        problemId: interview.room.problemId,
+        problemId: secret ? null : interview.room.problemId,
         stage: interview.stage,
         stageEndsAt: interview.stageEndsAt,
         startedAt: interview.startedAt,
         endedAt: interview.endedAt,
+        workLocksAt: workLocksAt(interview),
         aiEnabled: interview.aiEnabled,
         revealedHints: interview.revealedHints,
-        ...followUpsOf(interview, interview.revealedHints),
+        ...(secret ? { followUps: [], followUpCount: 0 } : followUpsOf(interview, interview.revealedHints)),
         createdAt: interview.createdAt
     };
 }

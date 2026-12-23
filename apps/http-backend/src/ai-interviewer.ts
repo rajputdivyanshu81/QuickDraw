@@ -1,6 +1,7 @@
 import { RoomServiceClient, ServerError } from 'livekit-server-sdk';
 import { prismaClient } from '@repo/db/client';
 import type { RoomAccessRole } from '@repo/db/access';
+import { loadCandidatePhase } from '@repo/db/interview-access';
 
 export const AI_OFF_MESSAGE = 'The AI interviewer is off for this interview';
 
@@ -44,6 +45,8 @@ export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole)
     const isPrivate = room.visibility === 'PRIVATE';
     if (isPrivate) {
         if (!(await isAiEnabled(roomId))) return { allowed: false };
+        // The metadata names the problem, and locked work needs no interviewer
+        if (await loadCandidatePhase(prismaClient, role, roomId) !== 'open') return { allowed: false };
 
         // A token cannot be taken back, so the agent also needs a permission that can be.
         // Only the server can write room metadata, and it goes away with the room.

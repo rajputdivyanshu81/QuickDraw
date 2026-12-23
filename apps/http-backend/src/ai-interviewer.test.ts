@@ -40,7 +40,8 @@ beforeEach(() => {
     db.room.findUnique.mockImplementation(async ({ select }: any) => select.members
         ? { id: 7, adminId: 'owner', visibility: room.visibility, members: select.members.where.userId === 'cand' ? [{ role: 'CANDIDATE' }] : [] }
         : room);
-    db.interview.findUnique.mockImplementation(async () => {
+    db.interview.findUnique.mockImplementation(async ({ select }: any) => {
+        if (select.startedAt) return { startedAt: new Date(), stageEndsAt: null, endedAt: null };
         const value = enabled.length > 1 ? enabled.shift()! : enabled[0] ?? null;
         return value === null ? null : { aiEnabled: value };
     });

@@ -11,6 +11,7 @@ const db = vi.hoisted(() => {
         user: { upsert: vi.fn() },
         room: { findUnique: vi.fn(), create: vi.fn() },
         chat: { create: vi.fn() },
+        interview: { findUnique: vi.fn() },
         codeDocument: { findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn() }
     };
 });
@@ -247,6 +248,18 @@ it('outsiders receive nothing and change nothing', async () => {
     expect(s.got).toEqual([{ type: 'room_denied', roomId: '2', reason: 'denied' }]);
     expect(filesOf(c.doc)).toHaveLength(1);
     expect(c.got.some(m => m.type === 'code_awareness')).toBe(false);
+});
+
+it('a candidate can read the code of a finished interview but not change it', async () => {
+    db.interview.findUnique.mockResolvedValueOnce({ startedAt: new Date(0), stageEndsAt: null, endedAt: new Date(0) });
+    const c = await join('cand', '2'), o = await join('owner', '2');
+    await c.synced(); await o.synced();
+    const before = textOf(o.doc).toString();
+    textOf(c.doc).insert(0, 'late ');
+    await pause();
+    expect(textOf(o.doc).toString()).toBe(before);
+    textOf(o.doc).insert(0, 'still open ');
+    await waitFor(() => expect(textOf(c.doc).toString()).toContain('still open '));
 });
 
 it('stops sending after leave_room and refuses edits until the next sync', async () => {

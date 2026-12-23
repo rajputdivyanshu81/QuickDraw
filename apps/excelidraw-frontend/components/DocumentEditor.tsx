@@ -8,7 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
 import { sanitizeNotes } from "@/lib/sanitize-notes";
 
-export function DocumentEditor({ roomId, problemId: roomProblemId }: { roomId: string; problemId?: string }) {
+export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = false }: { roomId: string; problemId?: string; readOnly?: boolean }) {
     const { getToken } = useAuth();
     const [content, setContent] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -75,7 +75,7 @@ export function DocumentEditor({ roomId, problemId: roomProblemId }: { roomId: s
                     if (problem && !htmlContent.includes('contenteditable="false"')) {
                         htmlContent = getSpecCardHTML() + "<div>// Write your system design notes or API designs here...<br></div>" + (htmlContent === "<div><br></div>" ? "" : htmlContent);
                         // Sync back to database immediately
-                        axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: htmlContent }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.error(e));
+                        if (!readOnly) axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: htmlContent }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.error(e));
                     }
                     setContent(htmlContent);
                     lastPushedContent.current = htmlContent;
@@ -108,7 +108,7 @@ export function DocumentEditor({ roomId, problemId: roomProblemId }: { roomId: s
                 if (problem && !remoteContent.includes('contenteditable="false"')) {
                     remoteContent = getSpecCardHTML() + "<div>// Write your system design notes or API designs here...<br></div>" + (remoteContent === "<div><br></div>" ? "" : remoteContent);
                     // Sync back to database immediately
-                    axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: remoteContent }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.error(e));
+                    if (!readOnly) axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: remoteContent }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.error(e));
                 }
                 if (remoteContent !== content && remoteContent !== lastPushedContent.current) {
                     setContent(remoteContent);
@@ -213,7 +213,8 @@ export function DocumentEditor({ roomId, problemId: roomProblemId }: { roomId: s
             {/* Editable Content Panel */}
             <div 
                 ref={editorRef}
-                contentEditable
+                contentEditable={!readOnly}
+                suppressContentEditableWarning
                 onInput={handleInput}
                 className="flex-1 w-full [contain:paint] bg-transparent text-gray-200 focus:outline-none overflow-y-auto text-base leading-relaxed placeholder-gray-500 pb-20 prose prose-invert max-w-none pl-14 
                 [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:my-4 [&_h1]:text-white
@@ -226,7 +227,7 @@ export function DocumentEditor({ roomId, problemId: roomProblemId }: { roomId: s
             />
 
             {/* Notion-style Editor Bar */}
-            <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 bg-[#1e1e1e]/95 backdrop-blur border border-[#2a2a2a] rounded-xl px-3 py-2 flex items-center gap-3 shadow-2xl z-20 max-w-[90%] md:max-w-max">
+            {!readOnly && <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 bg-[#1e1e1e]/95 backdrop-blur border border-[#2a2a2a] rounded-xl px-3 py-2 flex items-center gap-3 shadow-2xl z-20 max-w-[90%] md:max-w-max">
                 
                 {/* Heading Menu */}
                 <div className="relative">
@@ -286,7 +287,7 @@ export function DocumentEditor({ roomId, problemId: roomProblemId }: { roomId: s
                         <Terminal className="w-4.5 h-4.5" />
                     </button>
                 </div>
-            </div>
+            </div>}
         </div>
     );
 }

@@ -226,7 +226,7 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 
 describe('what each role sees', () => {
     const publicKeys = ['aiEnabled', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'problemId', 'revealedHints', 'role', 'roomId',
-        'stage', 'stageEndsAt', 'startedAt', 'track'];
+        'stage', 'stageEndsAt', 'startedAt', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
         const { body } = await call('cand', 'GET', '/2');
@@ -237,6 +237,22 @@ describe('what each role sees', () => {
             { id: 2, author: 'AI', scores: aiScores, summary: 'shared feedback', createdAt: new Date(0).toISOString() }
         ]);
         expect(db.interviewNote.findMany).not.toHaveBeenCalled();
+    });
+
+    it('hides the problem from a candidate until the interview starts', async () => {
+        const mine = interviews.find(i => i.roomId === COMPANY);
+        mine.revealedHints = 1;
+        const secret = /parking-lot|15 minutes/;
+        for (const path of ['/2', '/2?only=interview', '']) {
+            const res = await call('cand', 'GET', path);
+            expect(res.text).not.toMatch(secret);
+            const seen = path ? res.body.interview : res.body.interviews[0];
+            expect(seen).toMatchObject({ problemId: null, followUps: [], followUpCount: 0 });
+            expect((await call('int', 'GET', path)).text).toMatch(secret);
+        }
+        mine.startedAt = new Date(0);
+        expect((await call('cand', 'GET', '/2')).body.interview).toMatchObject({ problemId: 'parking-lot', followUpCount: 3 });
+        expect((await call('cand', 'GET', '/2')).body.interview.followUps).toHaveLength(1);
     });
 
     it('a guest gets no reviews, not even shared ones', async () => {
@@ -440,6 +456,7 @@ describe('follow-ups', () => {
     });
 
     it('the candidate sees only revealed text, and it stops at the last one', async () => {
+        interviews.find(i => i.roomId === COMPANY).startedAt = new Date(0);
         const seen = async () => (await call('cand', 'GET', '/2')).body.interview;
         const { guide } = (await call('int', 'GET', '/2/guide')).body;
         const prompts = guide.followUps.map((f: any) => f.prompt);

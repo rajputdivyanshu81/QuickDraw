@@ -6,7 +6,8 @@ const db = vi.hoisted(() => ({
     user: { upsert: vi.fn() },
     room: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     chat: { findMany: vi.fn() },
-    interview: { findUnique: async () => ({ aiEnabled: true }) }
+    times: { startedAt: new Date() as Date | null, stageEndsAt: null, endedAt: null as Date | null },
+    interview: { findUnique: async () => ({ aiEnabled: true, ...db.times }) }
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('livekit-server-sdk', async load => ({
@@ -72,6 +73,21 @@ it.each([['cand', 2], ['owner', 2], ['stranger', 1]])('%s can use room %i', asyn
     const grant = JSON.parse(Buffer.from(token.body.token.split('.')[1], 'base64url').toString());
     expect(grant.video.room).toBe(`interview-${id}`);
 });
+
+it.each([['waiting', null, null, ''], ['finished', new Date(0), new Date(0), 'notes']])(
+    'a candidate in a %s interview cannot change the notes or call the AI', async (_, startedAt, endedAt, seen) => {
+        db.times = { startedAt, stageEndsAt: null, endedAt };
+        try {
+            expect((await call('cand', '/document/2')).body).toEqual({ document: seen });
+            expect((await call('cand', '/document/2', 'PUT', { document: 'x' })).status).toBe(409);
+            expect((await voice('cand', '2')).status).toBe(403);
+            expect(db.room.update).not.toHaveBeenCalled();
+            expect((await call('owner', '/document/2')).body).toEqual({ document: 'notes' });
+            expect((await call('owner', '/document/2', 'PUT', { document: 'x' })).status).toBe(200);
+        } finally {
+            db.times = { startedAt: new Date(), stageEndsAt: null, endedAt: null };
+        }
+    });
 
 it('voice by room name and by id lands in the same call', async () => {
     expect((await voice('u', 'interview-open')).body.roomName).toBe('interview-1');

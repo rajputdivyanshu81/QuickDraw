@@ -308,6 +308,40 @@ describe('interview stage and timer', () => {
         expect(states(c)[1].endedAt).toBeTruthy();
     });
 
+    it('finishing locks the work for the candidate only, and reopening unlocks it', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        o.send(stage('DONE'));
+        await until(() => expect(states(c)).toHaveLength(1));
+        c.send(draw('2')); // was on its way when the interviewer finished
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+        db.chat.create.mockClear();
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 6000);
+        const edits = [draw('2'), { type: 'update_shape', roomId: '2', shape: { id: 'abc' } }, { type: 'delete_shape', roomId: '2', shapeId: 'abc' }];
+        edits.forEach(c.send);
+        await settle(c);
+        for (const f of [db.chat.create, db.chat.update, db.chat.deleteMany]) expect(f).not.toHaveBeenCalled();
+        o.send(draw('2'));
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+
+        o.send(stage('CODE', 5));
+        await until(() => expect(states(c)).toHaveLength(2));
+        c.send(draw('2'));
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(2));
+        clock.mockRestore();
+    });
+
+    it('a candidate who opens a finished interview cannot change it', async () => {
+        Object.assign(row, { startedAt: new Date(0), endedAt: new Date(0) });
+        rooms[1]!.id = 77; // not a room another test finished
+        const c = await connect('cand');
+        await join(c, 'secret');
+        c.send({ ...draw('2'), roomId: 'secret' });
+        await settle(c);
+        expect(db.chat.create).not.toHaveBeenCalled();
+    });
+
     it('a candidate, or a guest in a link room, cannot change it', async () => {
         const c = await connect('cand'), g = await connect('stranger');
         await join(c, '2'); await join(g, '1');

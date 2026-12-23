@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { syncUser } from "@repo/db/user-sync";
-import { canControlInterview } from '@repo/db/interview-access';
+import { canControlInterview, interviewTimes, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
 import { CodeRooms } from './code-rooms';
@@ -25,6 +25,15 @@ interface User {
 const users: User[] = [];
 
 const codeRooms = new CodeRooms(prismaClient);
+
+/** When the work locks (ms), for interviews a candidate has open. After that they may only look. */
+const workLocks = new Map<number, number>();
+const WORK_EVENTS: readonly ClientMessage["type"][] = ["chat", "update_shape", "delete_shape", "code_update"];
+
+function setWorkLock(roomId: number, at: Date | null) {
+  if (at) workLocks.set(roomId, at.getTime());
+  else workLocks.delete(roomId);
+}
 
 let stopping: Promise<void> | undefined;
 /** Disconnects everyone and saves code that is still only in memory. */
@@ -148,6 +157,10 @@ wss.on('connection', async function connection(ws, request) {
   /** Opening an unknown name creates that room. Unknown numeric ids do not. */
   async function openRoom(key: string): Promise<RoomAccess> {
     const access = await getRoomAccess(prismaClient, userId, key);
+    if (access.status === "ok" && access.role === "CANDIDATE") {
+      const times = await prismaClient.interview.findUnique({ where: { roomId: access.roomId }, select: interviewTimes });
+      setWorkLock(access.roomId, times && workLocksAt(times));
+    }
     const parsed = parseRoomKey(key);
     if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
     try {
@@ -280,6 +293,7 @@ wss.on('connection', async function connection(ws, request) {
       return;
     }
     const { roomId } = access;
+    if (access.role === "CANDIDATE" && WORK_EVENTS.includes(event.type) && Date.now() >= (workLocks.get(roomId) ?? Infinity)) return;
     const name = userData?.name || "User";
 
     switch (event.type) {
@@ -363,6 +377,7 @@ wss.on('connection', async function connection(ws, request) {
           },
           select: interviewState
         });
+        setWorkLock(roomId, workLocksAt(state));
         broadcast(roomId, { type: "interview_state", ...state, serverNow: now });
         return;
       }

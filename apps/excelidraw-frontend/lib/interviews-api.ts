@@ -16,6 +16,8 @@ export interface Interview {
     stageEndsAt: string | null;
     startedAt: string | null;
     endedAt: string | null;
+    /** When a candidate can no longer change anything. null before the start. */
+    workLocksAt: string | null;
     aiEnabled: boolean;
     revealedHints: number;
     createdAt: string;

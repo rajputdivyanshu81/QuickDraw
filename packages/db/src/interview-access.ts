@@ -1,4 +1,4 @@
-import type { RoomVisibility } from '@prisma/client';
+import type { PrismaClient, RoomVisibility } from '@prisma/client';
 import type { RoomAccessRole } from './access';
 
 /**
@@ -15,4 +15,44 @@ export function canControlInterview(role: RoomAccessRole): boolean {
  */
 export function interviewMode(visibility: RoomVisibility): 'company' | 'solo' {
     return visibility === 'PRIVATE' ? 'company' : 'solo';
+}
+
+export const interviewTimes = { startedAt: true, stageEndsAt: true, endedAt: true } as const;
+type Times = Record<keyof typeof interviewTimes, Date | null>;
+
+/** Work sent just before Finish may still be on its way. Browsers lock at once. */
+const LOCK_GRACE_MS = 5_000;
+/** For interviews that nobody finishes. */
+const OPEN_FOR_MS = 24 * 60 * 60_000;
+
+/** When a candidate's board, code and notes lock. null before the start. */
+export function workLocksAt({ startedAt, stageEndsAt, endedAt }: Times): Date | null {
+    if (!startedAt) return null;
+    if (endedAt) return new Date(endedAt.getTime() + LOCK_GRACE_MS);
+    // Counting from the running stage as well lets an interviewer reopen an old interview
+    return new Date(Math.max(startedAt.getTime(), stageEndsAt?.getTime() ?? 0) + OPEN_FOR_MS);
+}
+
+/**
+ * `waiting`: not started, so the problem is still secret. `finished`: the work is locked.
+ * Interviewers, and people practising alone, are always `open`.
+ */
+export type CandidatePhase = 'waiting' | 'open' | 'finished';
+
+export function candidatePhase(role: RoomAccessRole, interview: Times | null | undefined): CandidatePhase {
+    if (role !== 'CANDIDATE' || !interview) return 'open';
+    const locksAt = workLocksAt(interview);
+    if (!locksAt) return 'waiting';
+    return Date.now() >= locksAt.getTime() ? 'finished' : 'open';
+}
+
+/** The same, for callers that have not loaded the interview. Asks the database only about candidates. */
+export async function loadCandidatePhase(
+    db: Pick<PrismaClient, 'interview'>,
+    role: RoomAccessRole,
+    roomId: number
+): Promise<CandidatePhase> {
+    if (role !== 'CANDIDATE') return 'open';
+    const times = await db.interview.findUnique({ where: { roomId }, select: interviewTimes });
+    return candidatePhase(role, times);
 }

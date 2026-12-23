@@ -22,6 +22,7 @@ import { BriefPanel } from "./interview/BriefPanel";
 import { RevealButton } from "./interview/FollowUps";
 import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { StageBar } from "./interview/StageBar";
+import { WaitingPanel } from "./interview/WaitingPanel";
 import type { InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
@@ -149,13 +150,20 @@ export function Canvas({
 
     const isLld = interview?.track === "LLD";
     const [tab, setTab] = useState<(typeof LLD_TABS)[number]>("Brief");
+    // The server enforces both. A candidate sees nothing of the problem before the start
+    // and can only look after the end.
+    const isCandidate = interview?.role === "CANDIDATE";
+    const waiting = isCandidate && !interview.startedAt;
+    const locked = isCandidate && (!!live?.endedAt
+        || (!!interview.workLocksAt && Date.parse(interview.workLocksAt) <= Date.now()));
     const [diagramText, setDiagramText] = useState("");
     const [codeText, setCodeText] = useState("");
     const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
 
     // The socket says that something changed. The text of a follow-up comes over HTTP.
     const outdated = !!live && !!interview
-        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled);
+        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled
+            || !live.startedAt !== !interview.startedAt || !live.endedAt !== !interview.endedAt);
     useEffect(() => {
         if (outdated) void refreshInterview();
     }, [outdated, refreshInterview]);
@@ -249,6 +257,13 @@ export function Canvas({
         }
     }, [backgroundColor]);
 
+    const lockedRef = useRef(locked);
+    lockedRef.current = locked;
+    useEffect(() => {
+        drawerRef.current?.setReadOnly(locked);
+        if (locked) setUmlTarget(null);
+    }, [locked]);
+
     const [pptOpen, setPptOpen] = useState(false);
     const [slides, setSlides] = useState<{
         id: string;
@@ -330,6 +345,7 @@ export function Canvas({
                     drawer.updateClassKind(classKind);
                     drawer.updateRelation(relation);
                     drawer.updateBackgroundColor(backgroundColor);
+                    drawer.setReadOnly(lockedRef.current);
                 }
             };
             setup();
@@ -388,6 +404,7 @@ export function Canvas({
         <div style={{ "--stage-bar": `${stageBarHeight}px` } as React.CSSProperties} className="flex flex-col w-screen h-screen overflow-hidden bg-[#121212]">
             {live && interview && (
                 <StageBar live={live} track={interview.track} canControl={canUsePanel} onStage={setStage}
+                    confirmStart={interview.mode === "company"} locked={locked}
                     reveal={canUsePanel && (
                         <RevealButton
                             roomId={roomId}
@@ -456,12 +473,12 @@ export function Canvas({
             </div>
 
             {/* Document Panel. In an LLD interview it is hidden, not removed, so the code keeps syncing. */}
-            {(viewMode !== "canvas" || isLld) && (
+            {(viewMode !== "canvas" || (isLld && !waiting)) && (
                 <div 
                     style={{ width: viewMode === "both" ? `${splitRatio}%` : "100%" }}
                     className={`h-full shrink-0 overflow-hidden ${viewMode === "canvas" ? "hidden" : ""} ${isResizingSplit ? "pointer-events-none select-none" : ""}`}
                 >
-                    {isLld ? (
+                    {waiting ? <WaitingPanel /> : isLld ? (
                         <div className="flex h-full flex-col bg-[#121212]">
                             <div role="tablist" aria-label="Interview" className="flex h-14 shrink-0 items-center gap-1 border-b border-[#2a2a2a] pl-20 pr-3">
                                 {LLD_TABS.map((name, i) => (
@@ -496,15 +513,16 @@ export function Canvas({
                                     <BriefPanel problem={LLD_PROBLEMS.find((p) => p.id === interview.problemId)} followUps={interview.followUps} />
                                 </div>
                                 <div role="tabpanel" id="panel-Notes" aria-labelledby="tab-Notes" hidden={tab !== "Notes"} className="h-full">
-                                    <DocumentEditor roomId={roomId} />
+                                    <DocumentEditor roomId={roomId} readOnly={locked} />
                                 </div>
                                 <div role="tabpanel" id="panel-Code" aria-labelledby="tab-Code" hidden={tab !== "Code"} className="h-full pl-[72px]">
-                                    <CodeEditor roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText} />
+                                    {/* A new copy on locking or unlocking shows exactly what the server has */}
+                                    <CodeEditor key={String(locked)} readOnly={locked} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText} />
                                 </div>
                             </div>
                         </div>
                     ) : (
-                        <DocumentEditor roomId={roomId} problemId={interview?.problemId ?? undefined} />
+                        <DocumentEditor roomId={roomId} problemId={interview?.problemId ?? undefined} readOnly={locked} />
                     )}
                 </div>
             )}
@@ -618,7 +636,7 @@ export function Canvas({
                         </>
                     )}
 
-                    <Toolbar 
+                    {!locked && <Toolbar 
                         selectedTool={selectedTool} 
                         onSelect={(t) => setSelectedTool(t)} 
                         selectedColor={selectedColor}
@@ -632,9 +650,9 @@ export function Canvas({
                         onPptToggle={() => setPptOpen(!pptOpen)}
                         chatOpen={chatOpen}
                         onChatToggle={() => setChatOpen(!chatOpen)}
-                    />
+                    />}
 
-                    {!umlTarget && (selectedTool === "class" || selectedTool === "connector") && (
+                    {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
                         <UmlOptions
                             tool={selectedTool}
                             classKind={classKind}
