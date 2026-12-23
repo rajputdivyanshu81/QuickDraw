@@ -1,20 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import { createDraft } from "@/lib/draft";
 import { InterviewApiError, errorMessage } from "@/lib/interviews-api";
 import { MAX_NOTE_LENGTH, NotesAutosave, isNoteDraft, type NotesState } from "@/lib/notes-autosave";
 import { ErrorNote } from "./ErrorNote";
 
-/** Private notes for one interviewer, saved while they type. */
-export function NotesEditor({ roomId, userId }: { roomId: string; userId: string }) {
+export type PrivateNotes = ReturnType<typeof usePrivateNotes>;
+
+/** Private notes of one interviewer. The guide adds lines to them too. */
+export function usePrivateNotes(roomId: string, userId: string, enabled: boolean) {
     const api = useInterviewsApi();
     const [notes, setNotes] = useState<NotesAutosave | null>(null);
     const [error, setError] = useState<unknown>(null);
     const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
+        if (!enabled) return;
         let opened: NotesAutosave | null = null;
         let closed = false;
         setError(null);
@@ -50,16 +54,24 @@ export function NotesEditor({ roomId, userId }: { roomId: string; userId: string
             window.removeEventListener("beforeunload", warn);
             document.removeEventListener("visibilitychange", saveWhenHidden);
         };
-    }, [api, roomId, userId, attempt]);
+    }, [api, enabled, roomId, userId, attempt]);
 
+    return { notes, error, retry: () => setAttempt((n) => n + 1) };
+}
+
+/** Writing whole sentences takes attention away from the candidate. */
+const QUICK_NOTES = ["Good", "Concern", "Hint given"];
+
+/** Saved while they type. `stamp` starts a one-click note with the time and stage. */
+export function NotesEditor({ notes: { notes, error, retry }, stamp }: { notes: PrivateNotes; stamp: () => string }) {
     return (
         <section className="iv-panel-section" aria-labelledby="iv-notes-title">
             <h3 id="iv-notes-title">Private notes</h3>
             <p id="iv-notes-hint" className="iv-hint">Only interviewers can read these. The candidate never sees them.</p>
             {notes
-                ? <Editor notes={notes} />
+                ? <Editor notes={notes} stamp={stamp} />
                 : error
-                    ? <ErrorNote error={error} onRetry={() => setAttempt((n) => n + 1)} />
+                    ? <ErrorNote error={error} onRetry={retry} />
                     : <p role="status" className="iv-hint">Loading your notes…</p>}
         </section>
     );
@@ -77,7 +89,8 @@ function statusText({ status, text, error }: NotesState): string {
     }
 }
 
-function Editor({ notes }: { notes: NotesAutosave }) {
+function Editor({ notes, stamp }: { notes: NotesAutosave; stamp: () => string }) {
+    const box = useRef<HTMLTextAreaElement>(null);
     const state = useSyncExternalStore(notes.subscribe, notes.getState, notes.getState);
     const save = useCallback(() => { void notes.flush(); }, [notes]);
     const isProblem = state.status === "failed" || state.status === "too-long" || state.status === "conflict";
@@ -85,7 +98,19 @@ function Editor({ notes }: { notes: NotesAutosave }) {
     return (
         <>
             {state.restored && <p className="iv-hint">We restored text that had not been saved.</p>}
+            <div className="iv-quick" role="group" aria-label="Add a note with the time and stage">
+                {QUICK_NOTES.map((kind) => (
+                    <button key={kind} type="button" className="iv-btn iv-btn-quiet" onClick={() => {
+                        flushSync(() => notes.addLine(`${stamp()}${kind}: `));
+                        const { current } = box;
+                        current?.focus();
+                        current?.setSelectionRange(current.value.length, current.value.length);
+                        if (current) current.scrollTop = current.scrollHeight;
+                    }}>{kind}</button>
+                ))}
+            </div>
             <textarea
+                ref={box}
                 className="iv-input"
                 rows={9}
                 aria-labelledby="iv-notes-title"

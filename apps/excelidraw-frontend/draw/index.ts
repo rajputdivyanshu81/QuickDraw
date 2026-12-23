@@ -1128,12 +1128,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     /** Zooms and moves so that everything on the board can be seen. */
     const fitToBoard = () => {
-        const paths = layoutConnectors(existingShapes);
-        ctx.font = "20px Arial"; // text is measured with it
-        const boxes = existingShapes.flatMap(shape => getShapeBoundingBox(shape, ctx, paths) ?? []);
-        if (boxes.length === 0) return resetView();
-        const left = Math.min(...boxes.map(b => b.x)), top = Math.min(...boxes.map(b => b.y));
-        const width = Math.max(...boxes.map(b => b.x + b.width)) - left, height = Math.max(...boxes.map(b => b.y + b.height)) - top;
+        const box = boxAround(existingShapes, ctx);
+        if (!box) return resetView();
+        const { x: left, y: top, width, height } = box;
         const board = canvas.getBoundingClientRect();
         const margin = 48;
         // The toolbar covers the right or top edge
@@ -1429,6 +1426,40 @@ function getShapeBoundingBox(shape: Shape, ctx: CanvasRenderingContext2D, connec
     return null;
 }
 
+/** The area that holds everything on the board, or null when it is empty. */
+function boxAround(shapes: Shape[], ctx: CanvasRenderingContext2D): { x: number, y: number, width: number, height: number } | null {
+    const paths = layoutConnectors(shapes);
+    ctx.font = "20px Arial"; // text is measured with it
+    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const shape of shapes) {
+        const box = getShapeBoundingBox(shape, ctx, paths);
+        if (!box) continue;
+        left = Math.min(left, box.x);
+        top = Math.min(top, box.y);
+        right = Math.max(right, box.x + box.width);
+        bottom = Math.max(bottom, box.y + box.height);
+    }
+    return left > right ? null : { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+const PICTURE_MARGIN = 24;
+/** Browsers refuse much larger canvases. */
+const MAX_PICTURE_SIDE = 4000;
+
+/** Draws the whole board as one picture, for the report. Returns false when there is nothing on it. */
+export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[]): boolean {
+    const ctx = canvas.getContext("2d");
+    const box = ctx && boxAround(shapes, ctx);
+    if (!ctx || !box) return false;
+    const width = box.width + PICTURE_MARGIN * 2, height = box.height + PICTURE_MARGIN * 2;
+    const ratio = Math.min(2, MAX_PICTURE_SIDE / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * ratio));
+    canvas.height = Math.max(1, Math.round(height * ratio));
+    canvas.style.width = `${width}px`;
+    renderScene(shapes, canvas, ctx, { x: PICTURE_MARGIN - box.x, y: PICTURE_MARGIN - box.y, scale: 1 }, "#ffffff", new Map());
+    return true;
+}
+
 function clearCanvas(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, camera: { x: number, y: number, scale: number }, backgroundColor: string, imageCache: Map<string, HTMLImageElement>, selectedShape: Shape | null = null, laserPointers?: Map<string, LaserPointerData>, selectedShapes: Shape[] = []) {
     renderScene(existingShapes, canvas, ctx, camera, backgroundColor, imageCache, selectedShape, laserPointers, selectedShapes);
 }
@@ -1631,7 +1662,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
  * to stop. If a page fails, the pages already loaded stay on the board.
  */
 /** Returns true once every page has been read. */
-async function loadShapes(roomId: string, getToken: () => Promise<string>, onPage: (shapes: Shape[]) => boolean): Promise<boolean> {
+export async function loadShapes(roomId: string, getToken: () => Promise<string>, onPage: (shapes: Shape[]) => boolean): Promise<boolean> {
     let after: number | undefined;
     try {
         do {

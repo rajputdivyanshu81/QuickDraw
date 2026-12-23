@@ -152,6 +152,10 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 prompt: 'Local offices want to pay monthly for places that are kept for their staff. How would you add that?',
                 lookFor: 'Reserved spots are left out when finding a place for the public, and pass holders have their own way to find a spot and are not charged on exit. Watch for "if monthly" checks spread over several classes.',
             },
+            {
+                prompt: 'Two cars arrive at different entrances at the same moment, and one suitable place is left. Walk me through what happens in your code.',
+                lookFor: 'Finding a place and taking it must be one step that only one entrance can do at a time. A lock around the whole search is simple and fine here. Taking the place with a check that can fail, then searching again, also works. The driver who loses is turned away or gets another size, and never a ticket for a taken place.',
+            },
         ],
         patterns: [
             { name: 'Strategy', why: 'Choosing a spot and working out a price are both rules the owner will change without changing the rest.' },
@@ -256,6 +260,10 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
             {
                 prompt: 'The top floor is now private, and only people with a badge can go there. Where does that check belong?',
                 lookFor: 'The check happens when a cabin request is made, before it reaches the stop plan. Movement and dispatch do not change. Strong candidates ask whether someone already on the top floor can call an elevator without a badge.',
+            },
+            {
+                prompt: 'Buttons are pressed on many floors while the elevators are moving. What could go wrong when these happen at the same moment, and how do you prevent it?',
+                lookFor: 'The stop list of a car is changed by button presses and read by the movement loop. Either one lock protects each car, or presses go into a queue that only the movement loop reads. A call must be given to one car, not two, and must not be lost when it arrives just as the doors close.',
             },
         ],
         patterns: [
@@ -370,6 +378,10 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
             {
                 prompt: 'At the end of a trip, the group wants to settle up with as few payments as they can. How would you work that out?',
                 lookFor: 'Work out one net amount per person, then match people who owe with people who are owed. Each payment clears at least one person, so n people need at most n - 1 payments. This does not always give the fewest possible payments, and finding the true minimum is a hard problem (NP-hard). Saying so is a strong sign.',
+            },
+            {
+                prompt: 'Two people in the same group add an expense at the same moment. How do you make sure the balances stay right?',
+                lookFor: 'Reading a balance, adding to it and writing it back must not overlap with another expense in that group. One lock for each group is enough, and groups do not wait for each other. If balances are worked out from the list of expenses, only adding to the list needs protection. A double click should not save the same expense twice.',
             },
         ],
         patterns: [
@@ -686,6 +698,10 @@ const LLD_ANSWERS: Record<LldProblemId, LldAnswer> = {
                 prompt: 'The library now lends e-books too. It buys a set number of licences, and a loan ends by itself on the due date. What fits and what does not?',
                 lookFor: 'Title, loan and hold still fit. A licence takes the place of a physical copy, but has no barcode, cannot be lost and is never late. Look for a shared idea of "something that can be lent", not empty methods on an EbookCopy class. A loan that ends by itself must still move the queue on.',
             },
+            {
+                prompt: 'Two desks lend the last copy of a book at the same moment, while someone else is waiting for it. What does your code do?',
+                lookFor: 'Checking the queue, checking the copy and creating the loan are one protected step. The waiting member comes first, so a desk cannot lend that copy to anyone else. The second desk gets a clear answer and not an error. Watch for the member\'s own limit too: two desks could each see one book left.',
+            },
         ],
         patterns: [
             { name: 'Strategy', why: 'Fines and lending limits are rules that differ by member and change over time.' },
@@ -962,14 +978,6 @@ export function isLldProblemId(id: string): id is LldProblemId {
 /** Problem ids come from links and the database, so an unknown one gives undefined. */
 export function getLldAnswer(id: string): LldAnswer | undefined {
     return isLldProblemId(id) ? LLD_ANSWERS[id] : undefined;
-}
-
-/**
- * The follow-ups a candidate may see: prompts only, never what to look for.
- * `count` is how many have been revealed so far.
- */
-export function getRevealedFollowUps(id: string, count: number): string[] {
-    return getLldAnswer(id)?.followUps.slice(0, Math.max(0, count)).map((f) => f.prompt) ?? [];
 }
 
 /** The answer as text for the AI reviewer. Private: never send it to a browser. */

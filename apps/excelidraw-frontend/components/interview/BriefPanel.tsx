@@ -1,7 +1,7 @@
 import type { LldProblem } from "@/config/lld-problems";
 
 interface BriefPanelProps {
-    problem: LldProblem | undefined;
+    problem: Omit<LldProblem, "id"> | undefined;
     /** Text of the follow-ups revealed so far. */
     followUps: string[];
 }
@@ -23,10 +23,10 @@ export function BriefPanel({ problem, followUps }: BriefPanelProps) {
             <header>
                 <h2 className="text-xl font-bold text-white">{problem.title}</h2>
                 <p className="mt-1 text-xs text-gray-400">{problem.difficulty}</p>
-                <p className="mt-3">{problem.description}</p>
+                <p className="mt-3 whitespace-pre-wrap">{problem.description}</p>
             </header>
             <List title="Requirements" items={problem.requirements} />
-            <List title="Constraints" items={problem.constraints} />
+            {problem.constraints.length > 0 && <List title="Constraints" items={problem.constraints} />}
             <p className="text-gray-400">Some details are left out on purpose. Ask about them, or write down what you assume.</p>
             {/* Announced when one appears */}
             <section aria-live="polite" aria-label="Follow-up requirements">

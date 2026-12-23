@@ -1,10 +1,13 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
 import type { AiSettings } from "@repo/common/ai";
+import type { Question, RoundMinutes } from "@repo/common/interview";
 
 export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST";
 export type InviteRole = "INTERVIEWER" | "CANDIDATE";
 export type Track = "HLD" | "LLD";
+
+export type Brief = Pick<Question, "title" | "difficulty" | "description" | "requirements" | "constraints">;
 
 export interface Interview {
     roomId: number;
@@ -12,6 +15,10 @@ export interface Interview {
     role: Role;
     track: Track | null;
     problemId: string | null;
+    /** The brief of a question the interviewer wrote. null for built-in problems, which are in config/. */
+    question: Brief | null;
+    /** 0 is practice without a timer. */
+    roundMinutes: RoundMinutes;
     stage: string;
     stageEndsAt: string | null;
     startedAt: string | null;
@@ -20,7 +27,11 @@ export interface Interview {
     workLocksAt: string | null;
     aiEnabled: boolean;
     revealedHints: number;
+    /** Seconds left while the timer is paused. */
+    pausedSeconds: number | null;
     createdAt: string;
+    /** The average score someone gave themselves. Only in lists. */
+    ownScore?: number | null;
 }
 
 export interface Member { userId: string; name: string | null; role: Role }
@@ -46,7 +57,7 @@ export interface HumanReview extends ReviewBase { author: "HUMAN"; scores: Recor
 export interface AiReview extends ReviewBase { author: "AI"; scores: Record<string, AiRating | null> }
 export type Review = HumanReview | AiReview;
 
-/** Answer notes for the problem. Only the owner and interviewers of a company interview may fetch them. */
+/** Answer notes for the problem. For interviewers, and for someone who has finished practising. */
 export interface Guide {
     alternativeDesigns: string;
     clarifications: { question: string; answer: string }[];
@@ -58,6 +69,14 @@ export interface Guide {
     rubric: Record<string, { weak: string; strong: string }>;
 }
 
+/** The private part of a question someone wrote themselves. */
+export type OwnGuide = Pick<Question, "notes" | "followUps">;
+
+/** A question in "My questions". It is a draft while anything is missing. */
+export interface SavedQuestion { id: number; updatedAt: string; question: Question; missing: string[] }
+
+export interface Clues { shown: string[]; total: number }
+
 export interface Note { authorId: string; authorName: string | null; body: string; updatedAt: string }
 export interface Invite { id: string; role: InviteRole; expiresAt: string; usedAt: string | null; createdAt: string }
 /** The only response that holds the token. The server keeps just a hash of it. */
@@ -68,9 +87,32 @@ export interface LiveInterview extends Interview {
     followUps: string[];
     /** How many the problem has in total. 0 for HLD. */
     followUpCount: number;
+    /** Hints for each stage. Only for the person practising. */
+    clues?: Record<string, Clues>;
 }
-export interface InterviewDetails { interview: LiveInterview; reviews: Review[]; members?: Member[] }
-export interface Report { interview: Interview; members: Member[]; notes: Note[]; reviews: Review[] }
+export interface InterviewDetails { interview: LiveInterview; reviews: Review[]; members?: Member[]; scoreFirst?: boolean }
+export interface Report {
+    interview: LiveInterview;
+    members: Member[];
+    notes: Note[];
+    reviews: Review[];
+    /** Others' notes and scores are left out until this interviewer has scored. */
+    scoreFirst: boolean;
+    /** The shared notes as HTML. Untrusted. */
+    document: string;
+    /** The code files, as a Yjs update in base64. null when the code was never opened. */
+    code: string | null;
+}
+
+export interface NewInterview {
+    mode: "company" | "solo";
+    track: Track;
+    /** One of these two. */
+    problemId?: string;
+    questionId?: number;
+    roundMinutes: RoundMinutes;
+    aiEnabled: boolean;
+}
 
 export const MAX_DIAGRAM_CHARS = 12_000;
 export const MAX_CODE_CHARS = 30_000;
@@ -197,8 +239,11 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
     return {
         list: (before?: number) =>
             request<{ interviews: Interview[]; nextBefore: number | null }>("GET", before ? `?before=${before}` : ""),
-        create: (input: { mode: "company" | "solo"; track: Track; problemId: string; aiEnabled: boolean }) =>
-            request<{ interview: Interview }>("POST", "", input),
+        create: (input: NewInterview) => request<{ interview: LiveInterview }>("POST", "", input),
+        /** A new empty room with the same problem and rules. */
+        again: (roomId: number | string) => request<{ interview: LiveInterview }>("POST", `${room(roomId)}/again`),
+        removeMember: (roomId: number | string, userId: string) =>
+            request<{ success: true }>("DELETE", `${room(roomId)}/members/${encodeURIComponent(userId)}`),
         get: (roomId: number | string) => request<InterviewDetails>("GET", room(roomId)),
         /** Faster than `get`: no reviews or members. */
         getInterview: (roomId: number | string) =>
@@ -223,7 +268,10 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
 
         revealHint: (roomId: number | string, current: number) =>
             request<{ revealedHints: number; followUps: string[] }>("POST", `${room(roomId)}/hints`, { current }),
-        guide: (roomId: number | string) => request<{ guide: Guide | null }>("GET", `${room(roomId)}/guide`),
+        guide: (roomId: number | string) => request<{ guide: Guide | null; ownGuide: OwnGuide | null }>("GET", `${room(roomId)}/guide`),
+        /** `current` is the count on screen, so a double click uses only one. */
+        clue: (roomId: number | string, stage: string, current: number) =>
+            request<Clues>("POST", `${room(roomId)}/clues`, { stage, current }),
         /** The AI can take a minute to answer. Longer work is cut to what the server accepts. */
         requestAiReview: (roomId: number | string, work: { diagram: string; code: string }, ai: AiSettings) =>
             request<{ review: AiReview }>("POST", `${room(roomId)}/review`, {
@@ -233,6 +281,12 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             }, AI_TIMEOUT_MS),
         setAi: (roomId: number | string, enabled: boolean) =>
             request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+
+        questions: () => call<{ questions: SavedQuestion[] }>("GET", "/questions"),
+        /** Saves a new question, or an existing one when it has an id. */
+        saveQuestion: (question: Question, id?: number) =>
+            call<SavedQuestion>(id ? "PUT" : "POST", id ? `/questions/${id}` : "/questions", question),
+        deleteQuestion: (id: number) => call<{ success: true }>("DELETE", `/questions/${id}`),
 
         /** Fails with the reason if the key or model does not work. */
         checkAiKey: (ai: AiSettings) => call<{ ok: true }>("POST", "/ai/check", { ai }, AI_CHAT_TIMEOUT_MS),

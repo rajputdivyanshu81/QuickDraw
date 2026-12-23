@@ -8,7 +8,8 @@ export const ROLE_LABELS: Record<Role, string> = {
     GUEST: "Guest",
 };
 
-export function problemTitle({ track, problemId }: Pick<Interview, "track" | "problemId">): string {
+export function problemTitle({ track, problemId, question }: Pick<Interview, "track" | "problemId" | "question">): string {
+    if (question) return question.title;
     const problems = PRACTICE_TRACKS.find((t) => t.label === track)?.problems;
     return problems?.find((p) => p.id === problemId)?.title ?? problemId ?? "Interview";
 }

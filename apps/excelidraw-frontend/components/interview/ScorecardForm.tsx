@@ -15,10 +15,12 @@ function isScorecard(value: unknown): value is Scorecard {
 }
 
 /** Saved only on request, because saving stops sharing the scorecard with the candidate. */
-export function ScorecardForm({ roomId, userId, track, saved, rubric, onSaved }: {
+export function ScorecardForm({ roomId, userId, track, practice = false, saved, rubric, onSaved }: {
     roomId: string;
     userId: string;
     track: Track | null;
+    /** Someone scoring their own practice. */
+    practice?: boolean;
     /** This interviewer's own scorecard, if they have one. */
     saved: HumanReview | undefined;
     /** What weak and strong look like for this problem, if we have it. */
@@ -79,7 +81,8 @@ export function ScorecardForm({ roomId, userId, track, saved, rubric, onSaved }:
 
     return (
         <section className="iv-panel-section" aria-labelledby="iv-score-title">
-            <h3 id="iv-score-title">Scorecard</h3>
+            <h3 id="iv-score-title">{practice ? "Score yourself" : "Scorecard"}</h3>
+            {practice && <p className="iv-hint">Do this before you open the model answer. An honest score shows you what to practise next.</p>}
             <dl className="iv-levels">
                 {SCORE_LEVELS.map((level) => (
                     <div key={level.value}><dt>{level.value} {level.name}</dt><dd>{level.meaning}</dd></div>
@@ -122,7 +125,7 @@ export function ScorecardForm({ roomId, userId, track, saved, rubric, onSaved }:
                     ))}
 
                     <label className="iv-label" htmlFor="iv-summary">Summary</label>
-                    <p id="iv-summary-hint" className="iv-hint">Say what you saw. The candidate can read this if you share it.</p>
+                    <p id="iv-summary-hint" className="iv-hint">{practice ? "What went well, and what will you do differently next time?" : "Say what you saw. The candidate can read this if you share it."}</p>
                     <textarea
                         id="iv-summary"
                         className="iv-input"
@@ -138,7 +141,7 @@ export function ScorecardForm({ roomId, userId, track, saved, rubric, onSaved }:
                 )}
                 {problem && <p role="alert" className="iv-status is-problem">{problem}</p>}
                 {error !== null && <ErrorNote error={error} />}
-                <button type="submit" className="iv-btn" disabled={busy}>{busy ? "Saving…" : "Save scorecard"}</button>
+                <button type="submit" className="iv-btn" disabled={busy}>{busy ? "Saving…" : practice ? "Save my score" : "Save scorecard"}</button>
                 <p role="status" className="iv-status">
                     {busy ? "" : dirty ? "Not saved yet" : saved ? "Saved" : ""}
                 </p>

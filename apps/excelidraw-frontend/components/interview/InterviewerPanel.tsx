@@ -1,16 +1,20 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { X } from "lucide-react";
+import { ExternalLink, X } from "lucide-react";
 import { useInterviewsApi, useLoad, type InterviewStatus } from "@/hooks/useInterviews";
+import type { LiveStage } from "@/hooks/useInterviewStage";
+import { noteStamp } from "@/lib/interview-stages";
 import { canControl, type AiReview, type HumanReview, type InterviewDetails } from "@/lib/interviews-api";
 import { AiReviewRequest } from "./AiReviewRequest";
 import { AiSwitch } from "./AiSwitch";
 import { ErrorNote } from "./ErrorNote";
 import { FollowUpControl } from "./FollowUps";
-import { InterviewerGuide } from "./InterviewerGuide";
-import { NotesEditor } from "./NotesEditor";
+import { InterviewerGuide, OwnQuestionGuide } from "./InterviewerGuide";
+import { NotesEditor, usePrivateNotes } from "./NotesEditor";
+import { People } from "./People";
+import { PracticeCoach } from "./PracticeCoach";
 import { ScorecardForm } from "./ScorecardForm";
 import "./interview.css";
 
@@ -18,6 +22,7 @@ interface InterviewerPanelProps {
     roomId: string;
     /** From useInterviewStatus. The room already loads it, so the panel does not ask again. */
     status: InterviewStatus;
+    live: LiveStage | null;
     open: boolean;
     onClose: () => void;
     /** The class diagram as text. Leave out both this and codeText to hide "Get AI feedback". */
@@ -35,15 +40,28 @@ export const panelTitle = (mode: "company" | "solo") => (mode === "solo" ? "Prac
 export function InterviewerPanel(props: InterviewerPanelProps) {
     const { userId } = useAuth();
     const { details, refresh, patch } = props.status;
+    // While the tools are in their own window there is no second copy here, so notes have one place to be typed.
+    const [detached, setDetached] = useState(false);
+    useEffect(() => { if (props.open) setDetached(false); }, [props.open]);
 
     if (!userId || !details || !canControl(details.interview.role)) return null;
 
     const { open } = props;
+    const isCompany = details.interview.mode === "company";
     const title = panelTitle(details.interview.mode);
     const close = () => {
         props.onClose();
         // The clicked button is about to disappear, so move focus to the one that opens the panel.
         document.getElementById("iv-panel-toggle")?.focus();
+    };
+
+    const popOut = () => {
+        // Kept small enough to sit beside a video call
+        const own = window.open(`/interviews/${props.roomId}/console`, `qd-console-${props.roomId}`, "popup,width=560,height=900");
+        if (!own) return; // the browser blocked it, so the panel stays
+        own.focus();
+        setDetached(true);
+        close();
     };
 
     return (
@@ -54,12 +72,17 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
             <aside id="iv-panel" className="iv-panel" aria-labelledby="iv-panel-title" hidden={!open}>
                 <header className="iv-panel-head">
                     <h2 id="iv-panel-title">{title}</h2>
+                    {isCompany && (
+                        <button type="button" className="iv-link iv-pop-out" onClick={popOut} title="Keeps your notes off the screen you share">
+                            <ExternalLink size={15} aria-hidden="true" /> Own window
+                        </button>
+                    )}
                     <button type="button" className="iv-icon-btn" aria-label={`Close ${title.toLowerCase()}`} onClick={close}>
                         <X size={20} aria-hidden="true" />
                     </button>
                 </header>
                 <div className="iv-panel-body">
-                    <Tools {...props} userId={userId} details={details} refresh={refresh} patch={patch} />
+                    {!detached && <Tools {...props} userId={userId} details={details} refresh={refresh} patch={patch} />}
                 </div>
             </aside>
         </div>
@@ -67,65 +90,99 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
 }
 
 /** Mounted only once the server has said this person runs the interview. */
-function Tools({ roomId, diagramText, codeText, userId, details, refresh, patch }: Pick<InterviewerPanelProps, "roomId" | "diagramText" | "codeText"> & {
+export function Tools({ roomId, live, diagramText, codeText, userId, details, refresh, patch }: Pick<InterviewerPanelProps, "roomId" | "live" | "diagramText" | "codeText"> & {
     userId: string;
     details: InterviewDetails;
     refresh: InterviewStatus["refresh"];
     patch: InterviewStatus["patch"];
 }) {
     const api = useInterviewsApi();
-    const { interview, reviews } = details;
-    // Solo practice has no guide, private notes or scorecard.
+    const { interview, reviews, members = [], scoreFirst } = details;
     const isCompany = interview.mode === "company";
-    const loadGuide = useCallback(
-        async () => (isCompany ? (await api.guide(roomId)).guide : null),
-        [api, isCompany, roomId]
-    );
-    const { data: guide, error: guideError, reload: reloadGuide } = useLoad(loadGuide);
+    const finished = !!(live ?? interview).endedAt;
+    // The server keeps the answer from someone practising until they finish
+    const mayReadGuide = isCompany || finished;
+    const loadGuide = useCallback(async () => (mayReadGuide ? api.guide(roomId) : null), [api, mayReadGuide, roomId]);
+    const { data: guides, error: guideError, reload: reloadGuide } = useLoad(loadGuide);
+    const { guide = null, ownGuide = null } = guides ?? {};
+    const notes = usePrivateNotes(roomId, userId, isCompany);
+    const stamp = () => (live ? noteStamp(live, interview.track, Date.now()) : "");
     const canAskAi = interview.track === "LLD" && (diagramText !== undefined || codeText !== undefined);
 
-    return (
+    const answer = (
         <>
-            {guide && <InterviewerGuide guide={guide} />}
+            {guide && (
+                <InterviewerGuide
+                    guide={guide}
+                    practice={!isCompany}
+                    onAsked={isCompany && notes.notes ? (question) => notes.notes?.addLine(`${stamp()}Asked: ${question}`) : undefined}
+                />
+            )}
+            {ownGuide && <OwnQuestionGuide guide={ownGuide} practice={!isCompany} />}
             {guideError !== null && (
-                <section className="iv-panel-section" aria-label="Interviewer guide">
-                    <h3>Interviewer guide</h3>
+                <section className="iv-panel-section" aria-label={isCompany ? "Interviewer guide" : "Model answer"}>
+                    <h3>{isCompany ? "Interviewer guide" : "Model answer"}</h3>
                     <ErrorNote error={guideError} onRetry={reloadGuide} />
                 </section>
             )}
-            <FollowUpControl
-                roomId={roomId}
-                interview={interview}
-                next={guide?.followUps[interview.revealedHints]}
-                onRevealed={patch}
-                refresh={refresh}
-            />
-            {isCompany && (
-                <>
-                    <section className="iv-panel-section" aria-label="AI interviewer">
-                        <AiSwitch roomId={roomId} enabled={interview.aiEnabled} onChange={(aiEnabled) => patch({ aiEnabled })} onFailed={refresh} />
-                    </section>
-                    <NotesEditor roomId={roomId} userId={userId} />
-                    <ScorecardForm
-                        roomId={roomId}
-                        userId={userId}
-                        track={interview.track}
-                        saved={reviews.find((r): r is HumanReview => r.author === "HUMAN" && r.authorId === userId)}
-                        rubric={guide?.rubric}
-                        onSaved={refresh}
-                    />
-                </>
-            )}
-            {canAskAi && (
-                <AiReviewRequest
-                    roomId={roomId}
-                    diagramText={diagramText}
-                    codeText={codeText}
-                    solo={!isCompany}
-                    saved={reviews.filter((r): r is AiReview => r.author === "AI").at(-1)}
-                    onCreated={refresh}
-                />
-            )}
+        </>
+    );
+    const scorecard = (
+        <ScorecardForm
+            roomId={roomId}
+            userId={userId}
+            track={interview.track}
+            practice={!isCompany}
+            saved={reviews.find((r): r is HumanReview => r.author === "HUMAN" && r.authorId === userId)}
+            rubric={guide?.rubric}
+            onSaved={refresh}
+        />
+    );
+    const followUps = (
+        <FollowUpControl
+            roomId={roomId}
+            interview={interview}
+            // Knowing it in advance would spoil the practice
+            next={isCompany ? (guide ?? ownGuide)?.followUps[interview.revealedHints] : undefined}
+            onRevealed={patch}
+            refresh={refresh}
+        />
+    );
+    const aiReview = canAskAi && (
+        <AiReviewRequest
+            roomId={roomId}
+            diagramText={diagramText}
+            codeText={codeText}
+            solo={!isCompany}
+            saved={reviews.filter((r): r is AiReview => r.author === "AI").at(-1)}
+            onCreated={refresh}
+        />
+    );
+
+    if (!isCompany) {
+        return finished
+            ? <>{scorecard}{answer}{aiReview}</>
+            : <><PracticeCoach roomId={roomId} interview={interview} stage={(live ?? interview).stage as LiveStage["stage"]} onClues={(clues) => patch({ clues })} />{followUps}{aiReview}</>;
+    }
+    return (
+        <>
+            <div className="iv-panel-group">
+                <NotesEditor notes={notes} stamp={stamp} />
+                {followUps}
+                {answer}
+            </div>
+            <div className="iv-panel-group">
+                {scorecard}
+                {scoreFirst && <p className="iv-panel-section iv-hint">You see what the other interviewers wrote after you save your own scorecard.</p>}
+                {aiReview}
+                <section className="iv-panel-section" aria-label="AI interviewer">
+                    <AiSwitch roomId={roomId} enabled={interview.aiEnabled} onChange={(aiEnabled) => patch({ aiEnabled })} onFailed={refresh} />
+                </section>
+                <section className="iv-panel-section" aria-labelledby="iv-people-title">
+                    <h3 id="iv-people-title">People</h3>
+                    <People roomId={roomId} role={interview.role} members={members} onRemoved={refresh} />
+                </section>
+            </div>
         </>
     );
 }

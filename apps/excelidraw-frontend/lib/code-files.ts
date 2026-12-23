@@ -36,11 +36,24 @@ export function totalChars(doc: Y.Doc): number {
 
 const STARTERS = new Set(CODE_LANGUAGES.map(l => CODE_LANGUAGE_INFO[l].starter));
 
-/** Every file as one text for the AI. Starter files nobody has changed are left out. */
-export function allCode(doc: Y.Doc): string {
+/** Starter files nobody has changed are left out. */
+function writtenFiles(doc: Y.Doc) {
     return listFiles(doc)
         .map(file => ({ name: file.name, text: file.text.toString() }))
-        .filter(({ text }) => text.trim() && !STARTERS.has(text))
+        .filter(({ text }) => text.trim() && !STARTERS.has(text));
+}
+
+/** The files in a saved state, which the report gets as base64. */
+export function readSavedCode(state: string | null): { name: string; text: string }[] {
+    if (!state) return [];
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Uint8Array.from(atob(state), char => char.charCodeAt(0)));
+    return writtenFiles(doc);
+}
+
+/** Every file as one text for the AI. */
+export function allCode(doc: Y.Doc): string {
+    return writtenFiles(doc)
         .map(({ name, text }) => `// File: ${name}\n${text.trimEnd()}`)
         .join('\n\n');
 }

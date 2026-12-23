@@ -84,6 +84,12 @@ export class NotesAutosave {
         this.edited();
     }
 
+    /** Adds a line at the end, for the one-click notes. */
+    addLine(line: string) {
+        const { text } = this.state;
+        this.setText(text && !text.endsWith("\n") ? `${text}\n${line}` : text + line);
+    }
+
     /** Saves now. Resolves once the save has worked or failed. */
     flush(): Promise<void> {
         clearTimeout(this.timer);

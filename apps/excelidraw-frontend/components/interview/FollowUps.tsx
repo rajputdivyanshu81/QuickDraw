@@ -77,7 +77,7 @@ export function FollowUpControl({ next, ...props }: RevealProps & {
             {!allRevealed && next && (
                 <div className="iv-next">
                     <p><strong>Next:</strong> {next.prompt}</p>
-                    <p className="iv-hint">Look for: {next.lookFor}</p>
+                    {next.lookFor && <p className="iv-hint">Look for: {next.lookFor}</p>}
                 </div>
             )}
             {error !== null && <ErrorNote error={error} />}

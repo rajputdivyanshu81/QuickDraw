@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { InterviewStage, InterviewState } from "@repo/common/types";
 import type { LiveInterview } from "@/lib/interviews-api";
-import { clockOffset, withStage } from "@/lib/interview-stages";
+import { clockOffset, withPause, withStage } from "@/lib/interview-stages";
 
 export interface LiveStage extends InterviewState {
     offset: number;
@@ -43,11 +43,11 @@ export function useInterviewStage(roomId: string, socket: WebSocket, interview: 
         };
     }, [roomId, socket]);
 
-    const setStage = useCallback((stage: InterviewStage, minutes?: number) => {
+    const change = useCallback((expected: (live: LiveStage) => LiveStage, message: object) => {
         // The timer cannot start for the others while offline, so do not pretend it did
         if (!latest.current || socket.readyState !== WebSocket.OPEN) return;
-        setLive(withStage(latest.current, stage, minutes, Date.now()));
-        socket.send(JSON.stringify({ type: "interview_stage", roomId, stage, minutes }));
+        setLive(expected(latest.current));
+        socket.send(JSON.stringify({ ...message, roomId }));
         // No answer means it may not have been saved. Ask what the server has.
         clearTimeout(unconfirmed.current);
         unconfirmed.current = setTimeout(() => {
@@ -55,10 +55,17 @@ export function useInterviewStage(roomId: string, socket: WebSocket, interview: 
         }, 8000);
     }, [roomId, socket]);
 
+    const setStage = useCallback((stage: InterviewStage, minutes?: number) => {
+        change((live) => withStage(live, stage, minutes, Date.now()), { type: "interview_stage", stage, minutes });
+    }, [change]);
+    const setPaused = useCallback((paused: boolean) => {
+        change((live) => withPause(live, paused, Date.now()), { type: "interview_pause", paused });
+    }, [change]);
+
     /** Tells everyone about a change made over HTTP, such as the AI being switched on. */
     const announce = useCallback(() => {
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "interview_refresh", roomId }));
     }, [roomId, socket]);
 
-    return { live, setStage, announce };
+    return { live, setStage, setPaused, announce };
 }

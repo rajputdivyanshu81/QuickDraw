@@ -3,7 +3,8 @@
 import { useCallback, useRef, useState, type FormEvent } from "react";
 import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import { ROLE_LABELS, formatDate } from "@/lib/interview-labels";
-import type { Invite, InviteRole } from "@/lib/interviews-api";
+import { invitationText } from "@/lib/invitation";
+import type { Interview, Invite, InviteRole } from "@/lib/interviews-api";
 import { inviteUrl } from "@/lib/invite-token";
 import { ErrorNote } from "./ErrorNote";
 
@@ -20,7 +21,7 @@ function inviteStatus(invite: Invite) {
     return `${isExpired(invite) ? "Expired" : "Not used yet. Expires"} ${formatDate(invite.expiresAt)}`;
 }
 
-export function InviteManager({ roomId }: { roomId: string }) {
+export function InviteManager({ roomId, interview }: { roomId: string; interview: Pick<Interview, "track" | "roundMinutes"> }) {
     const api = useInterviewsApi();
     const load = useCallback(() => api.listInvites(roomId), [api, roomId]);
     const { data, error, reload } = useLoad(load);
@@ -88,7 +89,7 @@ export function InviteManager({ roomId }: { roomId: string }) {
             {actionError !== null && <ErrorNote error={actionError} returnTo={`/interviews/${roomId}`} />}
 
             <div role="status">
-                {links.map((link) => <NewLink key={link.id} role={link.role} url={link.url} />)}
+                {links.map((link) => <NewLink key={link.id} role={link.role} url={link.url} message={link.role === "CANDIDATE" ? invitationText({ ...interview, url: link.url }) : undefined} />)}
             </div>
 
             {!data && !error && <p role="status" className="iv-empty">Loading invite links…</p>}
@@ -130,14 +131,19 @@ export function InviteManager({ roomId }: { roomId: string }) {
     );
 }
 
-function NewLink({ role, url }: { role: InviteRole; url: string }) {
+function NewLink({ role, url, message }: {
+    role: InviteRole;
+    url: string;
+    /** The link with tips for the candidate. */
+    message?: string;
+}) {
     const input = useRef<HTMLInputElement>(null);
-    const [copied, setCopied] = useState<"yes" | "failed" | null>(null);
+    const [copied, setCopied] = useState<"link" | "message" | "failed" | null>(null);
 
-    const copy = async () => {
+    const copy = async (what: "link" | "message") => {
         try {
-            await navigator.clipboard.writeText(url);
-            setCopied("yes");
+            await navigator.clipboard.writeText(what === "message" && message ? message : url);
+            setCopied(what);
         } catch {
             // The browser may refuse. Select the text so Ctrl+C works.
             input.current?.select();
@@ -157,8 +163,15 @@ function NewLink({ role, url }: { role: InviteRole; url: string }) {
                     aria-label={`${ROLE_LABELS[role]} invite link`}
                     onFocus={(e) => e.target.select()}
                 />
-                <button type="button" className="qd-btn" onClick={copy}>{copied === "yes" ? "Copied" : "Copy"}</button>
+                <button type="button" className="qd-btn" onClick={() => copy("link")}>{copied === "link" ? "Copied" : "Copy"}</button>
             </div>
+            {message && (
+                <details className="iv-invitation">
+                    <summary>Invitation with tips for the candidate</summary>
+                    <pre>{message}</pre>
+                    <button type="button" className="qd-btn qd-btn-quiet qd-btn-small" onClick={() => copy("message")}>{copied === "message" ? "Copied" : "Copy invitation"}</button>
+                </details>
+            )}
             {copied === "failed" && <p className="iv-hint">Your browser blocked copying. The link is selected, so press Ctrl+C or Cmd+C.</p>}
         </div>
     );

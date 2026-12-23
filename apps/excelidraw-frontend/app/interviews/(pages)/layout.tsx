@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import "../landing.css";
+import "../../landing.css";
 import { InterviewsHeader } from "@/components/interview/InterviewsHeader";
 
 export const metadata: Metadata = { title: "Interviews | QuickDraw" };

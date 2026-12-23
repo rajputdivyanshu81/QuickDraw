@@ -6,7 +6,6 @@ import {
     LLD_PROBLEM_IDS,
     RUBRIC_ITEMS,
     getLldAnswer,
-    getRevealedFollowUps,
     isLldProblemId,
 } from './lld-answers.ts';
 
@@ -37,7 +36,7 @@ describe.each(LLD_PROBLEM_IDS)('%s', (id) => {
         expect(answer.relationships.length).toBeGreaterThan(0);
         expect(answer.patterns.length).toBeGreaterThan(0);
         expect(answer.commonMistakes.length).toBeGreaterThan(0);
-        expect([2, 3]).toContain(answer.followUps.length);
+        expect([3, 4]).toContain(answer.followUps.length);
         expect(strings(answer).filter((s) => !s.trim())).toEqual([]);
     });
 
@@ -66,13 +65,10 @@ describe.each(LLD_PROBLEM_IDS)('%s', (id) => {
 it.each(['tinyurl', '', 'constructor', '__proto__', 'Parking-Lot'])('returns nothing for the unknown id "%s"', (id) => {
     expect(isLldProblemId(id)).toBe(false);
     expect(getLldAnswer(id)).toBeUndefined();
-    expect(getRevealedFollowUps(id, 3)).toEqual([]);
 });
 
-it('reveals follow-up prompts in order, without what to look for', () => {
-    const [first, second] = getLldAnswer('parking-lot')!.followUps;
-    expect(getRevealedFollowUps('parking-lot', 0)).toEqual([]);
-    expect(getRevealedFollowUps('parking-lot', -1)).toEqual([]);
-    expect(getRevealedFollowUps('parking-lot', 1)).toEqual([first!.prompt]);
-    expect(getRevealedFollowUps('parking-lot', 2)).toEqual([first!.prompt, second!.prompt]);
+it('asks about two things at the same moment wherever that can happen', () => {
+    for (const id of ['parking-lot', 'elevator', 'splitwise', 'library', 'movie-booking', 'logger']) {
+        expect(getLldAnswer(id)!.followUps.map((f) => f.prompt + f.lookFor).join(' '), id).toMatch(/same moment|all-or-nothing|queue/);
+    }
 });

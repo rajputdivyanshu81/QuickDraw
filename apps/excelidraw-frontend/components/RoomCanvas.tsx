@@ -1,48 +1,13 @@
 "use client";
-import { useEffect, useState, Suspense } from "react";
-import { useAuth } from "@clerk/nextjs";
+import { Suspense } from "react";
 import { Canvas } from "./Canvas";
 import { useInterviewStatus } from "@/hooks/useInterviews";
-import { WS_URL } from "@/config";
-import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
+import { useRoomSocket } from "@/hooks/useRoomSocket";
 
 export function RoomCanvas({ roomId }: { roomId: string }) {
-    const { getToken, isLoaded, isSignedIn } = useAuth();
-    const [error, setError] = useState<string | null>(null);
-    const [socket, setSocket] = useState<RoomSocket | null>(null);
-    const [status, setStatus] = useState<RoomSocketStatus>("connecting");
-    const [token, setToken] = useState<string | null>(null);
-    const [everLive, setEverLive] = useState(false);
+    const { error, socket, status, token, everLive } = useRoomSocket(roomId);
     // Asked for here, so it loads while the drawing server connects
     const interviewStatus = useInterviewStatus(roomId);
-
-    useEffect(() => {
-        if (!isLoaded || !isSignedIn) return;
-
-        const room = new RoomSocket(roomId, async () => {
-            const authToken = await getToken({ skipCache: true });
-            if (!authToken) throw new Error("No login token");
-            setToken((current) => current ?? authToken);
-            return `${WS_URL}?token=${authToken}`;
-        });
-        room.addEventListener("status", () => {
-            setStatus(room.status);
-            if (room.status === "live") setEverLive(true);
-        });
-        // Without this, someone refused entry would draw on a board that never saves.
-        room.addEventListener("message", (event) => {
-            const data = JSON.parse((event as MessageEvent).data);
-            if (data.type !== "room_denied" && data.type !== "room_error") return;
-            room.close();
-            setError(data.type === "room_error"
-                ? "Could not open this room. Reload to try again."
-                : data.reason === "missing"
-                    ? "This room does not exist. Check the link and try again."
-                    : "This room is private. Ask the owner for an invite.");
-        });
-        setSocket(room);
-        return () => room.close();
-    }, [roomId, isLoaded, isSignedIn, getToken]);
 
     if (error) {
         return <div className="flex justify-center items-center h-screen bg-white text-red-500 font-semibold">{error}</div>;

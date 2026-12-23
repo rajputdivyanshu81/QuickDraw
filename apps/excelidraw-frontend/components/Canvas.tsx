@@ -106,7 +106,7 @@ export function Canvas({
     // Ordinary rooms have no interview, so all of this stays empty for them.
     const { details, refresh: refreshInterview, patch: patchInterview } = status;
     const interview = details?.interview;
-    const { live, setStage, announce } = useInterviewStage(roomId, socket, interview);
+    const { live, setStage, setPaused, announce } = useInterviewStage(roomId, socket, interview);
     // Tell the others in the room at once, instead of when they next ask
     const panelStatus = {
         ...status,
@@ -117,6 +117,9 @@ export function Canvas({
     };
     const [panelOpen, setPanelOpen] = useState(false);
     const canUsePanel = !!interview && canControl(interview.role);
+    // The self-check and the model answer are in the panel
+    const practiceDone = canUsePanel && interview.mode === "solo" && !!live?.endedAt;
+    useEffect(() => { if (practiceDone) setPanelOpen(true); }, [practiceDone]);
     const stageBarHeight = live && interview ? STAGE_BAR_HEIGHT : 0;
 
     useEffect(() => {
@@ -460,7 +463,7 @@ export function Canvas({
         >
             {callView.on && <PointerRing />}
             {live && interview && (
-                <StageBar live={live} track={interview.track} canControl={canUsePanel} onStage={setStage}
+                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} onStage={setStage} onPause={setPaused}
                     confirmStart={interview.mode === "company"} locked={locked} callView={callView}
                     reveal={canUsePanel && (
                         <RevealButton
@@ -571,7 +574,7 @@ export function Canvas({
                             {/* The board listens on window for Ctrl+Z, Delete and Space */}
                             <div className="min-h-0 flex-1" onKeyDown={(e) => e.stopPropagation()}>
                                 <div role="tabpanel" id="panel-Brief" aria-labelledby="tab-Brief" hidden={tab !== "Brief"} className="h-full pl-14">
-                                    <BriefPanel problem={LLD_PROBLEMS.find((p) => p.id === interview.problemId)} followUps={interview.followUps} />
+                                    <BriefPanel problem={interview.question ?? LLD_PROBLEMS.find((p) => p.id === interview.problemId)} followUps={interview.followUps} />
                                 </div>
                                 <div role="tabpanel" id="panel-Notes" aria-labelledby="tab-Notes" hidden={tab !== "Notes"} className="h-full">
                                     <DocumentEditor roomId={roomId} readOnly={locked} template={NOTE_HEADINGS} />
@@ -800,7 +803,7 @@ export function Canvas({
             {/* Global Draggable Floating Timer */}
             {!stageBarHeight && <Timer />}
             </div>
-            <InterviewerPanel roomId={roomId} status={panelStatus} open={panelOpen} onClose={() => setPanelOpen(false)} {...(isLld && { diagramText, codeText })} />
+            <InterviewerPanel roomId={roomId} status={panelStatus} live={live} open={panelOpen} onClose={() => setPanelOpen(false)} {...(isLld && { diagramText, codeText })} />
             </div>
         </div>
     );

@@ -8,15 +8,17 @@ import { RUBRIC, levelName } from "@/lib/rubric";
 import { ErrorNote } from "./ErrorNote";
 
 /** One scorecard. Summaries are untrusted, so they are only ever shown as text. */
-export function ReviewCard({ review, isMine = false, sharing }: {
+export function ReviewCard({ review, isMine = false, isPractice = false, sharing }: {
     review: Review;
     isMine?: boolean;
+    /** Someone scored their own practice. */
+    isPractice?: boolean;
     sharing?: { roomId: string; allowed: boolean; onDone: () => Promise<unknown> };
 }) {
     const isAi = review.author === "AI";
     return (
         <article className="iv-entry">
-            <h3>{isAi ? "AI feedback" : `${review.authorName ?? "Interviewer"}${isMine ? " (you)" : ""}`}</h3>
+            <h3>{isAi ? "AI feedback" : isPractice ? "Your own score" : `${review.authorName ?? "Interviewer"}${isMine ? " (you)" : ""}`}</h3>
             <small>{formatDate(review.createdAt)}</small>
             {isAi && <p className="iv-hint">Written by AI. It can be wrong, so check it against the board and code. Quotes are from the candidate's work.</p>}
             <dl className="iv-scores">

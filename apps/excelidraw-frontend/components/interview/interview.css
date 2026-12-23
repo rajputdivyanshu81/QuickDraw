@@ -23,6 +23,8 @@
 .iv-page-narrow > * + * { margin-top: 20px; }
 .iv-columns { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 56px clamp(32px, 5vw, 80px); align-items: start; margin-top: 40px; }
 .iv-columns > div > section + section { margin-top: 56px; }
+.iv-columns-even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.iv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .iv-lead { margin-top: 8px; max-width: 60ch; color: var(--iv-muted); }
 .iv-empty { margin-top: 16px; padding: 18px 0; border-top: 2px solid var(--iv-line); color: var(--iv-muted); }
 .iv-nav-link { padding: 8px 0; font-size: 15px; text-decoration: none; white-space: nowrap; }
@@ -51,6 +53,11 @@
 .iv-choice label:has(:disabled) { opacity: .6; cursor: not-allowed; }
 .iv-choice label:has(:focus-visible) { outline: 3px solid var(--iv-accent); outline-offset: 3px; }
 .iv .iv-choice input:focus-visible { outline: none; }
+.iv-choice small { display: block; margin-top: 4px; color: var(--iv-muted); font-size: 15px; }
+.iv-modes label { align-items: flex-start; padding: 16px; }
+.iv-modes input { flex-shrink: 0; margin-top: 4px; }
+.iv-modes b { font-size: 19px; }
+.iv-choice-row { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
 .iv-choice input { width: 18px; height: 18px; accent-color: var(--iv-accent); }
 
 .iv-invite-form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 14px; align-items: end; margin-top: 18px; }
@@ -69,6 +76,34 @@
 .iv-pips i.is-on { background: var(--iv-accent); border-color: var(--iv-accent); }
 .iv-sharing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 16px; font-size: 15px; }
 .iv-sharing .iv-alert { flex-basis: 100%; margin: 0; }
+
+.iv-group { margin-top: 24px; }
+.iv-group + .iv-list { margin-top: 8px; }
+.iv-actions { gap: 12px; }
+.iv-actions .iv-alert { flex-basis: 100%; margin: 0; }
+
+/* My questions */
+.iv-question { flex-wrap: wrap; }
+.iv .iv-list .iv-question > :first-child { flex: 1 1 320px; }
+.iv-fields { display: grid; gap: 22px; align-content: start; }
+.iv-title-row { display: grid; grid-template-columns: 1fr 150px; gap: 14px; }
+.iv-follow-up { display: grid; gap: 10px; margin-top: 18px; }
+.iv-follow-up .iv-link { justify-self: start; }
+.iv-fields .qd-btn-small { margin-top: 18px; }
+.iv .iv-fields textarea.iv-input { min-height: 72px; }
+
+/* The report */
+.iv-work h3 { margin-top: 32px; }
+.iv-work canvas { display: block; max-width: 100%; height: auto; margin-top: 14px; border: 2px solid var(--iv-line); border-radius: 10px; }
+.iv-work figure { margin: 14px 0 0; }
+.iv-work figcaption { font-weight: 600; }
+.iv-work pre { margin-top: 6px; padding: 16px; overflow-x: auto; border-radius: 10px; background: var(--iv-field); font-family: var(--font-geist-mono), monospace; font-size: 14px; line-height: 1.5; }
+.iv-room-notes { max-width: 75ch; margin-top: 14px; overflow-wrap: anywhere; }
+.iv-room-notes :is(ul, ol) { padding-left: 22px; list-style: revert; }
+.iv-room-notes :is(h1, h2, h3) { margin-top: 14px; font-size: 18px; font-weight: 700; }
+.iv-invitation { margin-top: 14px; }
+.iv-invitation summary { min-height: 32px; font-weight: 600; cursor: pointer; }
+.iv-invitation pre { margin: 8px 0 12px; font: inherit; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Shared by the pages and the room */
 .iv-label { display: block; margin-bottom: 8px; font-weight: 600; }
@@ -119,6 +154,8 @@
 .iv-panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .iv-panel-section { padding: 20px; }
 .iv-panel-section + .iv-panel-section { border-top: 1px solid var(--iv-line); }
+.iv-panel-group + .iv-panel-group { border-top: 1px solid var(--iv-line); }
+.iv .iv-pop-out { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 10px; font-size: 14px; }
 .iv-panel-section h3 { font-size: 16px; font-weight: 700; }
 .iv-panel-section .iv-input, .iv-panel-section .iv-btn { margin-top: 12px; }
 .iv-btn { min-height: 44px; padding: 0 18px; border: 1px solid transparent; border-radius: 10px; background: var(--iv-accent); color: var(--iv-on-accent); font-weight: 700; }
@@ -150,7 +187,7 @@
 .iv-ai-notice svg { flex-shrink: 0; margin-top: 1px; color: #a5b4fc; }
 
 @media (max-width: 960px) {
-  .iv-columns { grid-template-columns: minmax(0, 1fr); }
+  .iv-columns, .iv-columns-even { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   .iv-scores > div { column-gap: 8px; }
@@ -171,6 +208,23 @@
 .iv-evidence blockquote { padding-left: 12px; border-left: 3px solid var(--iv-edge); color: var(--iv-text); font-family: var(--font-geist-mono), monospace; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .iv-evidence p { margin-top: 4px; }
 
+.iv-quick { display: flex; flex-wrap: wrap; gap: 8px; }
+.iv-quick .iv-btn { padding: 0 12px; }
+.iv-coach { margin-top: 8px; padding-left: 18px; list-style: disc; }
+.iv-coach li { padding: 3px 0; }
+
+/* The interviewer's own window */
+.iv-console { min-height: 100vh; background: #1e1e1e; }
+.iv-console > header { position: sticky; top: 0; z-index: 10; }
+.iv-private { padding: 8px 20px; background: #7c2d12; color: #fff; font-weight: 700; }
+.iv-private small { font-weight: 400; }
+.iv-console-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 20px; padding: 14px 20px 0; }
+.iv-console-head h1 { font-size: 20px; font-weight: 700; }
+@media (min-width: 900px) {
+  .iv-console-tools { display: grid; grid-template-columns: 1fr 1fr; }
+  .iv-console-tools .iv-panel-group + .iv-panel-group { border-top: 0; border-left: 1px solid var(--iv-line); }
+}
+
 /* Follow-ups and the guide */
 .iv-followups { margin-top: 8px; padding-left: 20px; list-style: decimal; }
 .iv-followups li { padding: 3px 0; }
@@ -187,3 +241,14 @@
 .iv-anchors > div { display: flex; gap: 8px; padding: 1px 0; }
 .iv-anchors dt { flex: 0 0 46px; font-weight: 600; }
 .iv-anchors dd { color: var(--iv-muted); }
+
+@media print {
+  .qd.iv { --iv-line: #bbb; --iv-field: #fff; --iv-edge: #777; --iv-text: #111; --iv-muted: #444; --iv-accent: #c2410c; --violet: #444; --paper: #111; min-height: 0; background: #fff; color: #111; }
+  .iv .qd-nav, .iv button, .iv-back, .iv-actions, .iv-sharing, .iv-screen, .iv section:has(> #iv-invites-title) { display: none; }
+  .iv-page { padding: 0; }
+  .iv-columns { display: block; }
+  .iv-columns > div > section { margin-bottom: 24px; }
+  .iv-work pre { overflow: visible; border: 1px solid #bbb; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .iv-work canvas, .iv-entry { break-inside: avoid; }
+  .iv h2, .iv h3, .iv figcaption { break-after: avoid; }
+}

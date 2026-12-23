@@ -281,7 +281,7 @@ describe('what each role sees', () => {
             expect((await call('int', 'GET', path)).text).toMatch(secret);
         }
         mine.startedAt = new Date(0);
-        expect((await call('cand', 'GET', '/2')).body.interview).toMatchObject({ problemId: 'parking-lot', followUpCount: 3 });
+        expect((await call('cand', 'GET', '/2')).body.interview).toMatchObject({ problemId: 'parking-lot', followUpCount: 4 });
         expect((await call('cand', 'GET', '/2')).body.interview.followUps).toHaveLength(1);
     });
 

@@ -71,6 +71,8 @@ export function useInterviewStatus(roomId: string) {
     const { userId } = useAuth();
     const cacheKey = `interview:${roomId}:${userId}`;
     const [details, setDetails] = useState<InterviewDetails | null>(null);
+    /** The server said no: this is an ordinary room, or this person may not see the interview. */
+    const [refused, setRefused] = useState(false);
     const newest = useRef(0);
 
     // A reload shows what this tab last saw at once. The server's answer replaces it.
@@ -87,12 +89,16 @@ export function useInterviewStatus(roomId: string) {
         const id = ++newest.current;
         try {
             const result = await api.get(roomId);
-            if (id === newest.current) setDetails(result);
+            if (id === newest.current) {
+                setDetails(result);
+                setRefused(false);
+            }
             return true;
         } catch (e) {
             const refused = e instanceof InterviewApiError && !e.session && (e.status === 403 || e.status === 404);
             if (refused && id === newest.current) {
                 setDetails(null);
+                setRefused(true);
                 writeCache(cacheKey, null);
             }
             return !refused;
@@ -127,5 +133,5 @@ export function useInterviewStatus(roomId: string) {
         setDetails((current) => current && { ...current, interview: { ...current.interview, ...change } });
     }, []);
 
-    return { details, refresh, patch };
+    return { details, refused, refresh, patch };
 }

@@ -1,17 +1,20 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import { ROLE_LABELS, formatDate, interviewRoomPath, problemTitle } from "@/lib/interview-labels";
-import { canControl, type Interview, type Member, type Note, type Review } from "@/lib/interviews-api";
+import { canControl, type InterviewDetails, type Report } from "@/lib/interviews-api";
 import { AiSwitch } from "./AiSwitch";
 import { ErrorNote } from "./ErrorNote";
 import { InviteManager } from "./InviteManager";
+import { People } from "./People";
 import { ReviewCard } from "./ReviewCard";
+import { WorkReport } from "./WorkReport";
 
-interface Loaded { interview: Interview; reviews: Review[]; members?: Member[]; notes: Note[] }
+type Loaded = InterviewDetails & { report?: Report };
 
 export function InterviewDetail({ roomId }: { roomId: string }) {
     const api = useInterviewsApi();
@@ -19,7 +22,9 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
     const load = useCallback(async (): Promise<Loaded> => {
         const details = await api.get(roomId);
         // Only ask for the report when this role may have it. The server checks as well.
-        return canControl(details.interview.role) ? api.report(roomId) : { ...details, notes: [] };
+        if (!canControl(details.interview.role)) return details;
+        const report = await api.report(roomId);
+        return { ...report, report };
     }, [api, roomId]);
     const { data, setData, error, reload } = useLoad(load);
 
@@ -42,7 +47,8 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
         );
     }
 
-    const { interview, members = [], notes, reviews } = data;
+    const { interview, members = [], reviews, scoreFirst, report } = data;
+    const notes = report?.notes ?? [];
     const inCharge = canControl(interview.role);
     const isCompany = interview.mode === "company";
 
@@ -53,11 +59,16 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                 <div>
                     <h1>{problemTitle(interview)}</h1>
                     <p className="iv-lead">
-                        {[interview.track, isCompany ? "Company interview" : "Solo practice", `created ${formatDate(interview.createdAt)}`]
-                            .filter(Boolean).join(", ")}. You are the {ROLE_LABELS[interview.role].toLowerCase()}.
+                        {[interview.track, isCompany ? "Company interview" : "Solo practice", interview.roundMinutes ? `${interview.roundMinutes} minutes` : "no timer", `created ${formatDate(interview.createdAt)}`]
+                            .filter(Boolean).join(", ")}. {isCompany && `You are the ${ROLE_LABELS[interview.role].toLowerCase()}.`}
                     </p>
                 </div>
-                <Link href={interviewRoomPath(roomId)} className="qd-btn">Open the room</Link>
+                <div className="iv-row iv-actions">
+                    <Link href={interviewRoomPath(roomId)} className="qd-btn">Open the room</Link>
+                    {inCharge && isCompany && <Link href={`/interviews/${roomId}/console`} target="_blank" className="qd-btn qd-btn-quiet">Open my private window</Link>}
+                    {inCharge && <Again roomId={roomId} isCompany={isCompany} />}
+                    {inCharge && interview.startedAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => window.print()}>Print or save as PDF</button>}
+                </div>
             </div>
             {error !== null && <ErrorNote error={error} onRetry={reload} returnTo={`/interviews/${roomId}`} />}
 
@@ -70,18 +81,20 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                 </section>
             )}
 
+            {inCharge && isCompany && interview.startedAt && <p className="iv-hint iv-screen">The printed report includes private notes and scores. Do not send it to the candidate.</p>}
             {inCharge && (
                 <div className="iv-columns">
                     <div>
-                        {isCompany && <InviteManager roomId={roomId} />}
+                        {isCompany && <InviteManager roomId={roomId} interview={interview} />}
 
                         <section aria-labelledby="iv-scores-title">
-                            <h2 id="iv-scores-title">{isCompany ? "Scorecards" : "Feedback"}</h2>
+                            <h2 id="iv-scores-title">{isCompany ? "Scorecards" : "Scores and feedback"}</h2>
+                            {scoreFirst && <p className="iv-lead">You see what the other interviewers wrote after you save your own scorecard. That keeps each opinion independent.</p>}
                             {reviews.length === 0 && (
                                 <p className="iv-empty">
                                     {isCompany
-                                        ? "No scorecards yet. Fill yours in from Interviewer tools inside the room."
-                                        : "No feedback yet."}
+                                        ? "No scorecards to show yet. Fill yours in from your private window."
+                                        : "No score yet. Finish the practice in the room, then score yourself and read the model answer."}
                                 </p>
                             )}
                             {reviews.map((review) => (
@@ -89,6 +102,7 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                                     key={review.id}
                                     review={review}
                                     isMine={review.authorId === userId}
+                                    isPractice={!isCompany}
                                     // The owner may share any review. Interviewers may share AI ones and their own.
                                     sharing={isCompany ? {
                                         roomId,
@@ -102,7 +116,7 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                         {isCompany && (
                             <section aria-labelledby="iv-report-notes-title">
                                 <h2 id="iv-report-notes-title">Private notes</h2>
-                                <p className="iv-lead">Never shown to the candidate. Edit yours from Interviewer tools inside the room.</p>
+                                <p className="iv-lead">Never shown to the candidate. Edit yours from your private window.</p>
                                 {notes.every((note) => !note.body.trim()) && <p className="iv-empty">No notes yet.</p>}
                                 {notes.filter((note) => note.body.trim()).map((note) => (
                                     <article key={note.authorId} className="iv-entry">
@@ -116,7 +130,7 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                     </div>
 
                     <div>
-                        <section aria-labelledby="iv-ai-title">
+                        {isCompany && <section aria-labelledby="iv-ai-title" className="iv-screen">
                             <h2 id="iv-ai-title">AI</h2>
                             <AiSwitch
                                 roomId={roomId}
@@ -124,21 +138,44 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                                 onChange={(aiEnabled) => setData((d) => d && { ...d, interview: { ...d.interview, aiEnabled } })}
                                 onFailed={reload}
                             />
-                        </section>
-                        <section aria-labelledby="iv-members-title">
+                        </section>}
+                        {isCompany && <section aria-labelledby="iv-members-title">
                             <h2 id="iv-members-title">People</h2>
-                            <ul className="iv-list">
-                                {members.map((member) => (
-                                    <li key={member.userId}>
-                                        <span>{member.name ?? "No name"}{member.userId === userId && " (you)"}</span>
-                                        <span className="iv-tag">{ROLE_LABELS[member.role]}</span>
-                                    </li>
-                                ))}
-                            </ul>
-                        </section>
+                            <People roomId={roomId} role={interview.role} members={members} onRemoved={reload} />
+                        </section>}
                     </div>
                 </div>
             )}
+            {report && interview.startedAt && <WorkReport roomId={roomId} report={report} />}
+        </>
+    );
+}
+
+/** A new empty room with the same problem and rules, so every candidate gets the same interview. */
+function Again({ roomId, isCompany }: { roomId: string; isCompany: boolean }) {
+    const api = useInterviewsApi();
+    const router = useRouter();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<unknown>(null);
+
+    const start = async () => {
+        setBusy(true);
+        setError(null);
+        try {
+            const { interview } = await api.again(roomId);
+            router.push(isCompany ? `/interviews/${interview.roomId}` : interviewRoomPath(interview.roomId));
+        } catch (e) {
+            setError(e);
+            setBusy(false);
+        }
+    };
+
+    return (
+        <>
+            <button type="button" className="qd-btn qd-btn-quiet" disabled={busy} onClick={start}>
+                {busy ? "Creating…" : isCompany ? "Use again for another candidate" : "Try again"}
+            </button>
+            {error !== null && <ErrorNote error={error} />}
         </>
     );
 }

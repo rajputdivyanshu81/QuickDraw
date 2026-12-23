@@ -7,9 +7,9 @@ export default function InterviewsPage() {
     return (
         <>
             <h1>Interviews</h1>
-            <div className="iv-columns">
-                <InterviewList />
+            <div className="iv-columns iv-columns-even">
                 <NewInterviewForm />
+                <InterviewList />
             </div>
         </>
     );
