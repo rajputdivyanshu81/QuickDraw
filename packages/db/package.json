@@ -4,7 +4,8 @@
   "main": "index.js",
   "exports": {
     "./client": "./src/index.ts",
-    "./access": "./src/access.ts"
+    "./access": "./src/access.ts",
+    "./interview-access": "./src/interview-access.ts"
   },
   "scripts": {
     "test": "vitest run",

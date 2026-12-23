@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import { middleware } from './middleware.js';
+import { createInterviewsRouter } from './interviews.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
@@ -168,6 +169,8 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 
 
 
+
+app.use("/interviews", createInterviewsRouter());
 
 app.post("/ai-chat", async (req: Request, res: Response) => {
     const { messages } = req.body;
