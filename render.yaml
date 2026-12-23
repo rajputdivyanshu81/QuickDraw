@@ -13,10 +13,6 @@ services:
         sync: false
       - key: CLERK_PUBLISHABLE_KEY
         sync: false
-      - key: PAYU_MERCHANT_KEY
-        sync: false
-      - key: PAYU_MERCHANT_SALT
-        sync: false
       - key: FRONTEND_URL
         sync: false
       - key: GROQ_API_KEY
