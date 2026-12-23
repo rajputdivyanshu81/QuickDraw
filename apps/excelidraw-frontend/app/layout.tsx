@@ -60,7 +60,7 @@ const CLERK_LOOK = {
 
 export const metadata: Metadata = {
   title: "QuickDraw: a shared whiteboard, ready for system design interviews",
-  description: "Sketch anything together on a free shared whiteboard with voice, chat and notes. Practise HLD and LLD, or interview candidates live.",
+  description: "Sketch anything together on a free shared whiteboard with video calls, chat and notes. Practise HLD and LLD, or interview candidates live.",
 };
 
 export default function RootLayout({

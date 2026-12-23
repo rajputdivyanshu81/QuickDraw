@@ -1,0 +1,77 @@
+/* The room with its video call. The colours are in globals.css. */
+.call-room { display: flex; width: 100%; height: 100dvh; overflow: hidden; background: var(--board); color: var(--paper); }
+.call-board { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.call-room:is([data-dock="bottom"], [data-dock="hidden"]) { flex-direction: column; }
+/* Notices go to the top of the board. This is only their place while it is not there. */
+.call-notices { position: fixed; inset: 12px 12px auto; z-index: 90; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+
+/* ---- Beside the board ---- */
+.call-dock { display: flex; flex-direction: column; flex-shrink: 0; min-width: 0; min-height: 0; background: var(--board); }
+.call-dock:focus { outline: none; }
+.call-dock[data-dock="right"] { width: 264px; border-left: 1px solid var(--line); }
+.call-dock[data-dock="right"][data-sharing] { width: clamp(300px, 42vw, 680px); }
+.call-dock:is([data-dock="bottom"], [data-dock="hidden"]) { border-top: 1px solid var(--line); }
+
+.call-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px; font-size: 14px; }
+/* Kept in the page, so a screen reader hears what appears in it */
+.call-status:not(:has(> * > *, button)) { padding: 0; }
+.call-recording { display: inline-flex; align-items: center; gap: 7px; color: var(--warn); }
+.call-recording i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+
+.call-tiles { display: flex; flex: 1; flex-direction: column; gap: 1px; min-height: 0; overflow-y: auto; border-top: 1px solid var(--rule); }
+.call-tile { position: relative; flex-shrink: 0; aspect-ratio: 4 / 3; overflow: hidden; background: var(--slab); box-shadow: 0 0 0 1px var(--rule); }
+.call-tile[data-share] { aspect-ratio: 16 / 10; }
+.call-tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.call-tile[data-share] video { object-fit: contain; }
+.call-tile .str-video__video--mirror { transform: scaleX(-1); }
+.call-tile[data-speaking]::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--marigold); pointer-events: none; }
+.call-tile > p { position: absolute; bottom: 0; left: 0; z-index: 1; display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 8px; background: var(--board); font-size: 13px; font-weight: 600; }
+.call-tile > p svg { flex-shrink: 0; width: 14px; height: 14px; color: var(--warn); }
+.call-tile > button { position: absolute; top: 0; right: 0; z-index: 1; background: var(--board); }
+.call-tile:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; }
+.call-tile:fullscreen > button { display: none; }
+.call-initials { position: absolute; inset: 0; display: grid; place-items: center; background: var(--board-raised); font-size: 26px; font-weight: 700; font-stretch: 112%; }
+
+.call-controls { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px; border-top: 1px solid var(--rule); }
+.call-controls > .rm-btn { padding: 0 10px; }
+.call-controls > .rm-btn + .rm-btn { margin-left: 4px; }
+
+/* In a row under the board */
+.call-dock[data-dock="bottom"] .call-tiles { flex: none; flex-direction: row; height: 148px; overflow: auto hidden; }
+.call-dock[data-dock="bottom"][data-sharing] .call-tiles { height: 36dvh; }
+.call-dock[data-dock="bottom"] .call-tile { height: 100%; }
+
+/* ---- The lobby ---- */
+.call-lobby-page { flex: 1; min-width: 0; padding: clamp(24px, 6vh, 72px) clamp(16px, 5vw, 64px); overflow-y: auto; }
+.call-lobby-page .call-lobby { max-width: 1080px; margin: 0 auto; }
+.call-lobby { display: grid; grid-template: "devices head" auto "devices body" 1fr / minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px clamp(24px, 4vw, 56px); align-items: start; font-size: 16px; line-height: 1.5; }
+.call-lobby-shut { grid-template: "head" auto "body" auto / minmax(0, 620px); justify-content: center; }
+.call-lobby-head { grid-area: head; min-width: 0; }
+.call-lobby-devices { grid-area: devices; min-width: 0; }
+.call-lobby-body { grid-area: body; display: grid; gap: 20px; min-width: 0; }
+.call-lobby-body > * { margin-top: 0; }
+.call-lobby h1 { font-size: clamp(30px, 4.4vw, 48px); font-weight: 780; font-stretch: 112%; letter-spacing: -.02em; line-height: 1.08; overflow-wrap: anywhere; }
+.call-lobby h2 { font-size: 24px; font-weight: 720; font-stretch: 112%; letter-spacing: -.01em; line-height: 1.2; overflow-wrap: anywhere; }
+.call-lobby h3 { font-size: 15px; font-weight: 700; }
+.call-preview { position: relative; display: grid; place-content: center; justify-items: center; gap: 10px; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid var(--line); background: var(--board-raised); }
+.call-preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.call-preview b { font-size: 48px; font-stretch: 112%; line-height: 1; }
+.call-level { display: flex; align-items: center; gap: 12px; margin-top: 12px; font-size: 14px; color: var(--muted); }
+.call-level > span { flex-shrink: 0; width: 110px; height: 10px; border: 1px solid var(--line); }
+.call-level > span > span { display: block; width: 100%; height: 100%; background: var(--marigold); transform: scaleX(0); transform-origin: left; }
+.call-note { margin-top: 12px; font-size: 14px; color: var(--muted); }
+.call-problem { margin-top: 12px; padding-left: 12px; border-left: 4px solid var(--warn); }
+.call-pickers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+.call-pickers label { display: grid; gap: 4px; min-width: 0; font-size: 13px; font-weight: 600; }
+.call-pickers select { width: 100%; text-overflow: ellipsis; }
+
+@media (max-width: 767px) {
+  .call-lobby { grid-template: "head" auto "devices" auto "body" auto / minmax(0, 1fr); }
+  .call-lobby-shut { grid-template: "head" auto "body" auto / minmax(0, 1fr); }
+  /* On a phone it is always a strip under the board */
+  .call-room { flex-direction: column; }
+  .call-dock[data-dock="right"], .call-dock[data-dock="right"][data-sharing] { width: 100%; border-left: 0; border-top: 1px solid var(--line); }
+  .call-dock .call-tiles, .call-dock[data-dock="bottom"] .call-tiles { flex: none; flex-direction: row; height: 104px; overflow: auto hidden; }
+  .call-dock[data-sharing] .call-tiles, .call-dock[data-dock="bottom"][data-sharing] .call-tiles { height: 30dvh; }
+  .call-dock .call-tile { height: 100%; }
+}

@@ -1,10 +1,11 @@
 "use client";
 import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
+import { CallRoom } from "./call/CallRoom";
 import { Canvas } from "./Canvas";
 import { LogoMark } from "./landing/Logo";
 import { Notice } from "./Notice";
-import { useInterviewStatus } from "@/hooks/useInterviews";
+import { useInterviewsApi, useInterviewStatus } from "@/hooks/useInterviews";
 import { useRoomSocket } from "@/hooks/useRoomSocket";
 
 /** Instead of the room, while it loads or when it cannot open. */
@@ -21,6 +22,7 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
     const { error, socket, status, token, everLive } = useRoomSocket(roomId);
     // Asked for here, so it loads while the drawing server connects
     const interviewStatus = useInterviewStatus(roomId);
+    const api = useInterviewsApi();
 
     if (error) {
         return <Message><p role="alert" className="max-w-md">{error}</p><Link href="/" className="rm-btn">Back to the home page</Link></Message>;
@@ -28,11 +30,26 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
     if (!socket || !token || !everLive) {
         return <Message busy><p role="status">{status === "reconnecting" ? "Can't reach the drawing server. Still trying..." : "Opening the room..."}</p></Message>;
     }
+    // RoomSocket has everything the board, chat and call use from a WebSocket
+    const live = socket as unknown as WebSocket;
     return (
-        <Suspense fallback={<Message busy><p>Opening the room...</p></Message>}>
-            {/* RoomSocket has everything the board, chat and voice use from a WebSocket */}
-            <Canvas roomId={roomId} socket={socket as unknown as WebSocket} token={token} interviewStatus={interviewStatus} />
-            {status === "reconnecting" && <Notice role="alert">Connection lost. Reconnecting... Keep this tab open so your drawing is saved.</Notice>}
-        </Suspense>
+        <CallRoom
+            roomId={roomId}
+            api={api}
+            socket={live}
+            status={interviewStatus}
+            loading={(openBoard) => (
+                <Message busy>
+                    <p role="status">{openBoard ? "This takes longer than usual." : "Opening the room..."}</p>
+                    {openBoard && <button type="button" onClick={openBoard} className="rm-btn">Open the board now</button>}
+                </Message>
+            )}
+            reconnecting={status === "reconnecting" && <Notice role="alert">Connection lost. Reconnecting... Keep this tab open so your drawing is saved.</Notice>}
+        >
+            {/* Inside the call, so that waiting for the board cannot hide the videos */}
+            <Suspense fallback={<Message busy><p>Opening the room...</p></Message>}>
+                <Canvas roomId={roomId} socket={live} token={token} interviewStatus={interviewStatus} />
+            </Suspense>
+        </CallRoom>
     );
 }
