@@ -1,9 +1,9 @@
-import { Pencil, Square, Circle, Eraser, Type, MousePointer2, Share2, Check, Download, Image as ImageIcon, FileText, Minus, Hand, Zap, ArrowRight, MessageSquare, Scissors, TableProperties, Workflow } from "lucide-react";
+import { Pencil, Square, Circle, Eraser, Type, MousePointer2, Share2, Check, Download, Image as ImageIcon, FileText, Minus, Hand, Zap, ArrowRight, MessageSquare, Scissors, TableProperties, Workflow, Maximize, Keyboard } from "lucide-react";
 import { useState } from "react";
 
 export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "lasso-copy" | "class" | "connector";
 
-export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, onDownload, onImageUpload, onResetView, zoom, vertical = false, pptOpen = false, onPptToggle, chatOpen = false, onChatToggle }: { 
+export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, onDownload, onImageUpload, onResetView, onFit, onHelp, zoom, vertical = false, pptOpen = false, onPptToggle, chatOpen = false, onChatToggle }: { 
     selectedTool: Tool, 
     onSelect: (tool: Tool) => void,
     selectedColor: string,
@@ -11,6 +11,8 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
     onDownload: (format: "png" | "pdf") => void;
     onImageUpload: (file: File) => void;
     onResetView: () => void;
+    onFit: () => void;
+    onHelp: () => void;
     zoom: number;
     vertical?: boolean;
     pptOpen?: boolean;
@@ -85,7 +87,7 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                 <button 
                     onClick={() => onSelect("pan")}
                     className={`p-1.5 md:p-2 rounded-xl md:rounded-full hover:bg-gray-100 transition-colors ${selectedTool === "pan" ? "bg-indigo-100 text-indigo-600" : "text-gray-600"}`}
-                    title="Pan Tool (Space)"
+                    title="Move the Board (H, or hold Space)"
                 >
                     <Hand className="w-4 h-4 md:w-5 md:h-5" />
                 </button>
@@ -127,14 +129,14 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                 <button 
                     onClick={() => onSelect("class")}
                     className={`p-1.5 md:p-2 rounded-xl md:rounded-full hover:bg-gray-100 transition-colors ${selectedTool === "class" ? "bg-indigo-100 text-indigo-600" : "text-gray-600"}`}
-                    title="Class Box"
+                    title="Class Box (U)"
                 >
                     <TableProperties className="w-4 h-4 md:w-5 md:h-5" />
                 </button>
                 <button 
                     onClick={() => onSelect("connector")}
                     className={`p-1.5 md:p-2 rounded-xl md:rounded-full hover:bg-gray-100 transition-colors ${selectedTool === "connector" ? "bg-indigo-100 text-indigo-600" : "text-gray-600"}`}
-                    title="Connect Classes"
+                    title="Connect Classes (K)"
                 >
                     <Workflow className="w-4 h-4 md:w-5 md:h-5" />
                 </button>
@@ -189,10 +191,28 @@ export function Toolbar({ selectedTool, onSelect, selectedColor, onColorSelect, 
                 <button 
                     onClick={onResetView}
                     className="flex items-center justify-center p-1.5 md:px-3 md:py-1.5 rounded-xl md:rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs md:text-sm font-medium transition-colors shadow-sm"
-                    title="Reset View (Esc)"
+                    title="Reset View"
                 >
                     <span className={vertical ? "hidden" : "hidden 2xl:inline mr-1"}>Reset View</span>
                     <Hand className="w-4 h-4" />
+                </button>
+
+                <button
+                    onClick={onFit}
+                    className="flex items-center justify-center p-1.5 md:px-3 md:py-1.5 rounded-xl md:rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 transition-colors shadow-sm"
+                    title="Show Everything (Shift+1)"
+                    aria-label="Show everything"
+                >
+                    <Maximize className="w-4 h-4" />
+                </button>
+
+                <button
+                    onClick={onHelp}
+                    className="flex items-center justify-center p-1.5 md:px-3 md:py-1.5 rounded-xl md:rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 transition-colors shadow-sm"
+                    title="Keyboard Shortcuts (?)"
+                    aria-label="Keyboard shortcuts"
+                >
+                    <Keyboard className="w-4 h-4" />
                 </button>
 
                 <button 

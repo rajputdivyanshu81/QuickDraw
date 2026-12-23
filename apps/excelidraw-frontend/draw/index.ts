@@ -9,9 +9,10 @@ import {
 import { drawClass, drawConnector } from "./uml-render";
 import { umlSlideElements } from "./uml-slides";
 import type { ReconnectedDetail } from "@/lib/room-socket";
+import { isTyping } from "@/lib/shortcuts";
 
 interface BoardOptions {
-    /** `token` expires, but the board loads again after a reconnect or a window resize. */
+    /** `token` expires, but the board loads again after a reconnect. */
     getToken?: () => Promise<string | null>;
     /** Called shortly after the board changes. */
     onShapes?: (shapes: Shape[]) => void;
@@ -313,20 +314,11 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     const selectedIds = () => selectedShape ? [selectedShape.id] : selectedShapes.map(s => s.id);
 
     const handleKeyDown = (e: KeyboardEvent) => {
-        if (e.repeat) return;
-        
+        if (e.repeat || isTyping(document.activeElement)) return;
+
         if (e.code === "Space" && !isSpacePressed) {
             isSpacePressed = true;
             canvas.style.cursor = "grab";
-            return;
-        }
-
-        // Prevent copying/pasting/deleting if editing text inputs or rich doc editor
-        if (document.activeElement && (
-            document.activeElement.tagName === "INPUT" || 
-            document.activeElement.tagName === "TEXTAREA" || 
-            document.activeElement.getAttribute("contenteditable") === "true"
-        )) {
             return;
         }
 
@@ -1125,6 +1117,25 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         redraw();
     };
 
+    /** Zooms and moves so that everything on the board can be seen. */
+    const fitToBoard = () => {
+        const paths = layoutConnectors(existingShapes);
+        ctx.font = "20px Arial"; // text is measured with it
+        const boxes = existingShapes.flatMap(shape => getShapeBoundingBox(shape, ctx, paths) ?? []);
+        if (boxes.length === 0) return resetView();
+        const left = Math.min(...boxes.map(b => b.x)), top = Math.min(...boxes.map(b => b.y));
+        const width = Math.max(...boxes.map(b => b.x + b.width)) - left, height = Math.max(...boxes.map(b => b.y + b.height)) - top;
+        const board = canvas.getBoundingClientRect();
+        const margin = 48;
+        // The toolbar covers the right or top edge
+        const roomX = board.width - margin * 2 - 72, roomY = board.height - margin * 2 - 48;
+        camera.scale = Math.min(Math.max(Math.min(roomX / Math.max(width, 1), roomY / Math.max(height, 1)), 0.1), 1.5);
+        camera.x = margin + (roomX - width * camera.scale) / 2 - left * camera.scale;
+        camera.y = margin + 48 + (roomY - height * camera.scale) / 2 - top * camera.scale;
+        onZoomChange?.(camera.scale);
+        redraw();
+    };
+
     const undo = () => {
         if (readOnly) return;
         history.undo(existingShapes).forEach(send);
@@ -1192,6 +1203,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         updateColor,
         updateBackgroundColor,
         resetView,
+        fitToBoard,
+        /** Call after the canvas changes size, which clears it. */
+        redraw,
         undo,
         redo,
         insertImage,

@@ -1,5 +1,5 @@
 "use client";
-import {useCallback, useEffect, useRef, useState, useMemo} from "react";
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo} from "react";
 import { initDraw, type UmlTarget } from "@/draw";
 import type { ClassKind, Relation } from "@/draw/uml";
 import { Toolbar, Tool } from "./Toolbar";
@@ -27,6 +27,8 @@ import type { InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
 import { diagramToText } from "@/lib/diagram-to-text";
+import { isTyping, shortcutFor, type PanelView } from "@/lib/shortcuts";
+import { ShortcutHelp } from "./ShortcutHelp";
 import { LLD_PROBLEMS } from "@/config/lld-problems";
 
 const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor), {
@@ -119,10 +121,9 @@ export function Canvas({
             const fit = (size: number) => Math.round(size * ratio) / ratio;
             const fullWidth = window.innerWidth - (panelShown && window.innerWidth >= PANEL.minScreen ? PANEL.width : 0);
             const navHeight = (viewMode === "both" ? 56 : 0) + stageBarHeight;
-            if (viewMode === "canvas") {
+            // The board stays there while only the document shows, so its size does not matter then
+            if (viewMode !== "both") {
                 setDimensions({ width: fit(fullWidth), height: fit(window.innerHeight - navHeight), ratio });
-            } else if (viewMode === "document") {
-                setDimensions({ width: 0, height: fit(window.innerHeight - navHeight), ratio });
             } else {
                 const canvasPercentage = 100 - splitRatio;
                 setDimensions({ 
@@ -182,6 +183,18 @@ export function Canvas({
         if (briefOpen) setFollowUpsSeen(followUpsShown);
     }, [briefOpen, followUpsShown]);
 
+    const inInterview = !!interviewTrack;
+    const [helpOpen, setHelpOpen] = useState(false);
+    const showView = useRef((_: PanelView) => {});
+    showView.current = (view) => {
+        if (view === "Board") return setViewMode("canvas");
+        if (view === "Split") return setViewMode("both");
+        // Ordinary rooms and system design have one document instead of tabs
+        if (isLld) setTab(view);
+        else if (view !== "Notes") return;
+        if (viewMode === "canvas") setViewMode("both");
+    };
+
     const workspaceRef = useRef<HTMLDivElement>(null);
     const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
 
@@ -221,24 +234,29 @@ export function Canvas({
     }, [selectedTool]);
 
     useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                drawerRef.current?.resetView();
-            } else if ((e.ctrlKey || e.metaKey) && e.key === "z") {
-                if (e.shiftKey) {
-                    drawerRef.current?.redo();
-                } else {
-                    drawerRef.current?.undo();
-                }
-                e.preventDefault();
-            } else if ((e.ctrlKey || e.metaKey) && e.key === "y") {
-                drawerRef.current?.redo();
-                e.preventDefault();
-            }
+        const press = (e: KeyboardEvent) => {
+            const shortcut = shortcutFor(e, isTyping(document.activeElement));
+            // Panels keep their keys from reaching the board. Only switching panels works everywhere.
+            if (!shortcut || ("view" in shortcut) !== (e.eventPhase === Event.CAPTURING_PHASE)) return;
+            const board = drawerRef.current;
+            if ("view" in shortcut) showView.current(shortcut.view);
+            else if ("tool" in shortcut) setSelectedTool(shortcut.tool);
+            else if (shortcut.action === "undo") board?.undo();
+            else if (shortcut.action === "redo") board?.redo();
+            else if (shortcut.action === "fit") board?.fitToBoard();
+            else if (shortcut.action === "help") setHelpOpen(true);
+            // Moving the board by accident would confuse people watching a shared screen
+            else if (inInterview) setSelectedTool("select");
+            else board?.resetView();
+            e.preventDefault();
         };
-        window.addEventListener("keydown", handleKeyDown);
-        return () => window.removeEventListener("keydown", handleKeyDown);
-    }, []);
+        window.addEventListener("keydown", press, true);
+        window.addEventListener("keydown", press);
+        return () => {
+            window.removeEventListener("keydown", press, true);
+            window.removeEventListener("keydown", press);
+        };
+    }, [inInterview]);
 
     useEffect(() => {
         if (drawerRef.current) {
@@ -319,8 +337,15 @@ export function Canvas({
         }
     };
 
+    // Changing the size clears the canvas. Draw it again before anyone sees that.
+    useLayoutEffect(() => {
+        drawerRef.current?.redraw();
+    }, [dimensions]);
+
+    const measured = dimensions.width > 0;
     useEffect(() => {
-        if (canvasRef.current && dimensions.width > 0 && token) {
+        if (canvasRef.current && measured && token) {
+            let closed = false;
             const setup = async () => {
                 const drawer = await initDraw(
                     canvasRef.current!, 
@@ -338,7 +363,9 @@ export function Canvas({
                         onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
                     }
                 );
-                if (drawer) {
+                if (closed) {
+                    drawer?.cleanup();
+                } else if (drawer) {
                     drawerRef.current = drawer;
                     drawer.updateTool(selectedTool);
                     drawer.updateColor(selectedColor);
@@ -351,6 +378,7 @@ export function Canvas({
             setup();
             
             return () => {
+                closed = true;
                 if (drawerRef.current) {
                     drawerRef.current.cleanup();
                     drawerRef.current = null;
@@ -358,7 +386,7 @@ export function Canvas({
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [canvasRef, roomId, socket, dimensions, token]); 
+    }, [canvasRef, roomId, socket, measured, token]); 
 
     const handleImageUpload = (file: File) => {
         const reader = new FileReader();
@@ -537,11 +565,10 @@ export function Canvas({
                 </div>
             )}
 
-            {/* Canvas Panel */}
-            {viewMode !== "document" && (
+            {/* Canvas Panel. Hidden, not removed, so the zoom, undo history and voice call survive. */}
                 <div 
                     style={{ width: viewMode === "both" ? `${100 - splitRatio}%` : "100%" }}
-                    className={`relative h-full flex flex-col shrink-0 overflow-hidden ${isResizingSplit ? "pointer-events-none select-none" : ""}`}
+                    className={`relative h-full flex-col shrink-0 overflow-hidden ${viewMode === "document" ? "hidden" : "flex"} ${isResizingSplit ? "pointer-events-none select-none" : ""}`}
                 >
                     
                     {/* Whiteboard Header Navbar (only in split screen) */}
@@ -644,6 +671,8 @@ export function Canvas({
                         onDownload={handleDownload}
                         onImageUpload={handleImageUpload}
                         onResetView={() => drawerRef.current?.resetView()}
+                        onFit={() => drawerRef.current?.fitToBoard()}
+                        onHelp={() => setHelpOpen(true)}
                         zoom={zoom}
                         vertical={viewMode === "both"}
                         pptOpen={pptOpen}
@@ -705,8 +734,8 @@ export function Canvas({
                         className={`shrink-0 ${selectedTool === "ppt-capture" ? "cursor-crosshair" : ""}`}
                     ></canvas>
                 </div>
-            )}
             
+            {helpOpen && <ShortcutHelp interview={inInterview} onClose={() => setHelpOpen(false)} />}
             {/* Global Draggable Floating Timer */}
             {!stageBarHeight && <Timer />}
             </div>
