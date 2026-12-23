@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useInterviewsApi } from "@/hooks/useInterviews";
-import { InterviewApiError, type Guide, type LiveInterview } from "@/lib/interviews-api";
+import { errorMessage, InterviewApiError, type Guide, type LiveInterview } from "@/lib/interviews-api";
 import { ErrorNote } from "./ErrorNote";
 
 /** The follow-ups revealed so far. Safe to show to candidates. */
@@ -10,21 +10,17 @@ export function FollowUpList({ followUps }: { followUps: string[] }) {
     return <ol className="iv-followups">{followUps.map((text, i) => <li key={i}>{text}</li>)}</ol>;
 }
 
-/** Lets the interviewer reveal follow-ups one at a time. HLD problems have none. */
-export function FollowUpControl({ roomId, interview, next, onRevealed, refresh }: {
+interface RevealProps {
     roomId: string;
     interview: LiveInterview;
-    /** The one that comes next, from the interviewer guide. */
-    next: Guide["followUps"][number] | undefined;
     onRevealed: (change: Pick<LiveInterview, "revealedHints" | "followUps">) => void;
     refresh: () => Promise<unknown>;
-}) {
+}
+
+function useReveal({ roomId, interview: { revealedHints }, onRevealed, refresh }: RevealProps) {
     const api = useInterviewsApi();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
-    const { revealedHints, followUps, followUpCount } = interview;
-    if (followUpCount === 0) return null;
-    const allRevealed = revealedHints >= followUpCount;
 
     const reveal = async () => {
         setBusy(true);
@@ -40,6 +36,38 @@ export function FollowUpControl({ roomId, interview, next, onRevealed, refresh }
             setBusy(false);
         }
     };
+    return { busy, error, reveal };
+}
+
+/** For the stage bar: gives the room its next requirement. Nothing once all are revealed. */
+export function RevealButton(props: RevealProps) {
+    const { busy, error, reveal } = useReveal(props);
+    const { revealedHints, followUpCount } = props.interview;
+    if (revealedHints >= followUpCount) return null;
+    return (
+        <span className="flex items-center gap-2 shrink-0">
+            <button
+                type="button"
+                disabled={busy}
+                onClick={reveal}
+                className="rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+                {busy ? "Revealing…" : revealedHints ? "Reveal another requirement" : "Reveal requirement"}
+            </button>
+            {error !== null && <span role="alert" className="text-xs whitespace-nowrap text-red-400">{errorMessage(error)}</span>}
+        </span>
+    );
+}
+
+/** Lets the interviewer reveal follow-ups one at a time. HLD problems have none. */
+export function FollowUpControl({ next, ...props }: RevealProps & {
+    /** The one that comes next, from the interviewer guide. */
+    next: Guide["followUps"][number] | undefined;
+}) {
+    const { busy, error, reveal } = useReveal(props);
+    const { revealedHints, followUps, followUpCount } = props.interview;
+    if (followUpCount === 0) return null;
+    const allRevealed = revealedHints >= followUpCount;
 
     return (
         <section className="iv-panel-section" aria-labelledby="iv-follow-title">

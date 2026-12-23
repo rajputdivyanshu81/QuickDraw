@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ClipboardList } from "lucide-react";
 import type { InterviewStage } from "@repo/common/types";
 import type { LiveStage } from "@/hooks/useInterviewStage";
@@ -12,6 +12,8 @@ interface StageBarProps {
     /** Only the owner and interviewers. The server checks too. */
     canControl: boolean;
     onStage: (stage: InterviewStage, minutes?: number) => void;
+    /** Shown in the Extend stage. */
+    reveal?: ReactNode;
     /** The button for the panel beside the board. Left out for candidates. */
     tools?: { label: string; open: boolean; onToggle: () => void };
 }
@@ -19,7 +21,7 @@ interface StageBarProps {
 const buttonClass = "rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500";
 
 /** Where the interview is and how long is left. Everyone sees the same. */
-export function StageBar({ live, track, canControl, onStage, tools }: StageBarProps) {
+export function StageBar({ live, track, canControl, onStage, tools, reveal }: StageBarProps) {
     const [now, setNow] = useState(() => Date.now());
     const { stageEndsAt } = live;
     useEffect(() => {
@@ -65,6 +67,7 @@ export function StageBar({ live, track, canControl, onStage, tools }: StageBarPr
             </ol>
 
             <p className="text-xs text-gray-400 whitespace-nowrap hidden xl:block">{current.goal}</p>
+            {live.stage === "EXTEND" && reveal}
 
             <div className="ml-auto flex items-center gap-2">
                 {left !== null && (

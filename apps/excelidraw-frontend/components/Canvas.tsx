@@ -19,6 +19,7 @@ import { UmlOptions } from "./UmlOptions";
 import dynamic from "next/dynamic";
 import { useAuth } from "@clerk/nextjs";
 import { BriefPanel } from "./interview/BriefPanel";
+import { RevealButton } from "./interview/FollowUps";
 import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { StageBar } from "./interview/StageBar";
 import type { InterviewStatus } from "@/hooks/useInterviews";
@@ -164,6 +165,14 @@ export function Canvas({
     useEffect(() => {
         if (interviewTrack) setViewMode("both");
     }, [interviewTrack]);
+
+    // Marks the Brief tab when a requirement appears while another tab is open
+    const followUpsShown = interview?.followUps.length ?? 0;
+    const [followUpsSeen, setFollowUpsSeen] = useState(0);
+    const briefOpen = tab === "Brief" && viewMode !== "canvas";
+    useEffect(() => {
+        if (briefOpen) setFollowUpsSeen(followUpsShown);
+    }, [briefOpen, followUpsShown]);
 
     const workspaceRef = useRef<HTMLDivElement>(null);
     const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
@@ -379,6 +388,19 @@ export function Canvas({
         <div style={{ "--stage-bar": `${stageBarHeight}px` } as React.CSSProperties} className="flex flex-col w-screen h-screen overflow-hidden bg-[#121212]">
             {live && interview && (
                 <StageBar live={live} track={interview.track} canControl={canUsePanel} onStage={setStage}
+                    reveal={canUsePanel && (
+                        <RevealButton
+                            roomId={roomId}
+                            interview={interview}
+                            refresh={refreshInterview}
+                            onRevealed={(change) => {
+                                panelStatus.patch(change);
+                                // Show it to whoever clicked
+                                setTab("Brief");
+                                if (viewMode === "canvas") setViewMode("both");
+                            }}
+                        />
+                    )}
                     tools={canUsePanel ? { label: panelTitle(interview.mode), open: panelOpen, onToggle: () => setPanelOpen(!panelOpen) } : undefined}
                 />
             )}
@@ -461,6 +483,9 @@ export function Canvas({
                                         className={`rounded-lg px-3 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${tab === name ? "bg-[#2a2a2a] text-white" : "text-gray-400 hover:text-white"}`}
                                     >
                                         {name}
+                                        {name === "Brief" && followUpsShown > followUpsSeen && (
+                                            <span className="ml-1.5 rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">New</span>
+                                        )}
                                     </button>
                                 ))}
                             </div>
