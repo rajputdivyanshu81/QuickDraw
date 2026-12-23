@@ -49,6 +49,11 @@ export interface InterviewState {
     serverNow: string;
 }
 
+/** Sent as `call_people` when someone joins or leaves the room's video call. */
+export interface CallPeople {
+    people: { userId: string; name: string }[];
+}
+
 /** Largest code document a room may store, and so the largest single update. */
 export const MAX_CODE_BYTES = 1024 * 1024;
 const MAX_STATE_VECTOR_BYTES = 64 * 1024;
@@ -69,7 +74,7 @@ const base64 = (maxBytes: number) =>
     });
 
 /**
- * Every message a browser may send over the WebSocket. Shapes and voice signals
+ * Every message a browser may send over the WebSocket. Shapes
  * keep fields not listed here, so new shape types are not silently cut down.
  */
 export const ClientMessageSchema = z.discriminatedUnion("type", [
@@ -93,17 +98,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
         roomId: roomKey,
         message: z.string().min(1).max(10000)
     }),
-    z.object({ type: z.literal("voice_query"), roomId: roomKey }),
-    z.object({ type: z.literal("voice_ready"), roomId: roomKey }),
-    z.object({ type: z.literal("voice_left"), roomId: roomKey }),
-    z.object({ type: z.literal("voice_request"), roomId: roomKey }),
-    z.object({ type: z.literal("voice_accept"), roomId: roomKey, targetUserId: userKey }),
-    z.object({
-        type: z.literal("voice_signal"),
-        roomId: roomKey,
-        targetUserId: userKey,
-        signal: z.object({}).passthrough()
-    }),
+    // Whether this browser is in the room's video call. The answer is `call_people`, so send it on opening the room too.
+    z.object({ type: z.literal("call_presence"), roomId: roomKey, inCall: z.boolean() }),
     z.object({
         type: z.literal("laser_pointer"),
         roomId: roomKey,

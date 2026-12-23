@@ -1,0 +1,58 @@
+import { z } from 'zod';
+
+/** Candidates may come in this long before the interview starts. Interviewers at any time. */
+export const EARLY_JOIN_MINUTES = 15;
+/** The video provider deletes a recording after this. */
+export const RECORDING_DAYS = 14;
+
+/** What the page needs before anyone joins. */
+export interface CallInfo {
+    /** false when the server has no keys for the video provider */
+    available: boolean;
+    /** May record, and may end the call for everyone */
+    host: boolean;
+    /** When a candidate may join. null when they already can. */
+    opensAt: string | null;
+    /** The interview was cancelled, or ended while nobody was in a call. Candidates cannot join. */
+    closed: boolean;
+}
+
+/** Lets one person into one call for an hour. The browser asks for a new one before that. */
+export interface CallTicket {
+    apiKey: string;
+    token: string;
+    callType: string;
+    callId: string;
+    userId: string;
+    name: string;
+    host: boolean;
+}
+
+export interface Recording {
+    id: number;
+    roomId: number;
+    /** The interview's title, or the name of the room */
+    title: string;
+    startedAt: string;
+    endedAt: string;
+    keptUntil: string;
+    /** May this person share and delete it? `shared` is only sent to them. */
+    canManage: boolean;
+    shared?: boolean;
+}
+
+export interface RecordingList {
+    /** Newest first */
+    recordings: Recording[];
+    /** Recorded, but the file is not ready yet */
+    processing: { roomId: number; title: string; startedAt: string }[];
+    /** The video provider could not be asked about every call, so something may be missing */
+    incomplete: boolean;
+}
+
+export const JoinCallSchema = z.object({
+    /** Sent when asking for a new token, so that never opens another call after this one ended. */
+    callId: z.string().uuid().optional()
+});
+export const RecordCallSchema = z.object({ recording: z.boolean() });
+export const ShareRecordingSchema = z.object({ shared: z.boolean() });

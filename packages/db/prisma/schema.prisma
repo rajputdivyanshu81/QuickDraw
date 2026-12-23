@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,6 +6,7 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
 model User {
   id                  String      @id @default(uuid())
   email               String      @unique
@@ -52,6 +52,7 @@ model Room {
   invites   RoomInvite[]
   interview Interview?
   codeDocument CodeDocument?
+  calls        RoomCall[]
 }
 
 enum RoomTrack {
@@ -126,6 +127,14 @@ model Interview {
   setup         Json?
   /// Practice only: how many clues were used in each stage.
   cluesUsed     Json?
+  /// Shown to the candidate, so it must not name the problem.
+  title          String?
+  /// Empty for an interview that was started at once.
+  startsAt       DateTime?
+  /// Only to address the invitation. It gives nobody access.
+  candidateEmail String?
+  candidateNotes String?
+  cancelledAt    DateTime?
   createdAt     DateTime        @default(now())
   room          Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
   notes         InterviewNote[]
@@ -198,4 +207,37 @@ model RoomMessage {
     createdAt DateTime @default(now())
     room      Room     @relation(fields: [roomId], references: [id])
     user      User     @relation(fields: [userId], references: [id])
+}
+
+/// A video call in a room. The provider does not let people back into a call that was ended,
+/// so the next call in the same room gets a new row.
+model RoomCall {
+  /// Also the id of the call at the video provider
+  id                String          @id @default(uuid())
+  roomId            Int
+  /// The room while this call is open, empty once it ended. Unique, so a room has one open call.
+  openRoomId        Int?            @unique
+  /// How many recordings were started and not deleted. More than there are files means one is still being made.
+  recordingsStarted Int             @default(0)
+  recordedAt        DateTime?
+  createdAt         DateTime        @default(now())
+  room              Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  recordings        CallRecording[]
+
+  @@index([roomId])
+}
+
+/// A finished recording. The file is at the video provider, which deletes it after two weeks.
+model CallRecording {
+  id        Int      @id @default(autoincrement())
+  callId    String
+  sessionId String
+  filename  String
+  startedAt DateTime
+  endedAt   DateTime
+  /// The candidate may watch it too
+  shared    Boolean  @default(false)
+  call      RoomCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@unique([callId, filename])
 }

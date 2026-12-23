@@ -1,7 +1,8 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
 import type { AiSettings } from "@repo/common/ai";
-import type { Question, RoundMinutes } from "@repo/common/interview";
+import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
+import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
 
 export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST";
 export type InviteRole = "INTERVIEWER" | "CANDIDATE";
@@ -30,6 +31,15 @@ export interface Interview {
     /** Seconds left while the timer is paused. */
     pausedSeconds: number | null;
     createdAt: string;
+    /** What the candidate is told. null for practice and for older interviews. */
+    title: string | null;
+    startsAt: string | null;
+    candidateNotes: string | null;
+    cancelledAt: string | null;
+    /** Only for interviewers. */
+    candidateEmail?: string | null;
+    /** Who joined as the candidate, or null. Only in lists, for interviewers. */
+    candidateName?: string | null;
     /** The average score someone gave themselves. Only in lists. */
     ownScore?: number | null;
 }
@@ -104,12 +114,13 @@ export interface Report {
     code: string | null;
 }
 
-export interface NewInterview {
+/** One of the two ids. */
+export interface QuestionChoice { track: Track; problemId?: string; questionId?: number }
+
+/** Without a question, the interviewer chooses it in the room. Company interviews only. */
+export interface NewInterview extends Partial<QuestionChoice> {
     mode: "company" | "solo";
-    track: Track;
-    /** One of these two. */
-    problemId?: string;
-    questionId?: number;
+    schedule?: Schedule;
     roundMinutes: RoundMinutes;
     aiEnabled: boolean;
 }
@@ -154,7 +165,7 @@ const FALLBACKS: Record<number, string> = {
     502: "QuickDraw isn't responding right now. Try again in a moment.",
     503: "QuickDraw is starting up. Try again in a moment.",
 };
-const SERVER_MESSAGE_IS_CLEARER = new Set([400, 403, 409, 410, 429, 502]);
+const SERVER_MESSAGE_IS_CLEARER = new Set([400, 403, 409, 410, 429, 501, 502]);
 
 async function toError(res: Response): Promise<InterviewApiError> {
     const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
@@ -239,7 +250,16 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
     return {
         list: (before?: number) =>
             request<{ interviews: Interview[]; nextBefore: number | null }>("GET", before ? `?before=${before}` : ""),
+        /** Company interviews that have not ended or been cancelled, soonest first. */
+        upcoming: () => request<{ interviews: Interview[] }>("GET", "/upcoming"),
         create: (input: NewInterview) => request<{ interview: LiveInterview }>("POST", "", input),
+        /** Only before the start, like chooseQuestion. */
+        saveSchedule: (roomId: number | string, input: Schedule & { roundMinutes: RoundMinutes }) =>
+            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/schedule`, input),
+        chooseQuestion: (roomId: number | string, input: QuestionChoice) =>
+            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/question`, input),
+        setCancelled: (roomId: number | string, cancelled: boolean) =>
+            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/cancelled`, { cancelled }),
         /** A new empty room with the same problem and rules. */
         again: (roomId: number | string) => request<{ interview: LiveInterview }>("POST", `${room(roomId)}/again`),
         removeMember: (roomId: number | string, userId: string) =>
@@ -281,6 +301,23 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             }, AI_TIMEOUT_MS),
         setAi: (roomId: number | string, enabled: boolean) =>
             request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+
+        // Video calls work in every room, so these are not under /interviews.
+        callInfo: (roomId: number | string) => call<CallInfo>("GET", `/rooms${room(roomId)}/call`),
+        /** Opens the room's call if there is none. Pass callId to only renew the token of that call. */
+        joinCall: (roomId: number | string, callId?: string) => call<CallTicket>("POST", `/rooms${room(roomId)}/call`, { callId }),
+        recordCall: (roomId: number | string, recording: boolean) =>
+            call<{ recording: boolean }>("PUT", `/rooms${room(roomId)}/call/recording`, { recording }),
+        /** Ends it for everyone. */
+        endCall: (roomId: number | string) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}/call`),
+
+        /** Of one room, or of every room this person may see. */
+        recordings: (roomId?: number | string) =>
+            call<RecordingList>("GET", roomId === undefined ? "/recordings" : `/rooms${room(roomId)}/recordings`),
+        /** A link to the file. Ask for it when someone presses Watch or Download, and do not keep it. */
+        recordingLink: (id: number) => call<{ url: string }>("GET", `/recordings/${id}/link`),
+        shareRecording: (id: number, shared: boolean) => call<{ recording: Recording }>("PUT", `/recordings/${id}/share`, { shared }),
+        deleteRecording: (id: number) => call<{ success: true }>("DELETE", `/recordings/${id}`),
 
         questions: () => call<{ questions: SavedQuestion[] }>("GET", "/questions"),
         /** Saves a new question, or an existing one when it has an id. */

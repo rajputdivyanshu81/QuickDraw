@@ -45,19 +45,54 @@ export type Setup = z.infer<typeof SetupSchema>;
 /** Room.problemId when the question is in the setup. Not the id of any built-in problem. */
 export const OWN_QUESTION_ID = 'own-question';
 
-export const CreateInterviewSchema = z.object({
-    mode: z.enum(['company', 'solo']),
+const YEAR_MS = 366 * 24 * 60 * 60_000;
+const emptyToNull = (text: string | null) => text || null;
+
+/** What the candidate is told before the interview, so the title must not name the problem. */
+export const ScheduleSchema = z.object({
+    title: z.string().trim().min(1).max(120),
+    /** null for an interview without a fixed time */
+    startsAt: z.string().datetime({ offset: true }).nullable()
+        .refine((at) => at === null || Date.parse(at) < Date.now() + YEAR_MS),
+    /** Only fills in the invitation. It gives nobody access. */
+    candidateEmail: z.union([z.literal(''), z.string().trim().email().max(254)]).nullable().default(null).transform(emptyToNull),
+    candidateNotes: z.string().trim().max(2000).nullable().default(null).transform(emptyToNull)
+});
+export type Schedule = z.infer<typeof ScheduleSchema>;
+
+export const EditScheduleSchema = ScheduleSchema.extend({
+    roundMinutes: roundMinutes.refine((minutes) => minutes !== 0)
+});
+
+const problem = {
     track: z.enum(['HLD', 'LLD']),
     problemId: z.string().regex(/^[a-z0-9-]{1,64}$/).refine((id) => id !== OWN_QUESTION_ID).optional(),
     /** One of the caller's own questions, instead of problemId. */
-    questionId: z.number().int().positive().max(2147483647).optional(),
+    questionId: z.number().int().positive().max(2147483647).optional()
+};
+type Problem = { track?: 'HLD' | 'LLD'; problemId?: string; questionId?: number };
+const hasOneProblem = (p: Problem) => (p.problemId === undefined) !== (p.questionId === undefined);
+/** System design rooms put the brief in the notes, which has no place for an own question */
+const ownIsLld = (p: Problem) => p.questionId === undefined || p.track === 'LLD';
+
+/** The question of an interview that has not started yet. */
+export const ChooseQuestionSchema = z.object(problem).refine(hasOneProblem).refine(ownIsLld);
+
+export const CancelInterviewSchema = z.object({ cancelled: z.boolean() });
+
+export const CreateInterviewSchema = z.object({
+    mode: z.enum(['company', 'solo']),
+    ...problem,
+    /** Leave out with the problem to choose both in the room, before the start. */
+    track: problem.track.optional(),
+    schedule: ScheduleSchema.optional(),
     roundMinutes: roundMinutes.default(DEFAULT_ROUND_MINUTES),
     // Off unless the person creating the interview asks for it.
     aiEnabled: z.boolean().default(false)
 })
-    .refine((i) => (i.problemId === undefined) !== (i.questionId === undefined))
-    // System design rooms put the brief in the notes, which has no place for an own question
-    .refine((i) => i.questionId === undefined || i.track === 'LLD')
+    .refine((i) => i.track ? hasOneProblem(i) : i.mode === 'company' && i.problemId === undefined && i.questionId === undefined)
+    .refine(ownIsLld)
+    .refine((i) => !i.schedule || i.mode === 'company')
     .refine((i) => i.roundMinutes !== 0 || i.mode === 'solo');
 
 export const ListInterviewsSchema = z.object({
