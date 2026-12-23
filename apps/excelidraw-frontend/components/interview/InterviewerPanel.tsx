@@ -133,7 +133,7 @@ function Tools({ roomId, diagramText, codeText, userId, details, refresh, patch 
                     diagramText={diagramText}
                     codeText={codeText}
                     solo={!isCompany}
-                    saved={reviews.find((r): r is AiReview => r.author === "AI")}
+                    saved={reviews.filter((r): r is AiReview => r.author === "AI").at(-1)}
                     onCreated={refresh}
                 />
             )}
