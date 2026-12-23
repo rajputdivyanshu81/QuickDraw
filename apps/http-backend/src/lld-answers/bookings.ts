@@ -359,8 +359,8 @@ export const BOOKINGS = {
                 answer: 'An order is for one area. The fan gets everything they asked for or nothing, and is told how many places are left.',
             },
             {
-                question: 'What if the payment succeeds after the five minutes?',
-                answer: 'If the places are still free and the fan is still within the limit, the order goes through. If not, refund the payment and tell the fan.',
+                question: 'What if the payment fails, or succeeds after the five minutes?',
+                answer: 'If it fails, the order ends and the places are free again at once. If it succeeds late and the places are still free and the fan is still within the limit, the order goes through. Otherwise, refund the payment and tell the fan.',
             },
             {
                 question: 'Can fans cancel, or leave the concert and come back in?',
@@ -376,7 +376,7 @@ export const BOOKINGS = {
             { name: 'ConcertArea', responsibility: 'Abstract part of the venue with a name and a price. Can say what is left, keep places until a time, sell them and give them back.' },
             { name: 'StandingArea', responsibility: 'Has a total and works with numbers: sold places plus places still being kept can never go above it.' },
             { name: 'SeatedArea', responsibility: 'Has numbered seats, each free, kept until a time, or sold.' },
-            { name: 'Order', responsibility: 'One fan\'s places in one area, the amount and the time limit. It is waiting for payment, paid, expired or refunded.' },
+            { name: 'Order', responsibility: 'One fan\'s places in one area, the amount and the time limit. It is waiting for payment, paid, failed, expired or refunded.' },
             { name: 'Ticket', responsibility: 'Lets one person in, once. Has its own code that cannot be guessed, a seat number if there is one, and the time it was used.' },
             { name: 'TicketOffice', responsibility: 'Runs keep, pay, confirm and make tickets in the right order, and deals with late or failed payments.' },
             { name: 'PaymentGateway', responsibility: 'Interface to the outside payment company: charge and refund.' },
@@ -412,7 +412,7 @@ export const BOOKINGS = {
         patterns: [
             { name: 'Template Method', why: 'The two kinds of area share the same steps for keeping and selling places and differ only in how they track them. Two classes with the same methods and no shared base code are just as good.' },
             { name: 'Adapter', why: 'Hides the details of the payment company, and makes slow or failed payments easy to test.' },
-            { name: 'State', why: 'An order can only be paid, expire or be refunded from certain stages. An enum with checks is enough.' },
+            { name: 'State', why: 'An order can only be paid, fail, expire or be refunded from certain stages. An enum with checks is enough.' },
         ],
         commonMistakes: [
             'Checking the count and lowering it as two steps, so the last ten standing places are sold to twenty people.',

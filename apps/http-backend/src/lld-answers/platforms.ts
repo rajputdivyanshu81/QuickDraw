@@ -34,8 +34,8 @@ export const PLATFORMS = {
         ],
         entities: [
             { name: 'Member', responsibility: 'One person and their profile: jobs, education and skills. Checks changes to it, such as an end date before a start date.' },
-            { name: 'ConnectionBook', responsibility: 'Holds who is connected to whom and which invitations are open. The only place where either can change.' },
-            { name: 'Invitation', responsibility: 'Who asked whom and when, and whether it is waiting, accepted, declined or withdrawn.' },
+            { name: 'ConnectionBook', responsibility: 'Holds who is connected to whom and all invitations, including answered ones, so it can apply the three-week wait. The only place where either can change.' },
+            { name: 'Invitation', responsibility: 'Who asked whom, whether it is waiting, accepted, declined or withdrawn, and when it was sent and ended.' },
             { name: 'Company', responsibility: 'Its name, its jobs and the members who can act for it.' },
             { name: 'JobPost', responsibility: 'Title, place and whether it is open. Refuses a second application from one member, and any after it closes.' },
             { name: 'Application', responsibility: 'One member\'s try for one job. Knows its stage and which moves are allowed.' },
@@ -259,7 +259,7 @@ export const PLATFORMS = {
             },
         ],
         entities: [
-            { name: 'MessageBroker', responsibility: 'What the rest of the program calls: create a topic, publish, subscribe and stop. Finds topics by name.' },
+            { name: 'MessageBroker', responsibility: 'What the rest of the program calls: create a topic, publish, subscribe, stop, and see how many messages are waiting or set aside. Finds topics by name.' },
             { name: 'Topic', responsibility: 'Knows its subscriptions. Adds each message to all of them in one agreed order.' },
             { name: 'Message', responsibility: 'Id, time and content. It never changes, so every receiver can share it.' },
             { name: 'Subscription', responsibility: 'One receiver on one topic. Keeps the waiting messages, their limit, the try count and whether it is still active.' },
