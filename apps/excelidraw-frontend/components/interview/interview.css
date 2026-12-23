@@ -217,6 +217,7 @@
 .iv-anchors dd { color: var(--iv-muted); }
 
 @media print {
+  body { background: #fff; }
   .qd.iv { --board: #fff; --board-raised: #fff; --line: #777; --rule: #bbb; --paper: #111; --muted: #444; --vermilion: #c2410c; --marigold: #444; min-height: 0; }
   .iv .qd-nav, .iv button, .iv-back, .iv-actions, .iv-sharing, .iv-screen, .iv section:has(> #iv-invites-title) { display: none; }
   .iv-page { padding: 0; }

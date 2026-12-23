@@ -78,13 +78,17 @@ export default function DrawBoard() {
 
         const canvas = canvasRef.current;
         if (!canvas) return;
+        const paper = canvas.parentElement!;
         const observer = new ResizeObserver(() => {
+            // One canvas pixel per screen pixel. Anything else is stretched and looks blurry.
             const dpr = window.devicePixelRatio || 1;
-            canvas.width = canvas.clientWidth * dpr;
-            canvas.height = canvas.clientHeight * dpr;
+            canvas.width = Math.round(paper.clientWidth * dpr);
+            canvas.height = Math.round(paper.clientHeight * dpr);
+            canvas.style.width = `${canvas.width / dpr}px`;
+            canvas.style.height = `${canvas.height / dpr}px`;
             requestDraw();
         });
-        observer.observe(canvas);
+        observer.observe(paper);
         return () => {
             observer.disconnect();
             cancelAnimationFrame(frame.current);
