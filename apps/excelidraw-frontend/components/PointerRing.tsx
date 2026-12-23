@@ -13,7 +13,7 @@ export function PointerRing() {
         const press = (e: PointerEvent) => {
             move(e);
             ring.current?.firstElementChild?.animate(
-                [{ transform: "scale(1)", backgroundColor: "rgb(249 115 22 / .45)" }, { transform: "scale(1.6)", backgroundColor: "rgb(249 115 22 / 0)" }],
+                [{ transform: "scale(1)", backgroundColor: "rgb(240 73 46 / .45)" }, { transform: "scale(1.6)", backgroundColor: "rgb(240 73 46 / 0)" }],
                 { duration: 350, easing: "ease-out" }
             );
         };
@@ -29,7 +29,7 @@ export function PointerRing() {
     }, []);
     return (
         <div ref={ring} aria-hidden="true" className="pointer-events-none fixed left-0 top-0 z-[10000] opacity-0">
-            <div className="-ml-4 -mt-4 h-8 w-8 rounded-full border-2 border-orange-500" />
+            <div className="-ml-4 -mt-4 h-8 w-8 rounded-full border-2 border-accent" />
         </div>
     );
 }

@@ -67,25 +67,23 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
     return (
         // The board listens on window for Ctrl+Z, Delete and Space. Without this,
         // undoing a word in the notes would also undo the candidate's drawing.
-        <div className="iv iv-room" onKeyDown={(e) => e.stopPropagation()}>
-            {/* Hidden rather than removed, so closing the panel keeps unsaved work. */}
-            <aside id="iv-panel" className="iv-panel" aria-labelledby="iv-panel-title" hidden={!open}>
-                <header className="iv-panel-head">
-                    <h2 id="iv-panel-title">{title}</h2>
+        // Hidden rather than removed, so closing the panel keeps unsaved work.
+        <aside id="iv-panel" className="rm-panel iv iv-room" aria-labelledby="iv-panel-title" hidden={!open} onKeyDown={(e) => e.stopPropagation()}>
+            <header className="rm-panel-head">
+                <h2 id="iv-panel-title" className="rm-title">{title}</h2>
+                <span className="flex">
                     {isCompany && (
-                        <button type="button" className="iv-link iv-pop-out" onClick={popOut} title="Keeps your notes off the screen you share">
-                            <ExternalLink size={15} aria-hidden="true" /> Own window
+                        <button type="button" className="rm-icon px-2" onClick={popOut} title="Keeps your notes off the screen you share">
+                            <ExternalLink aria-hidden="true" /> Own window
                         </button>
                     )}
-                    <button type="button" className="iv-icon-btn" aria-label={`Close ${title.toLowerCase()}`} onClick={close}>
-                        <X size={20} aria-hidden="true" />
-                    </button>
-                </header>
-                <div className="iv-panel-body">
-                    {!detached && <Tools {...props} userId={userId} details={details} refresh={refresh} patch={patch} />}
-                </div>
-            </aside>
-        </div>
+                    <button type="button" className="rm-icon" aria-label={`Close ${title.toLowerCase()}`} title="Close" onClick={close}><X aria-hidden="true" /></button>
+                </span>
+            </header>
+            <div className="iv-panel-body">
+                {!detached && <Tools {...props} userId={userId} details={details} refresh={refresh} patch={patch} />}
+            </div>
+        </aside>
     );
 }
 

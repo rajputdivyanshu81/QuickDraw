@@ -1,5 +1,6 @@
 import { SEQUENCE_FONT_SIZE, SEQUENCE_TITLE_SIZE, layoutSequence, type SequenceShape, type TextBox } from "./sequence";
 import type { Point } from "./shapes";
+import { inkOn } from "./ink";
 
 const FONT_FAMILY = "Consolas, Menlo, 'DejaVu Sans Mono', monospace";
 const HEAD_LENGTH = 13;
@@ -12,7 +13,7 @@ function trace(ctx: CanvasRenderingContext2D, points: Point[]) {
 
 export function drawSequence(ctx: CanvasRenderingContext2D, shape: SequenceShape & { color?: string }, backgroundColor: string) {
     const layout = layoutSequence(shape);
-    const color = shape.color || "black";
+    const color = inkOn(backgroundColor, shape.color);
 
     // The width limit squeezes letters that are wider than measured, such as Chinese or emoji
     const write = (box: TextBox, align: "left" | "center" = "center") => {

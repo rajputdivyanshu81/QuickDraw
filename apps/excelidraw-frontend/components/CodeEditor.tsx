@@ -7,14 +7,14 @@ import {
     EditorView, crosshairCursor, drawSelection, dropCursor, highlightActiveLine,
     highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, rectangularSelection
 } from "@codemirror/view";
-import { bracketMatching, defaultHighlightStyle, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { java } from "@codemirror/lang-java";
 import { python } from "@codemirror/lang-python";
 import { cpp } from "@codemirror/lang-cpp";
 import { javascript } from "@codemirror/lang-javascript";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { tags } from "@lezer/highlight";
 import { Check, Copy, Download, Pencil, Shapes, Trash2 } from "lucide-react";
 import {
     CODE_LANGUAGES, CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
@@ -39,8 +39,8 @@ interface CodeEditorProps {
     userName: string;
     /** Someone else may still type. */
     readOnly?: boolean;
-    /** Dark text on white at this size, for a shared screen. Leave it out for the dark editor. */
-    lightTextSize?: number;
+    /** In pixels, for people watching a shared screen. */
+    textSize?: number;
     /** Class outlines for the diagram on the board, or "" when it has no classes. Leave out to hide the button. */
     outline?: (language: CodeLanguage) => string;
     /** Called with the open file when it changes, or with null when there is none. */
@@ -57,25 +57,35 @@ const languageSupport: Record<CodeLanguage, () => Extension> = {
     typescript: () => [javascript({ typescript: true }), indentUnit.of("  ")]
 };
 
-const theme = EditorView.theme({
-    "&": { height: "100%" },
-    ".cm-scroller": { fontFamily: "ui-monospace, Menlo, Consolas, monospace", lineHeight: "1.6" },
-    // Room for the name label above a cursor on the first line
-    ".cm-content": { paddingTop: "16px" },
-    ".cm-ySelectionInfo": {
-        opacity: "1", fontFamily: "system-ui, sans-serif", fontSize: "10px", lineHeight: "13px", top: "-13px", borderRadius: "2px"
-    }
-});
-const dark = [
-    EditorView.theme({ "&": { fontSize: "13px", backgroundColor: "#121212" }, ".cm-gutters": { backgroundColor: "#121212" } }, { dark: true }),
-    oneDark
-];
-const light = (fontSize: number) => [
+const DEFAULT_TEXT_SIZE = 14;
+
+/** The colors are in globals.css, so the code follows the theme of the page. Adapted from CodeSync, see THIRD_PARTY_NOTICES.md. */
+const look = [
     EditorView.theme({
-        "&": { fontSize: `${fontSize}px`, backgroundColor: "#ffffff", color: "#1a1a1a" },
-        ".cm-gutters": { backgroundColor: "#ffffff", color: "#6b7280" }
+        "&": { height: "100%", color: "var(--paper)", backgroundColor: "var(--board)" },
+        "&.cm-focused": { outline: "none" },
+        ".cm-scroller": { fontFamily: "var(--font-geist-mono), ui-monospace, Menlo, Consolas, monospace", lineHeight: "1.6" },
+        // Room for the name label above a cursor on the first line
+        ".cm-content": { paddingTop: "16px", caretColor: "var(--vermilion)" },
+        ".cm-cursor, .cm-dropCursor": { borderLeft: "2px solid var(--vermilion)" },
+        "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": { backgroundColor: "var(--code-selected)" },
+        ".cm-gutters": { color: "var(--muted)", backgroundColor: "var(--board)", border: "none" },
+        ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--code-line)" },
+        "&.cm-focused .cm-matchingBracket": { backgroundColor: "transparent", outline: "1px solid var(--line)" },
+        ".cm-foldPlaceholder": { border: "1px solid var(--line)", borderRadius: "0", color: "var(--muted)", backgroundColor: "transparent" },
+        ".cm-tooltip": { border: "1px solid var(--line)", color: "var(--paper)", backgroundColor: "var(--board)" },
+        ".cm-tooltip-autocomplete ul li[aria-selected]": { color: "var(--board)", backgroundColor: "var(--paper)" },
+        ".cm-ySelectionInfo": {
+            opacity: "1", fontFamily: "system-ui, sans-serif", fontSize: "10px", lineHeight: "13px", top: "-13px", borderRadius: "0"
+        }
     }),
-    syntaxHighlighting(defaultHighlightStyle)
+    syntaxHighlighting(HighlightStyle.define([
+        { tag: tags.comment, color: "var(--muted)", fontStyle: "italic" },
+        { tag: [tags.keyword, tags.modifier, tags.self], color: "var(--warn)" },
+        { tag: [tags.string, tags.character, tags.regexp, tags.special(tags.string)], color: "var(--code-string)" },
+        { tag: [tags.number, tags.bool, tags.null], color: "var(--marigold)" },
+        { tag: [tags.typeName, tags.className, tags.annotation], color: "var(--code-type)" },
+    ]))
 ];
 
 const STATUS_TEXT: Record<CodeSyncStatus, string> = {
@@ -86,13 +96,8 @@ const STATUS_TEXT: Record<CodeSyncStatus, string> = {
     invalid: "Not saving"
 };
 
-const fieldClass = "bg-[#1e1e1e] border border-[#2a2a2a] rounded-md text-xs text-gray-200 px-2 py-1 "
-    + "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50";
-const iconClass = "p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-[#2a2a2a] "
-    + "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50";
-
 /** Shared code files for a room. Code is written here, not run. */
-export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTextSize, outline, onFileChange, onCodeChange }: CodeEditorProps) {
+export function CodeEditor({ roomId, socket, userName, readOnly = false, textSize, outline, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -248,10 +253,10 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
     };
 
     return (
-        <section aria-label="Code editor" className="flex flex-col h-full w-full min-h-0 bg-[#121212] text-gray-200">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#2a2a2a] px-2 py-1.5 shrink-0">
+        <section aria-label="Code editor" className="flex h-full min-h-0 w-full flex-col">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-rule px-2 py-1.5">
                 {/* The wide minimum moves the buttons to a second row before file names get cut off */}
-                <div ref={tabsRef} className="flex flex-auto basis-48 items-center gap-1 overflow-x-auto no-scrollbar min-w-[min(12rem,100%)] p-0.5">
+                <div ref={tabsRef} className="no-scrollbar flex min-w-[min(12rem,100%)] flex-auto basis-48 items-center overflow-x-auto">
                     {files.map(file => file.id === active?.id && renaming ? (
                         <input
                             key={file.id}
@@ -259,7 +264,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
                             aria-label="File name"
                             defaultValue={file.name}
                             maxLength={MAX_CODE_FILE_NAME}
-                            className={`${fieldClass} w-36 shrink-0`}
+                            className="rm-field h-8 w-36 shrink-0 font-mono !text-[13px]"
                             onFocus={e => e.target.select()}
                             onKeyDown={e => {
                                 if (e.key === "Escape") e.currentTarget.value = file.name;
@@ -277,9 +282,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
                             aria-pressed={file.id === active?.id}
                             onClick={() => setActiveId(file.id)}
                             onDoubleClick={() => { if (editable) setRenaming(true); }}
-                            className={`px-2.5 py-1 rounded-md text-xs font-mono whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
-                                file.id === active?.id ? "bg-[#2a2a2a] text-white" : "text-gray-400 hover:text-white hover:bg-[#1e1e1e]"
-                            }`}
+                            className="rm-tab font-mono !text-[13px] !font-medium"
                         >
                             {file.name}
                         </button>
@@ -290,66 +293,66 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
                     value=""
                     disabled={!editable}
                     onChange={e => addNewFile(e.target.value as CodeLanguage)}
-                    className={`${fieldClass} shrink-0`}
+                    className="rm-field h-9 shrink-0 !py-0"
                 >
                     <option value="" disabled>+ New file</option>
                     {CODE_LANGUAGES.map(l => <option key={l} value={l}>{CODE_LANGUAGE_INFO[l].label}</option>)}
                 </select>
 
                 {outline && (
-                    <button type="button" disabled={!editable} onClick={addOutline} title="Write the classes on the board as code outlines, in a new file" className={`${fieldClass} flex shrink-0 items-center gap-1.5 hover:text-white`}>
-                        <Shapes className="w-3.5 h-3.5" aria-hidden="true" /> From diagram
+                    <button type="button" disabled={!editable} onClick={addOutline} title="Write the classes on the board as code outlines, in a new file" className="rm-btn">
+                        <Shapes aria-hidden="true" /> From diagram
                     </button>
                 )}
 
-                <div className="flex items-center gap-1 ml-auto shrink-0">
+                <div className="ml-auto flex shrink-0 items-center">
                     {active && (
                         <>
-                            <button type="button" aria-label="Copy all code" title={copied ? "Copied" : "Copy all code"} onClick={copyAll} className={iconClass}>
-                                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            <button type="button" aria-label="Copy all code" title={copied ? "Copied" : "Copy all code"} onClick={copyAll} className="rm-icon">
+                                {copied ? <Check /> : <Copy />}
                             </button>
-                            <button type="button" aria-label="Download this file" title="Download this file" onClick={download} className={iconClass}>
-                                <Download className="w-3.5 h-3.5" />
+                            <button type="button" aria-label="Download this file" title="Download this file" onClick={download} className="rm-icon">
+                                <Download />
                             </button>
-                            <button type="button" aria-label="Rename file" title="Rename file" disabled={!editable} onClick={() => setRenaming(true)} className={iconClass}>
-                                <Pencil className="w-3.5 h-3.5" />
+                            <button type="button" aria-label="Rename file" title="Rename file" disabled={!editable} onClick={() => setRenaming(true)} className="rm-icon">
+                                <Pencil />
                             </button>
-                            <button type="button" aria-label="Delete file" title="Delete file" disabled={!editable} onClick={removeActive} className={iconClass}>
-                                <Trash2 className="w-3.5 h-3.5" />
+                            <button type="button" aria-label="Delete file" title="Delete file" disabled={!editable} onClick={removeActive} className="rm-icon">
+                                <Trash2 />
                             </button>
                             <select
                                 aria-label="Language"
                                 value={active.language}
                                 disabled={!editable}
                                 onChange={e => { if (sync) setLanguage(sync.doc, active.id, e.target.value as CodeLanguage); }}
-                                className={fieldClass}
+                                className="rm-field ml-1 h-9 !py-0"
                             >
                                 {CODE_LANGUAGES.map(l => <option key={l} value={l}>{CODE_LANGUAGE_INFO[l].label}</option>)}
                             </select>
                         </>
                     )}
                     {/* A Run button belongs here once code can be run. */}
-                    <span role="status" className={`text-xs px-1.5 ${status === "live" ? "text-gray-400" : "text-amber-400"}`}>
+                    <span role="status" className={`px-2 text-[13px] ${status === "live" ? "text-muted" : "text-marigold"}`}>
                         {STATUS_TEXT[status]}
                     </span>
                 </div>
             </div>
 
             {loaded && status === "offline" && (
-                <p role="alert" className="px-3 py-1.5 text-xs bg-amber-950/60 text-amber-200 shrink-0">
+                <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">
                     You are offline. New edits are only in this tab until the connection is back.
                 </p>
             )}
             {stopped && (
-                <div role="alert" className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs bg-red-950/60 text-red-200 shrink-0">
+                <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 bg-raised px-3 py-2 text-sm text-warn">
                     <span>
                         {status === "too_large" ? "This room's code is too large to save." : "Your last change could not be saved."}
                         {" "}Copy anything you need, then load the saved code.
                     </span>
-                    <button type="button" onClick={discardAndReload} className="underline hover:text-white">Load saved code</button>
+                    <button type="button" onClick={discardAndReload} className="rm-link">Load saved code</button>
                 </div>
             )}
-            {notice && <p role="alert" className="px-3 py-1.5 text-xs bg-amber-950/60 text-amber-200 shrink-0">{notice}</p>}
+            {notice && <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">{notice}</p>}
 
             <div className="flex-1 min-h-0">
                 {sync && active ? (
@@ -358,11 +361,11 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
                         sync={sync}
                         file={active}
                         readOnly={stopped || readOnly}
-                        lightTextSize={lightTextSize}
+                        textSize={textSize}
                         onLimit={() => setNotice("This room has reached its code size limit.")}
                     />
                 ) : (
-                    <p className="p-4 text-sm text-gray-400">
+                    <p className="p-4 text-muted">
                         {loaded ? "No files yet. Use New file to add one." : "Loading code..."}
                     </p>
                 )}
@@ -383,10 +386,10 @@ function undoManagerFor(text: Y.Text): Y.UndoManager {
     return manager;
 }
 
-function FileEditor({ sync, file, readOnly, lightTextSize, onLimit }: { sync: CodeSync; file: CodeFile; readOnly: boolean; lightTextSize?: number; onLimit: () => void }) {
+function FileEditor({ sync, file, readOnly, textSize = DEFAULT_TEXT_SIZE, onLimit }: { sync: CodeSync; file: CodeFile; readOnly: boolean; textSize?: number; onLimit: () => void }) {
     const parent = useRef<HTMLDivElement>(null);
     const view = useRef<EditorView | null>(null);
-    const [compartments] = useState(() => ({ language: new Compartment(), readOnly: new Compartment(), look: new Compartment() }));
+    const [compartments] = useState(() => ({ language: new Compartment(), readOnly: new Compartment(), size: new Compartment() }));
     const { text, name, language } = file;
 
     const onLimitRef = useRef(onLimit);
@@ -418,7 +421,7 @@ function FileEditor({ sync, file, readOnly, lightTextSize, onLimit }: { sync: Co
                     ]),
                     compartments.language.of([]),
                     compartments.readOnly.of([]),
-                    theme, compartments.look.of([]),
+                    look, compartments.size.of([]),
                     yCollab(text, sync.awareness, { undoManager: undoManagerFor(text) })
                 ]
             })
@@ -438,10 +441,10 @@ function FileEditor({ sync, file, readOnly, lightTextSize, onLimit }: { sync: Co
                     EditorView.contentAttributes.of({ "aria-label": `Code in ${name}` })
                 ]),
                 compartments.readOnly.reconfigure(EditorState.readOnly.of(readOnly)),
-                compartments.look.reconfigure(lightTextSize ? light(lightTextSize) : dark)
+                compartments.size.reconfigure(EditorView.theme({ "&": { fontSize: `${textSize}px` } }))
             ]
         });
-    }, [sync, text, compartments, language, name, readOnly, lightTextSize]);
+    }, [sync, text, compartments, language, name, readOnly, textSize]);
 
     return <div ref={parent} className="h-full overflow-hidden" />;
 }

@@ -45,7 +45,7 @@ export function WorkReport({ roomId, report: { interview, code, document: notesH
             )}
             <h3>Notes in the room</h3>
             {hasNotes
-                ? <div className="iv-room-notes" dangerouslySetInnerHTML={{ __html: notes }} />
+                ? <div className="notes iv-room-notes" dangerouslySetInnerHTML={{ __html: notes }} />
                 : <p className="iv-empty">No notes were written.</p>}
         </section>
     );

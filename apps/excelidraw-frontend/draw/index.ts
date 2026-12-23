@@ -10,6 +10,7 @@ import { drawClass, drawConnector } from "./uml-render";
 import { umlSlideElements } from "./uml-slides";
 import { sequenceBox } from "./sequence";
 import { drawSequence } from "./sequence-render";
+import { LIGHT_SHEET, MARK, inkOn, isDark } from "./ink";
 import type { ReconnectedDetail } from "@/lib/room-socket";
 import { isTyping } from "@/lib/shortcuts";
 
@@ -37,7 +38,7 @@ const isTextShape = (shape: Shape): shape is Extract<Shape, { type: "text" }> =>
     return shape.type === "text";
 };
 
-export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = "#ffffff", onCapture?: (captureData: any) => void, onEdit?: (target: UmlTarget | SequenceTarget) => void, { getToken, onShapes }: BoardOptions = {}) {
+export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = LIGHT_SHEET, onCapture?: (captureData: any) => void, onEdit?: (target: UmlTarget | SequenceTarget) => void, { getToken, onShapes }: BoardOptions = {}) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -50,6 +51,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     let classKind: ClassKind = "class";
     let relation: Relation = "association";
     let backgroundColor: string = initialBackgroundColor;
+    /** Behind exported pictures and slides. */
+    let pictureColor: string = initialBackgroundColor;
     canvas.style.backgroundColor = initialBackgroundColor;
 
     // Identity for local laser/interactions
@@ -196,7 +199,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     let shapesTimer: ReturnType<typeof setTimeout> | undefined;
     const redraw = () => {
-        clearCanvas(existingShapes, canvas, ctx!, camera, backgroundColor, imageCache, selectedShape, laserPointers, selectedShapes);
+        renderScene(existingShapes, canvas, ctx, camera, backgroundColor, imageCache, { selectedShape, selectedShapes, laserPointers, redraw });
         if (onShapes) shapesTimer ??= setTimeout(() => { shapesTimer = undefined; onShapes(existingShapes); }, 500);
     };
 
@@ -314,7 +317,10 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     let isSpacePressed = false;
 
-    const restingCursor = () => isSpacePressed || readOnly || selectedTool === "pan" ? "grab" : "default";
+    const restingCursor = () => {
+        if (isSpacePressed || readOnly || selectedTool === "pan") return "grab";
+        return selectedTool === "select" ? "default" : selectedTool === "text" ? "text" : "crosshair";
+    };
 
     const selectedIds = () => selectedShape ? [selectedShape.id] : selectedShapes.map(s => s.id);
 
@@ -479,19 +485,17 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         input.style.position = "fixed";
         input.style.left = `${clientX}px`;
         input.style.top = `${clientY}px`;
-        input.style.background = "white";
-        input.style.border = "1px solid #6366f1";
-        input.style.borderRadius = "4px";
+        input.style.background = backgroundColor;
+        input.style.border = `1px solid ${MARK}`;
         input.style.outline = "none";
         input.style.font = "20px Arial";
-        input.style.color = "black";
+        input.style.color = inkOn(backgroundColor, existingShape?.color ?? selectedColor);
         input.style.padding = "4px";
         input.style.margin = "0";
         input.style.resize = "none";
         input.style.overflow = "hidden";
         input.style.whiteSpace = "nowrap";
         input.style.zIndex = "1000";
-        input.style.boxShadow = "0 4px 6px -1px rgb(0 0 0 / 0.1)";
 
         if (existingShape && isTextShape(existingShape)) {
             input.value = existingShape.text;
@@ -500,7 +504,6 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             input.style.left = `${screenPos.x + canvas.getBoundingClientRect().left}px`;
             input.style.top = `${screenPos.y + canvas.getBoundingClientRect().top - 20 * camera.scale}px`;
             input.style.font = `${20 * camera.scale}px Arial`;
-            input.style.color = existingShape.color || "black";
         }
 
         input.onmousedown = (e) => e.stopPropagation();
@@ -598,11 +601,12 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                 const tempCtx = tempCanvas.getContext("2d");
 
                 if (tempCtx) {
-                    renderScene(existingShapes, tempCanvas, tempCtx!, { x: -x, y: -y, scale: 1 }, backgroundColor, imageCache, null);
+                    renderScene(existingShapes, tempCanvas, tempCtx!, { x: -x, y: -y, scale: 1 }, pictureColor, imageCache);
                     
                     const elements = [];
                     const connectorPaths = layoutConnectors(existingShapes);
-                    for (const shape of existingShapes) {
+                    for (const saved of existingShapes) {
+                        const shape = { ...saved, color: inkOn(pictureColor, saved.color) };
                         if (shape.type === "class" || shape.type === "connector" || shape.type === "sequence") {
                             const path = connectorPaths.get(shape.id);
                             const box = getShapeBoundingBox(shape, ctx, connectorPaths);
@@ -637,7 +641,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                             pencilImage: null,
                             width,
                             height,
-                            bgColor: backgroundColor
+                            bgColor: pictureColor
                         });
                     }
                 }
@@ -738,7 +742,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         if (to?.id !== from.id) leftSourceBox = true;
 
         ctx.save();
-        ctx.strokeStyle = "#6366f1";
+        ctx.strokeStyle = MARK;
         ctx.lineWidth = 2 / camera.scale;
         const target = to && (to.id !== from.id || leftSourceBox) ? to : null;
         for (const shape of target ? [from, target] : [from]) {
@@ -781,14 +785,14 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
             redraw();
 
-            ctx.strokeStyle = selectedColor;
+            ctx.strokeStyle = inkOn(backgroundColor, selectedColor);
             ctx.lineWidth = 2;
 
             if (selectedTool === "rect" || selectedTool === "ppt-capture") {
                 if (selectedTool === "ppt-capture") {
-                    ctx.fillStyle = "rgba(99, 102, 241, 0.2)";
+                    ctx.fillStyle = `${MARK}26`;
                     ctx.fillRect(startX, startY, width, height);
-                    ctx.strokeStyle = "#6366f1";
+                    ctx.strokeStyle = MARK;
                 }
                 ctx.strokeRect(startX, startY, width, height);
 
@@ -807,9 +811,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                 
                 if (selectedTool === "lasso-copy") {
                     ctx.closePath();
-                    ctx.fillStyle = "rgba(99, 102, 241, 0.1)";
+                    ctx.fillStyle = `${MARK}1a`;
                     ctx.fill();
-                    ctx.strokeStyle = "#6366f1";
+                    ctx.strokeStyle = MARK;
                     ctx.setLineDash([5, 5]);
                     ctx.stroke();
                     ctx.setLineDash([]);
@@ -1077,6 +1081,10 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         }
     };
 
+    // Keeps a drag going over the panels beside the board, and ends it there too
+    const holdPointer = (e: PointerEvent) => canvas.setPointerCapture(e.pointerId);
+
+    canvas.addEventListener('pointerdown', holdPointer);
     canvas.addEventListener('mousedown', handleMouseDown);
     canvas.addEventListener('mouseup', handleMouseUp);
     canvas.addEventListener('mousemove', handleMouseMove);
@@ -1111,11 +1119,22 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         selectedColor = newColor;
     };
 
-    const updateBackgroundColor = (newColor: string) => {
-        console.log("draw/index.ts updateBackgroundColor called with:", newColor);
+    /** `forPictures` is the colour behind exports and slides, when it is not the one on the screen. */
+    const updateBackgroundColor = (newColor: string, forPictures = newColor) => {
         backgroundColor = newColor;
+        pictureColor = forPictures;
         canvas.style.backgroundColor = newColor;
-        clearCanvas(existingShapes, canvas, ctx!, camera, backgroundColor, imageCache, null, laserPointers, selectedShapes);
+        redraw();
+    };
+
+    /** What the board shows now, without the dots, the selection and the pointers. */
+    const picture = (): string => {
+        const copy = document.createElement("canvas");
+        copy.width = canvas.width;
+        copy.height = canvas.height;
+        copy.style.width = canvas.style.width;
+        renderScene(existingShapes, copy, copy.getContext("2d")!, camera, pictureColor, imageCache);
+        return copy.toDataURL("image/png");
     };
 
     const resetView = () => {
@@ -1132,12 +1151,11 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         if (!box) return resetView();
         const { x: left, y: top, width, height } = box;
         const board = canvas.getBoundingClientRect();
-        const margin = 48;
-        // The toolbar covers the right or top edge
-        const roomX = board.width - margin * 2 - 72, roomY = board.height - margin * 2 - 48;
+        const margin = 40;
+        const roomX = board.width - margin * 2, roomY = board.height - margin * 2;
         camera.scale = Math.min(Math.max(Math.min(roomX / Math.max(width, 1), roomY / Math.max(height, 1)), 0.1), 1.5);
         camera.x = margin + (roomX - width * camera.scale) / 2 - left * camera.scale;
-        camera.y = margin + 48 + (roomY - height * camera.scale) / 2 - top * camera.scale;
+        camera.y = margin + (roomY - height * camera.scale) / 2 - top * camera.scale;
         onZoomChange?.(camera.scale);
         redraw();
     };
@@ -1212,6 +1230,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         clearTimeout(shapesTimer);
         socket.removeEventListener("reconnected", handleReconnected);
         canvas.removeEventListener('dblclick', handleDoubleClick);
+        canvas.removeEventListener('pointerdown', holdPointer);
         canvas.removeEventListener('mousedown', handleMouseDown);
         canvas.removeEventListener('mouseup', handleMouseUp);
         canvas.removeEventListener('mousemove', handleMouseMove);
@@ -1230,6 +1249,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         setReadOnly,
         updateColor,
         updateBackgroundColor,
+        picture,
         resetView,
         fitToBoard,
         /** Call after the canvas changes size, which clears it. */
@@ -1460,11 +1480,37 @@ export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[]): boolean
     return true;
 }
 
-function clearCanvas(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, camera: { x: number, y: number, scale: number }, backgroundColor: string, imageCache: Map<string, HTMLImageElement>, selectedShape: Shape | null = null, laserPointers?: Map<string, LaserPointerData>, selectedShapes: Shape[] = []) {
-    renderScene(existingShapes, canvas, ctx, camera, backgroundColor, imageCache, selectedShape, laserPointers, selectedShapes);
+const DOT_GAP = 24;
+
+/** Dots that move and grow with the board. Further out there are fewer, so they never fill the sheet. */
+function drawDots(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, camera: Camera, backgroundColor: string, ratio: number) {
+    let gap = DOT_GAP * camera.scale;
+    while (gap < 16) gap *= 2;
+    const width = canvas.width / ratio, height = canvas.height / ratio;
+    const size = Math.max(1, Math.round(1.5 * ratio)) / ratio;
+    // On whole pixels, so the dots stay sharp
+    const snap = (at: number) => Math.round(at * ratio) / ratio;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.beginPath();
+    for (let x = ((camera.x % gap) + gap) % gap; x < width; x += gap) {
+        for (let y = ((camera.y % gap) + gap) % gap; y < height; y += gap) ctx.rect(snap(x), snap(y), size, size);
+    }
+    ctx.fillStyle = isDark(backgroundColor) ? "rgb(230 237 228 / .17)" : "rgb(14 42 47 / .2)";
+    ctx.fill();
 }
 
-function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, camera: { x: number, y: number, scale: number }, backgroundColor: string, imageCache: Map<string, HTMLImageElement>, selectedShape: Shape | null = null, laserPointers?: Map<string, LaserPointerData>, selectedShapes: Shape[] = []) {
+type Camera = { x: number, y: number, scale: number };
+
+/** What only people looking at the board see. Left out of exports, slides and reports. */
+interface OnScreen {
+    selectedShape: Shape | null;
+    selectedShapes: Shape[];
+    laserPointers: Map<string, LaserPointerData>;
+    redraw: () => void;
+}
+
+function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, camera: Camera, backgroundColor: string, imageCache: Map<string, HTMLImageElement>, onScreen?: OnScreen) {
+    const { selectedShape, selectedShapes, laserPointers }: Partial<OnScreen> = onScreen ?? {};
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = backgroundColor;
@@ -1472,12 +1518,14 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
 
     // The board has more pixels than its size on the page on scaled and high-density screens
     const ratio = canvas.width / (parseFloat(canvas.style.width) || canvas.width);
+    if (onScreen) drawDots(canvas, ctx, camera, backgroundColor, ratio);
     ctx.setTransform(camera.scale * ratio, 0, 0, camera.scale * ratio, camera.x * ratio, camera.y * ratio);
 
     const connectorPaths = layoutConnectors(existingShapes);
 
     existingShapes.forEach((shape) => {
-        ctx.strokeStyle = shape.color || "black";
+        const color = inkOn(backgroundColor, shape.color);
+        ctx.strokeStyle = color;
         ctx.lineWidth = 2;
         if (shape.type === "rect") {
             ctx.strokeRect(shape.x, shape.y, shape.width, shape.height);
@@ -1495,7 +1543,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
             ctx.stroke();
         } else if (shape.type === "text") {
             ctx.font = "20px Arial";
-            ctx.fillStyle = shape.color || "black";
+            ctx.fillStyle = color;
             ctx.fillText(shape.text, shape.x, shape.y);
         } else if (shape.type === "line") {
             ctx.beginPath();
@@ -1515,7 +1563,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
             ctx.lineTo(shape.endX - arrowLength * Math.cos(angle - Math.PI / 6), shape.endY - arrowLength * Math.sin(angle - Math.PI / 6));
             ctx.lineTo(shape.endX - arrowLength * Math.cos(angle + Math.PI / 6), shape.endY - arrowLength * Math.sin(angle + Math.PI / 6));
             ctx.closePath();
-            ctx.fillStyle = shape.color || "black";
+            ctx.fillStyle = color;
             ctx.fill();
         } else if (shape.type === "image") {
             let img = imageCache.get(shape.data);
@@ -1524,8 +1572,8 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
                 img.src = shape.data;
                 img.onload = () => {
                     imageCache.set(shape.data, img!);
-                    // Trigger a re-render once loaded
-                    renderScene(existingShapes, canvas, ctx, camera, backgroundColor, imageCache, selectedShape, laserPointers);
+                    if (onScreen) onScreen.redraw();
+                    else renderScene(existingShapes, canvas, ctx, camera, backgroundColor, imageCache);
                 };
             } else if (img.complete) {
                 ctx.drawImage(img, shape.x, shape.y, shape.width, shape.height);
@@ -1536,7 +1584,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
             drawSequence(ctx, shape, backgroundColor);
         } else if (shape.type === "connector") {
             const path = connectorPaths.get(shape.id);
-            if (path) drawConnector(ctx, path, shape.color || "black", backgroundColor);
+            if (path) drawConnector(ctx, path, shape.color, backgroundColor);
         }
     });
 
@@ -1612,7 +1660,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
     // Draw handles / selection highlight for ANY selected shape
     if (selectedShapes && selectedShapes.length > 0) {
         ctx.save();
-        ctx.strokeStyle = "#818cf8"; // Subtle indigo selection border
+        ctx.strokeStyle = MARK;
         ctx.lineWidth = 1.5 / camera.scale;
         selectedShapes.forEach(shape => {
             const bbox = getShapeBoundingBox(shape, ctx, connectorPaths);
@@ -1627,7 +1675,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
         const bbox = getShapeBoundingBox(selectedShape, ctx, connectorPaths);
         if (bbox) {
             ctx.save();
-            ctx.strokeStyle = "#818cf8"; // Subtle indigo selection border
+            ctx.strokeStyle = MARK;
             ctx.lineWidth = 1.5 / camera.scale;
             ctx.strokeRect(bbox.x, bbox.y, bbox.width, bbox.height);
             
@@ -1635,8 +1683,6 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
             if (selectedShape.type === "image" || selectedShape.type === "rect" || selectedShape.type === "pencil" || selectedShape.type === "class") {
                 const handleSize = 8 / camera.scale;
                 ctx.fillStyle = "white";
-                ctx.strokeStyle = "#4f46e5";
-                ctx.lineWidth = 1.5 / camera.scale;
                 
                 const handles = [
                     { x: bbox.x, y: bbox.y },

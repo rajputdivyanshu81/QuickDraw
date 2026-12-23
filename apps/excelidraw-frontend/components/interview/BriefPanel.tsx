@@ -9,33 +9,33 @@ interface BriefPanelProps {
 function List({ title, items }: { title: string; items: string[] }) {
     return (
         <section>
-            <h3 className="mb-2 text-sm font-semibold text-gray-100">{title}</h3>
-            <ul className="list-disc space-y-1.5 pl-5">{items.map((item) => <li key={item}>{item}</li>)}</ul>
+            <h3 className="mb-2 font-bold">{title}</h3>
+            <ul className="list-[square] space-y-1.5 pl-5 marker:text-muted">{items.map((item) => <li key={item}>{item}</li>)}</ul>
         </section>
     );
 }
 
 /** The problem as the candidate sees it. */
 export function BriefPanel({ problem, followUps }: BriefPanelProps) {
-    if (!problem) return <p className="p-6 text-sm text-gray-400">This room has no problem brief.</p>;
+    if (!problem) return <p className="p-6 text-muted">This room has no problem brief.</p>;
     return (
-        <article data-paper data-paper-text className="h-full overflow-y-auto space-y-6 p-6 pb-20 text-sm leading-relaxed text-gray-300">
+        <article data-paper-text className="h-full space-y-6 overflow-y-auto px-6 pb-20 pt-5 leading-relaxed">
             <header>
-                <h2 className="text-xl font-bold text-white">{problem.title}</h2>
-                <p className="mt-1 text-xs text-gray-400">{problem.difficulty}</p>
+                <h2 className="text-[26px] font-bold leading-tight tracking-[-.02em] [font-stretch:116%]">{problem.title}</h2>
+                <p className="mt-1.5 text-sm font-semibold text-marigold">{problem.difficulty}</p>
                 <p className="mt-3 whitespace-pre-wrap">{problem.description}</p>
             </header>
             <List title="Requirements" items={problem.requirements} />
             {problem.constraints.length > 0 && <List title="Constraints" items={problem.constraints} />}
-            <p className="text-gray-400">Some details are left out on purpose. Ask about them, or write down what you assume.</p>
+            <p className="text-muted">Some details are left out on purpose. Ask about them, or write down what you assume.</p>
             {/* Announced when one appears */}
             <section aria-live="polite" aria-label="Follow-up requirements">
                 {followUps.length > 0 && (
                     <>
-                        <h3 className="mb-2 text-sm font-semibold text-gray-100">New requirements</h3>
+                        <h3 className="mb-2 font-bold">New requirements</h3>
                         <ol className="space-y-2">
                             {followUps.map((text) => (
-                                <li key={text} data-highlight className="rounded-lg border border-indigo-500/40 bg-indigo-950/40 p-3 text-gray-200">{text}</li>
+                                <li key={text} className="border border-marigold bg-raised px-4 py-3">{text}</li>
                             ))}
                         </ol>
                     </>

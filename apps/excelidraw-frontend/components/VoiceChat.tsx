@@ -1,7 +1,8 @@
 "use client";
 import React, { useEffect, useRef, useState, useCallback } from "react";
-// Fixed ICE syntax and added robust STUN servers
-import { Mic, MicOff, Phone, PhoneOff, User, Volume2, Bell, Check, X } from "lucide-react";
+import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
+import { Notice } from "./Notice";
+import { Popover } from "./Popover";
 
 interface Peer {
     id: string;
@@ -25,6 +26,10 @@ export function VoiceChat({ roomId, socket, userId, userName }: VoiceChatProps) 
     const [othersInVoice, setOthersInVoice] = useState<{ id: string; name: string }[]>([]);
     const [isRequesting, setIsRequesting] = useState(false);
     const [pendingRequest, setPendingRequest] = useState<{ userId: string; name: string } | null>(null);
+    const [micRefused, setMicRefused] = useState(false);
+    const [invited, setInvited] = useState(false);
+    /** Who was in the call when this person chose not to join. */
+    const [dismissed, setDismissed] = useState(0);
     const localStreamRef = useRef<MediaStream | null>(null);
     const peersRef = useRef<{ [key: string]: Peer }>({});
 
@@ -123,6 +128,7 @@ export function VoiceChat({ roomId, socket, userId, userName }: VoiceChatProps) 
     };
 
     const startVoice = async () => {
+        setMicRefused(false);
         try {
             console.log("Requesting microphone access...");
             const stream = await navigator.mediaDevices.getUserMedia({ 
@@ -158,7 +164,7 @@ export function VoiceChat({ roomId, socket, userId, userName }: VoiceChatProps) 
             console.log("Voice chat started. My ID:", userId, "Tracks:", stream.getTracks().length);
         } catch (err) {
             console.error("Failed to get microphone access:", err);
-            alert("Microphone access is required for voice chat.");
+            setMicRefused(true);
             setIsRequesting(false);
         }
     };
@@ -199,9 +205,10 @@ export function VoiceChat({ roomId, socket, userId, userName }: VoiceChatProps) 
     const inviteToVoice = () => {
         socket.send(JSON.stringify({
             type: "group_message",
-            message: "🎙️ Joins voice call! Click 'Join Voice' to connect.",
+            message: "Join the voice call: open Voice, then choose Join voice.",
             roomId
         }));
+        setInvited(true);
     };
 
     const acceptRequest = () => {
@@ -228,6 +235,8 @@ export function VoiceChat({ roomId, socket, userId, userName }: VoiceChatProps) 
             return () => clearTimeout(timer);
         }
     }, [pendingRequest]);
+
+    useEffect(() => { if (othersInVoice.length === 0) setDismissed(0); }, [othersInVoice.length]);
 
     const toggleMute = () => {
         if (localStreamRef.current) {
@@ -372,135 +381,88 @@ export function VoiceChat({ roomId, socket, userId, userName }: VoiceChatProps) 
         }
     };
 
-    return (
-        <div className="fixed bottom-6 right-6 z-[70] flex flex-col items-end gap-3 pointer-events-none">
-            {/* Participant List */}
-            {isInVoice && Object.values(peers).length > 0 && (
-                <div className="flex flex-col gap-2 pointer-events-auto">
-                    {Object.values(peers).map(peer => (
-                        <div key={peer.id} className="relative bg-white/90 backdrop-blur-sm px-3 py-2 rounded-xl shadow-lg border border-gray-100 flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600 relative">
-                                <User className="w-4 h-4" />
-                                <div className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${peer.stream ? 'bg-green-500 animate-pulse' : 'bg-gray-300'}`}></div>
-                            </div>
-                            <div className="flex flex-col">
-                                <span className="text-xs font-semibold text-gray-700">{peer.name}</span>
-                                <div className="flex items-center gap-1">
-                                    <Volume2 className={`w-3 h-3 ${peer.stream ? 'text-indigo-500' : 'text-gray-400'}`} />
-                                    <span className="text-[10px] text-gray-500 italic">
-                                        {peer.status === 'connected' || peer.status === 'completed' ? 'Active' : 
-                                         peer.status === 'checking' ? 'Connecting...' : 
-                                         peer.status === 'failed' ? 'Failed' : 'Waiting...'}
-                                    </span>
-                                </div>
-                            </div>
-                            {/* Connection Indicator Dot */}
-                            <div className={`absolute top-2 right-2 w-2 h-2 rounded-full border border-white ${
-                                (peer.status === 'connected' || peer.status === 'completed') ? 'bg-green-500 animate-pulse' :
-                                peer.status === 'checking' ? 'bg-yellow-400 animate-pulse' :
-                                peer.status === 'failed' ? 'bg-red-500' : 'bg-gray-300'
-                            }`}></div>
-                            {/* Hidden Remote Audio */}
-                            {peer.stream && (
-                                <RemoteAudio stream={peer.stream} />
-                            )}
-                        </div>
-                    ))}
-                </div>
-            )}
+    const people = Object.values(peers);
+    const names = othersInVoice.map((p) => p.name).join(", ");
 
-            {/* Main Controls */}
-            <div className="flex items-center gap-2 pointer-events-auto">
-                {isInVoice ? (
-                    <>
-                        <button
-                            onClick={toggleMute}
-                            className={`p-3 rounded-full shadow-xl border transition-all ${isMuted ? 'bg-red-500 text-white border-red-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}
-                            title={isMuted ? "Unmute" : "Mute"}
-                        >
-                            {isMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-                        </button>
-                        <button
-                            onClick={stopVoice}
-                            className="bg-red-600 hover:bg-red-700 text-white p-3 rounded-full shadow-xl transition-all border border-red-700"
-                            title="Leave Voice"
-                        >
-                            <PhoneOff className="w-5 h-5" />
-                        </button>
-                    </>
-                ) : isRequesting ? (
-                    <div className="bg-white/90 backdrop-blur-sm px-6 py-3 rounded-full shadow-xl border border-indigo-100 flex items-center gap-3 animate-pulse">
-                        <div className="w-2 h-2 rounded-full bg-indigo-600 animate-ping"></div>
-                        <span className="font-semibold text-sm text-indigo-700 text-nowrap">Asking to join...</span>
-                        <button onClick={() => setIsRequesting(false)} className="text-[10px] text-gray-400 hover:text-red-500 uppercase tracking-wider font-bold">Cancel</button>
+    return (
+        <>
+            {/* Outside the menu, so closing it does not end the sound */}
+            {people.map((peer) => peer.stream && <RemoteAudio key={peer.id} stream={peer.stream} />)}
+
+            {isInVoice && (
+                <button type="button" title={isMuted ? "Unmute" : "Mute"} aria-pressed={isMuted} onClick={toggleMute} className="rm-rail-item">
+                    {isMuted ? <MicOff /> : <Mic />}{isMuted ? "Muted" : "Mute"}
+                </button>
+            )}
+            <Popover
+                title="Voice call"
+                beside
+                className={`rm-rail-item ${isInVoice ? "!text-live" : ""}`}
+                panelClassName="w-[280px] p-4"
+                button={<><Phone />{isInVoice ? "In call" : "Voice"}{(isInVoice ? people.length + 1 : othersInVoice.length) > 0 && <span className="rm-badge">{isInVoice ? people.length + 1 : othersInVoice.length}</span>}</>}
+            >
+                {(close) => isInVoice ? (
+                    <div className="grid gap-3">
+                        <ul className="grid gap-2 text-[15px]">
+                            <li className="flex justify-between gap-3"><span>You</span><span className="text-muted">{isMuted ? "Muted" : "Talking"}</span></li>
+                            {people.map((peer) => (
+                                <li key={peer.id} className="flex justify-between gap-3">
+                                    <span className="truncate">{peer.name}</span>
+                                    <span className={peer.status === "failed" ? "text-warn" : "text-muted"}>{PEER_STATUS[peer.status] ?? "Waiting"}</span>
+                                </li>
+                            ))}
+                        </ul>
+                        <button type="button" title="Leave Voice" onClick={() => { stopVoice(); close(); }} className="rm-btn"><PhoneOff />Leave the call</button>
                     </div>
                 ) : (
-                    <button
-                        onClick={handleJoinClick}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-full shadow-xl transition-all flex items-center gap-2 group border border-indigo-700 mt-28 md:mt-0"
-                    >
-                        <Phone className="w-5 h-5 group-hover:animate-bounce" />
-                        <span className="font-semibold text-sm">Join Voice</span>
-                    </button>
-                )}
-
-                {!isInVoice && (
-                    <button
-                        onClick={inviteToVoice}
-                        className="bg-white/90 backdrop-blur-sm text-gray-600 hover:text-indigo-600 p-3 rounded-full shadow-xl border border-gray-200 transition-all active:scale-90"
-                        title="Invite others to voice"
-                    >
-                        <Volume2 className="w-5 h-5" />
-                    </button>
-                )}
-            </div>
-
-            {/* Notification if others are in voice */}
-            {!isInVoice && !isRequesting && othersInVoice.length > 0 && (
-                <div onClick={handleJoinClick} className="cursor-pointer bg-indigo-600 text-white px-4 py-2 rounded-2xl shadow-2xl flex items-center gap-3 animate-bounce border-2 border-white pointer-events-auto hover:bg-indigo-700 transition-colors">
-                    <div className="flex -space-x-2">
-                        {othersInVoice.map((p) => (
-                            <div key={p.id} className="w-6 h-6 rounded-full bg-indigo-400 border-2 border-indigo-600 flex items-center justify-center text-[10px] font-bold shadow-sm">
-                                {p.name[0].toUpperCase()}
-                            </div>
-                        ))}
+                    <div className="grid gap-3 text-[15px]">
+                        <p>{names ? <><b>{names}</b> {othersInVoice.length > 1 ? "are" : "is"} in the call.</> : "Talk with the people in this room. Your browser asks for the microphone first."}</p>
+                        <button type="button" disabled={isRequesting} onClick={() => { handleJoinClick(); close(); }} className="rm-btn rm-btn-main">{isRequesting ? "Asking to join" : "Join voice"}</button>
+                        <button type="button" title="Invite others to voice" disabled={invited} onClick={inviteToVoice} className="rm-btn">{invited ? "Sent to the chat" : "Invite everyone in the chat"}</button>
                     </div>
-                    <span className="text-xs font-medium">Voice chat active!</span>
-                </div>
-            )}
+                )}
+            </Popover>
 
-            {/* Incoming Request Notification - Centered and Salient */}
+            {!isInVoice && !isRequesting && othersInVoice.length > dismissed && (
+                <Notice>
+                    <span><b>{names}</b> {othersInVoice.length > 1 ? "are" : "is"} in a voice call</span>
+                    <span className="flex gap-2">
+                        <button type="button" onClick={handleJoinClick} className="rm-btn rm-btn-main">Join voice</button>
+                        <button type="button" onClick={() => setDismissed(othersInVoice.length)} className="rm-btn">Not now</button>
+                    </span>
+                </Notice>
+            )}
+            {isRequesting && (
+                <Notice>
+                    Asking to join the call
+                    <button type="button" onClick={() => setIsRequesting(false)} className="rm-btn">Cancel</button>
+                </Notice>
+            )}
             {isInVoice && pendingRequest && (
-                <div className="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-8 py-6 rounded-3xl shadow-[0_20px_50px_rgba(79,70,229,0.3)] border-2 border-indigo-500 flex flex-col gap-5 pointer-events-auto z-[100] min-w-[320px] items-center text-center">
-                    <div className="w-16 h-16 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600 relative">
-                        <Bell className="w-8 h-8 animate-bounce" />
-                        <div className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 rounded-full border-2 border-white animate-ping"></div>
-                    </div>
-                    <div className="flex flex-col gap-1">
-                        <h3 className="text-lg font-bold text-gray-900">{pendingRequest.name}</h3>
-                        <p className="text-sm text-gray-500">Would like to join the voice call</p>
-                    </div>
-                    <div className="flex items-center gap-3 w-full">
-                        <button 
-                            onClick={acceptRequest}
-                            className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-indigo-200"
-                        >
-                            <Check className="w-4 h-4" />
-                            Accept
-                        </button>
-                        <button 
-                            onClick={declineRequest}
-                            className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-600 font-bold py-3 rounded-xl transition-all flex items-center justify-center gap-2"
-                        >
-                            <X className="w-4 h-4" />
-                            Decline
-                        </button>
-                    </div>
-                </div>
+                <Notice role="alert">
+                    <span><b>{pendingRequest.name}</b> wants to join the voice call</span>
+                    <span className="flex gap-2">
+                        <button type="button" onClick={acceptRequest} className="rm-btn rm-btn-main">Accept</button>
+                        <button type="button" onClick={declineRequest} className="rm-btn">Decline</button>
+                    </span>
+                </Notice>
             )}
-        </div>
+            {micRefused && (
+                <Notice role="alert">
+                    The microphone is blocked. Allow it for this site in your browser, then join again.
+                    <button type="button" onClick={() => setMicRefused(false)} className="rm-btn">Dismiss</button>
+                </Notice>
+            )}
+        </>
     );
 }
+
+const PEER_STATUS: Partial<Record<RTCIceConnectionState, string>> = {
+    connected: "Connected",
+    completed: "Connected",
+    checking: "Connecting",
+    failed: "No connection",
+};
 
 // Sub-component to handle audio element
 function RemoteAudio({ stream }: { stream: MediaStream }) {

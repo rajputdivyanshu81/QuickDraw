@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { AIHelp } from "@/components/AIHelp";
 import { Archivo, Geist, Geist_Mono, Inter, Martian_Mono, Shantell_Sans } from "next/font/google";
 import "./globals.css";
 import { ClerkProvider } from '@clerk/nextjs'
@@ -37,6 +36,26 @@ const martian = Martian_Mono({
   subsets: ["latin"],
 });
 
+/** Clerk's forms and menus in the colours of the theme. */
+const CLERK_LOOK = {
+  variables: {
+    colorPrimary: "var(--vermilion)",
+    colorPrimaryForeground: "var(--on-accent)",
+    colorBackground: "var(--board)",
+    colorForeground: "var(--paper)",
+    colorMuted: "var(--board-raised)",
+    colorMutedForeground: "var(--muted)",
+    colorNeutral: "var(--paper)",
+    colorInput: "var(--board-raised)",
+    colorInputForeground: "var(--paper)",
+    colorBorder: "var(--line)",
+    colorRing: "var(--marigold)",
+    colorDanger: "var(--warn)",
+    borderRadius: "0",
+    fontFamily: "var(--font-archivo), system-ui, sans-serif",
+  },
+};
+
 export const metadata: Metadata = {
   title: "QuickDraw: a shared whiteboard, ready for system design interviews",
   description: "Sketch anything together on a free shared whiteboard with voice, chat and notes. Practise HLD and LLD, or interview candidates live.",
@@ -48,14 +67,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <ClerkProvider>
+    <ClerkProvider appearance={CLERK_LOOK}>
       <html lang="en" suppressHydrationWarning>
         <body
           className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} ${shantell.variable} ${archivo.variable} ${martian.variable} antialiased`}
         >
-          {/* Rooms are always dark, so the theme only sets an attribute that .qd pages read. */}
           <ThemeProvider attribute="data-theme" defaultTheme="dark" enableSystem={false} enableColorScheme={false}>
-            <AIHelp />
             {children}
           </ThemeProvider>
           <PageAnalytics />

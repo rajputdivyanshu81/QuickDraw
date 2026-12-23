@@ -46,15 +46,10 @@ export function RevealButton(props: RevealProps) {
     if (revealedHints >= followUpCount) return null;
     return (
         <span className="flex items-center gap-2 shrink-0">
-            <button
-                type="button"
-                disabled={busy}
-                onClick={reveal}
-                className="rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
-            >
+            <button type="button" disabled={busy} onClick={reveal} className="rm-btn rm-btn-main">
                 {busy ? "Revealing…" : revealedHints ? "Reveal another requirement" : "Reveal requirement"}
             </button>
-            {error !== null && <span role="alert" className="text-xs whitespace-nowrap text-red-400">{errorMessage(error)}</span>}
+            {error !== null && <span role="alert" className="whitespace-nowrap text-sm text-warn">{errorMessage(error)}</span>}
         </span>
     );
 }

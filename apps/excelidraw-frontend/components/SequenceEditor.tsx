@@ -11,8 +11,6 @@ export const MARGIN = 8;
 const MAX_WIDTH = 960;
 export const MAX_HEIGHT = 280;
 
-const fieldClasses = "rounded-md border border-gray-300 bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500";
-
 /** Edits one sequence diagram. The board follows while typing. Escape or a click elsewhere saves and closes. */
 export function SequenceEditor({ shape, classes, area, onChange, onDelete, onClose }: {
     shape: SequenceShape & { id: string };
@@ -148,14 +146,14 @@ export function SequenceEditor({ shape, classes, area, onChange, onDelete, onClo
         bottom: window.innerHeight - area.bottom + MARGIN
     };
 
-    // In the body, so that it is above every floating button
+    // In the room rather than the board, so that it is above everything and gets the colors of the room
     return createPortal(
         <div
             ref={panelRef}
             role="dialog"
             aria-label="Edit sequence diagram"
             style={style}
-            className="fixed z-[80] flex flex-col gap-2 p-3 bg-white rounded-xl shadow-2xl border border-gray-200"
+            className="rm-float fixed z-[80] flex flex-col gap-2.5 p-3"
         >
             <div className="flex items-center gap-2">
                 <input
@@ -164,17 +162,13 @@ export function SequenceEditor({ shape, classes, area, onChange, onDelete, onClo
                     onChange={e => setTitle(e.target.value)}
                     aria-label="Title"
                     placeholder="Title, like: A car parks"
-                    className={`${fieldClasses} flex-1 min-w-0 px-2 py-1 text-base`}
+                    className="rm-field flex-1 !text-base"
                 />
-                <button onClick={remove} aria-label="Delete diagram" title="Delete diagram" className="p-2 rounded-md text-red-600 hover:bg-red-50">
-                    <Trash2 className="w-4 h-4" />
-                </button>
-                <button onClick={close} className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium">
-                    {gone ? "Close" : "Done"}
-                </button>
+                <button type="button" onClick={remove} aria-label="Delete diagram" title="Delete diagram" className="rm-icon text-warn"><Trash2 /></button>
+                <button type="button" onClick={close} className="rm-btn rm-btn-main">{gone ? "Close" : "Done"}</button>
             </div>
 
-            {gone && <p role="alert" className="text-sm text-red-600">Someone deleted this, so your changes were not saved.</p>}
+            {gone && <p role="alert" className="text-sm text-warn">Someone deleted this, so your changes were not saved.</p>}
 
             <div className="flex flex-1 min-h-0 gap-3">
                 <textarea
@@ -201,10 +195,10 @@ export function SequenceEditor({ shape, classes, area, onChange, onDelete, onClo
                     autoCapitalize="off"
                     autoCorrect="off"
                     placeholder="Gate -> ParkingLot: park(car) => spot is taken"
-                    className={`${fieldClasses} flex-1 min-w-0 resize-none px-3 py-2 font-mono text-lg leading-7`}
+                    className="rm-field flex-1 resize-none font-mono !text-lg leading-7"
                 />
                 {/* Beside the text rather than over it, so nothing being typed is hidden */}
-                <div className="w-2/5 max-w-72 overflow-y-auto text-sm text-gray-600">
+                <div className="w-2/5 max-w-72 overflow-y-auto text-sm text-muted">
                     {options.length > 0 ? (
                         <>
                             <ul id={listId} role="listbox" aria-label="Suggestions">
@@ -218,7 +212,7 @@ export function SequenceEditor({ shape, classes, area, onChange, onDelete, onClo
                                         // Keeps the caret in the text
                                         onMouseDown={e => e.preventDefault()}
                                         onClick={() => accept(option)}
-                                        className={`px-2 py-1 rounded cursor-pointer truncate font-mono text-base ${i === active ? "bg-indigo-600 text-white" : "text-gray-900 hover:bg-gray-100"}`}
+                                        className={`cursor-pointer truncate px-2 py-1 font-mono text-base ${i === active ? "bg-paper text-board" : "text-paper hover:bg-raised"}`}
                                     >
                                         {option.label}
                                     </li>
@@ -235,7 +229,7 @@ export function SequenceEditor({ shape, classes, area, onChange, onDelete, onClo
                             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                                 {[["A -> B: go()", "call"], ["A --> B: value", "reply"], ["=> is taken", "what changed"]].map(([example, meaning]) => (
                                     <div key={example} className="contents">
-                                        <dt className="font-mono text-gray-900">{example}</dt>
+                                        <dt className="font-mono text-paper">{example}</dt>
                                         <dd>{meaning}</dd>
                                     </div>
                                 ))}
@@ -246,6 +240,6 @@ export function SequenceEditor({ shape, classes, area, onChange, onDelete, onClo
                 </div>
             </div>
         </div>,
-        document.body
+        document.getElementById("room")!
     );
 }

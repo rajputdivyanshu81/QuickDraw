@@ -1,37 +1,13 @@
 /*
- * Landing page, and the colours shared by the interview and settings pages.
- * The palette, 3D stage and exhibits are adapted from CodeSync by Akarsh Kushwaha (MIT).
+ * Landing page, and the parts shared by the interview, settings and sign-in pages.
+ * The colours of both themes are in globals.css. The palette, 3D stage and exhibits are adapted from CodeSync by Akarsh Kushwaha (MIT).
  * See THIRD_PARTY_NOTICES.md.
  */
-.qd, .qd [data-grade="theme"] {
-  --board: #0e2a2f;
-  --board-raised: #1a3f46;
-  --line: #5e807f;
-  --paper: #e6ede4;
-  --muted: #9db5b1;
-  --vermilion: #f0492e;
-  --on-accent: #08191c;
-  --marigold: #f2b134;
-  --warn: #ff8368;
-  --ink-teal: #8fd0cb;
-  --ink-red: #ff6a4d;
-}
 /* The landing page is darker than the pages people work on. */
 html:not([data-theme="light"]) .qd[data-grade="theme"], html:not([data-theme="light"]) .qd [data-grade="theme"] {
   --board: #07181c;
   --board-raised: #14383e;
   --line: #548484;
-}
-html[data-theme="light"] .qd, html[data-theme="light"] .qd [data-grade="theme"] {
-  --board: #e6ede4;
-  --board-raised: #d6e0d6;
-  --line: #6c8683;
-  --paper: #0e2a2f;
-  --muted: #45605f;
-  --marigold: #7a5200;
-  --warn: #ad2a13;
-  --ink-teal: #0b6469;
-  --ink-red: #c4290f;
 }
 /* Colour grades. The page floods from one to the next as the camera moves through the system. */
 .qd [data-grade="red"] {
@@ -60,12 +36,9 @@ html[data-theme="light"] .qd, html[data-theme="light"] .qd [data-grade="theme"] 
 
   background: var(--board);
   color: var(--paper);
-  color-scheme: dark;
-  font-family: var(--font-archivo), system-ui, sans-serif;
   line-height: 1.5;
   min-height: 100vh;
 }
-html[data-theme="light"] .qd { color-scheme: light; }
 .qd h1, .qd h2, .qd h3 { line-height: 1.08; text-wrap: balance; }
 .qd h1, .qd h2 { font-stretch: 122%; font-weight: 680; letter-spacing: -.03em; }
 .qd h2 { font-size: clamp(30px, 4.2vw, 64px); }
@@ -104,8 +77,6 @@ html[data-theme="light"] .qd { color-scheme: light; }
 .qd .qd-btn-quiet { background: transparent; color: var(--paper); border: 1px solid var(--line); }
 .qd-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: none; border: 0; }
 .qd-error { color: var(--warn); font-size: 15px; margin-top: 12px; }
-.qd-theme-toggle svg:last-child, html[data-theme="light"] .qd-theme-toggle svg:first-child { display: none; }
-html[data-theme="light"] .qd-theme-toggle svg:last-child { display: block; }
 
 /* Nav */
 .qd-nav {

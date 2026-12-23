@@ -1,5 +1,6 @@
 import { BOX_PADDING, FONT_SIZE, ROW_HEIGHT, layoutClass, type ClassRow, type ClassShape, type ConnectorPath } from "./uml";
 import type { Point } from "./shapes";
+import { inkOn } from "./ink";
 
 const FONT_FAMILY = "Consolas, Menlo, 'DejaVu Sans Mono', monospace";
 
@@ -14,7 +15,7 @@ function trace(ctx: CanvasRenderingContext2D, points: Point[], closed = false) {
 
 export function drawClass(ctx: CanvasRenderingContext2D, shape: ClassShape & { color?: string }, backgroundColor: string) {
     const { x, y, width, height, rows, dividers } = layoutClass(shape);
-    const color = shape.color || "black";
+    const color = inkOn(backgroundColor, shape.color);
     // Other tools measure text with whatever font was set last, so leave the context as it was
     ctx.save();
     ctx.fillStyle = backgroundColor;
@@ -41,7 +42,8 @@ export function drawClass(ctx: CanvasRenderingContext2D, shape: ClassShape & { c
     ctx.restore();
 }
 
-export function drawConnector(ctx: CanvasRenderingContext2D, path: ConnectorPath, color: string, backgroundColor: string) {
+export function drawConnector(ctx: CanvasRenderingContext2D, path: ConnectorPath, savedColor: string | undefined, backgroundColor: string) {
+    const color = inkOn(backgroundColor, savedColor);
     ctx.save();
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;

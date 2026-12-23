@@ -60,13 +60,13 @@ it('solo: does not start until the button is pressed', async () => {
     await show();
     expect(inCall()).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(box.textContent).toBe('Start HLD AI Interview');
+    expect(box.querySelector('button')!.title).toBe('Start AI Interview');
     await start();
     expect(inCall()).toBe(true);
 });
 
 it('on: everyone sees it, even before joining the call', async () => {
-    await show({ aiAvailable: true, inline: true });
+    await show({ aiAvailable: true });
     expect(box.textContent).toContain('AI interviewer is on');
     expect(inCall()).toBe(false);
 });

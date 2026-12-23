@@ -14,8 +14,8 @@ const PANEL_HEIGHT = 400;
 const toLines = (text: string) =>
     text.split("\n").map(line => line.trim().slice(0, MAX_LINE_LENGTH)).filter(Boolean).slice(0, MAX_MEMBERS);
 
-const inputClasses = "w-full px-2 py-1.5 rounded-md border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500";
-const labelClasses = "block text-xs font-medium text-gray-600 mb-1";
+const inputClasses = "rm-field w-full";
+const labelClasses = "mb-1 block text-[13px] font-semibold text-muted";
 
 /** Edits one class box or connector. Clicking anywhere else saves, Escape cancels. */
 export function UmlEditor({ target, area, onSave, onDelete, onClose }: {
@@ -89,14 +89,14 @@ export function UmlEditor({ target, area, onSave, onDelete, onClose }: {
         top: Math.max(area.top, Math.min(target.clientY - 24, area.bottom - PANEL_HEIGHT))
     };
 
-    // In the body, so that it is above every floating button
+    // In the room rather than the board, so that it is above everything and gets the colors of the room
     return createPortal(
         <div
             ref={panelRef}
             role="dialog"
             aria-label={isClass ? "Edit class" : "Edit connector"}
             style={style}
-            className={`fixed z-[80] bg-white rounded-xl shadow-2xl border border-gray-200 p-3 space-y-3 max-h-[80vh] overflow-y-auto ${style ? "" : "inset-x-2 bottom-2"}`}
+            className={`rm-float fixed z-[80] max-h-[80vh] space-y-3 overflow-y-auto p-4 ${style ? "" : "inset-x-2 bottom-2"}`}
         >
             {isClass ? (
                 <>
@@ -148,20 +148,13 @@ export function UmlEditor({ target, area, onSave, onDelete, onClose }: {
                 </>
             )}
 
-            {gone && <p role="alert" className="text-xs text-red-600">Someone deleted this, so your changes were not saved.</p>}
+            {gone && <p role="alert" className="text-sm text-warn">Someone deleted this, so your changes were not saved.</p>}
 
             <div className="flex justify-between">
-                <button
-                    onClick={() => { onDelete(shape.id); onClose(); }}
-                    className="flex items-center gap-1 px-2 py-1.5 rounded-md text-sm text-red-600 hover:bg-red-50"
-                >
-                    <Trash2 className="w-4 h-4" /> Delete
-                </button>
-                <button onClick={save} className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium">
-                    {gone ? "Close" : "Done"}
-                </button>
+                <button type="button" onClick={() => { onDelete(shape.id); onClose(); }} className="rm-icon -ml-2 px-2 text-warn"><Trash2 /> Delete</button>
+                <button type="button" onClick={save} className="rm-btn rm-btn-main">{gone ? "Close" : "Done"}</button>
             </div>
         </div>,
-        document.body
+        document.getElementById("room")!
     );
 }
