@@ -28,6 +28,7 @@ import { WaitingPanel } from "./interview/WaitingPanel";
 import type { InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
+import { diagramToCode } from "@/lib/diagram-to-code";
 import { diagramToText } from "@/lib/diagram-to-text";
 import { isTyping, shortcutFor, type PanelView } from "@/lib/shortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
@@ -43,6 +44,7 @@ const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor
 
 const STAGE_BAR_HEIGHT = 44;
 
+const NOTE_HEADINGS = ["In scope", "Out of scope", "Rules and assumptions", "Errors and edge cases", "Scenarios to check"] as const;
 const LLD_TABS = ["Brief", "Notes", "Code"] as const;
 
 export function Canvas({
@@ -572,11 +574,12 @@ export function Canvas({
                                     <BriefPanel problem={LLD_PROBLEMS.find((p) => p.id === interview.problemId)} followUps={interview.followUps} />
                                 </div>
                                 <div role="tabpanel" id="panel-Notes" aria-labelledby="tab-Notes" hidden={tab !== "Notes"} className="h-full">
-                                    <DocumentEditor roomId={roomId} readOnly={locked} />
+                                    <DocumentEditor roomId={roomId} readOnly={locked} template={NOTE_HEADINGS} />
                                 </div>
                                 <div role="tabpanel" id="panel-Code" aria-labelledby="tab-Code" hidden={tab !== "Code"} className="h-full pl-[72px]">
                                     {/* A new copy on locking or unlocking shows exactly what the server has */}
-                                    <CodeEditor key={String(locked)} readOnly={locked} lightTextSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText} />
+                                    <CodeEditor key={String(locked)} readOnly={locked} lightTextSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
+                                        outline={(language) => diagramToCode(drawerRef.current?.shapes() ?? [], language)} />
                                 </div>
                             </div>
                         </div>

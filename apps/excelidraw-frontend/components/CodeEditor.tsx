@@ -15,9 +15,9 @@ import { python } from "@codemirror/lang-python";
 import { cpp } from "@codemirror/lang-cpp";
 import { javascript } from "@codemirror/lang-javascript";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { Pencil, Trash2 } from "lucide-react";
+import { Check, Copy, Download, Pencil, Shapes, Trash2 } from "lucide-react";
 import {
-    CODE_LANGUAGES, CODE_LANGUAGE_INFO, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
+    CODE_LANGUAGES, CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
 } from "@repo/common/code";
 import { addFile, allCode, deleteFile, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
@@ -41,6 +41,8 @@ interface CodeEditorProps {
     readOnly?: boolean;
     /** Dark text on white at this size, for a shared screen. Leave it out for the dark editor. */
     lightTextSize?: number;
+    /** Class outlines for the diagram on the board, or "" when it has no classes. Leave out to hide the button. */
+    outline?: (language: CodeLanguage) => string;
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
     /** Called with every file as one text when any of them changes, by anyone. */
@@ -51,6 +53,7 @@ const languageSupport: Record<CodeLanguage, () => Extension> = {
     java: () => [java(), indentUnit.of("    ")],
     python: () => [python(), indentUnit.of("    ")],
     cpp: () => [cpp(), indentUnit.of("    ")],
+    text: () => [indentUnit.of("    ")],
     typescript: () => [javascript({ typescript: true }), indentUnit.of("  ")]
 };
 
@@ -89,7 +92,7 @@ const iconClass = "p-1.5 rounded-md text-gray-400 hover:text-white hover:bg-[#2a
     + "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50";
 
 /** Shared code files for a room. Code is written here, not run. */
-export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTextSize, onFileChange, onCodeChange }: CodeEditorProps) {
+export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTextSize, outline, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -199,6 +202,38 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
         setActiveId(addFile(sync.doc, newLanguage));
     };
 
+    const addOutline = () => {
+        if (!sync || !outline) return;
+        const language = active?.language ?? DEFAULT_CODE_LANGUAGE;
+        const text = outline(language);
+        if (!text) return setNotice("There are no class boxes on the board yet. Draw some, then try again.");
+        if (files.length >= MAX_CODE_FILES) return setNotice(`A room can have ${MAX_CODE_FILES} files.`);
+        if (totalChars(sync.doc) + text.length > MAX_CODE_CHARS) return setNotice("This room has reached its code size limit.");
+        setActiveId(addFile(sync.doc, language, { name: `${language === "java" ? "Outline" : "outline"}.${CODE_LANGUAGE_INFO[language].extension}`, text }));
+    };
+
+    const [copied, setCopied] = useState(false);
+    const copyAll = async () => {
+        if (!sync) return;
+        const text = files.length === 1 ? files[0]!.text.toString() : files.map(f => `// File: ${f.name}\n${f.text.toString().trimEnd()}`).join("\n\n");
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {
+            setNotice("Could not copy. Select the code and copy it yourself.");
+        }
+    };
+    const download = () => {
+        if (!active) return;
+        const url = URL.createObjectURL(new Blob([active.text.toString()], { type: "text/plain" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = active.name.replace(/[\\/:*?"<>|]/g, "_");
+        link.click();
+        URL.revokeObjectURL(url);
+    };
+
     const removeActive = () => {
         if (!sync || !active) return;
         if (window.confirm(`Delete ${active.name} for everyone in this room?`)) deleteFile(sync.doc, active.id);
@@ -256,9 +291,21 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, lightTe
                     {CODE_LANGUAGES.map(l => <option key={l} value={l}>{CODE_LANGUAGE_INFO[l].label}</option>)}
                 </select>
 
+                {outline && (
+                    <button type="button" disabled={!editable} onClick={addOutline} title="Write the classes on the board as code outlines, in a new file" className={`${fieldClass} flex shrink-0 items-center gap-1.5 hover:text-white`}>
+                        <Shapes className="w-3.5 h-3.5" aria-hidden="true" /> From diagram
+                    </button>
+                )}
+
                 <div className="flex items-center gap-1 ml-auto shrink-0">
                     {active && (
                         <>
+                            <button type="button" aria-label="Copy all code" title={copied ? "Copied" : "Copy all code"} onClick={copyAll} className={iconClass}>
+                                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                            </button>
+                            <button type="button" aria-label="Download this file" title="Download this file" onClick={download} className={iconClass}>
+                                <Download className="w-3.5 h-3.5" />
+                            </button>
                             <button type="button" aria-label="Rename file" title="Rename file" disabled={!editable} onClick={() => setRenaming(true)} className={iconClass}>
                                 <Pencil className="w-3.5 h-3.5" />
                             </button>

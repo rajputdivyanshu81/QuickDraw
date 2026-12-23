@@ -8,7 +8,13 @@ import { useSearchParams } from "next/navigation";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
 import { sanitizeNotes } from "@/lib/sanitize-notes";
 
-export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = false }: { roomId: string; problemId?: string; readOnly?: boolean }) {
+export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = false, template }: {
+    roomId: string;
+    problemId?: string;
+    readOnly?: boolean;
+    /** Headings the button in the bar adds. Leave out to hide it. */
+    template?: readonly string[];
+}) {
     const { getToken } = useAuth();
     const [content, setContent] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -160,6 +166,25 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
         }
     };
 
+    const addTemplate = () => {
+        const editor = editorRef.current;
+        if (!editor || !template) return;
+        // Added as nodes, so nothing already typed is rebuilt or lost
+        if (!editor.textContent?.trim()) editor.replaceChildren();
+        for (const heading of template) {
+            const title = document.createElement("h3");
+            title.textContent = heading;
+            const list = document.createElement("ul");
+            list.append(document.createElement("li"));
+            list.firstElementChild!.append(document.createElement("br"));
+            editor.append(title, list);
+        }
+        handleInput();
+        const first = editor.querySelectorAll("li")[editor.querySelectorAll("li").length - template.length];
+        editor.focus();
+        if (first) window.getSelection()?.collapse(first, 0);
+    };
+
     const formatBlock = (tag: string) => {
         document.execCommand("formatBlock", false, tag);
         handleInput();
@@ -230,6 +255,14 @@ export function DocumentEditor({ roomId, problemId: roomProblemId, readOnly = fa
             {/* Notion-style Editor Bar */}
             {!readOnly && <div data-keep className="absolute bottom-6 left-1/2 transform -translate-x-1/2 bg-[#1e1e1e]/95 backdrop-blur border border-[#2a2a2a] rounded-xl px-3 py-2 flex items-center gap-3 shadow-2xl z-20 max-w-[90%] md:max-w-max">
                 
+                {template && (
+                    <>
+                        <button onClick={addTemplate} title={template.join(", ")} className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-gray-300 hover:bg-[#2a2a2a] hover:text-white">
+                            Add headings
+                        </button>
+                        <div className="w-px h-5 bg-[#2a2a2a]" />
+                    </>
+                )}
                 {/* Heading Menu */}
                 <div className="relative">
                     <button 

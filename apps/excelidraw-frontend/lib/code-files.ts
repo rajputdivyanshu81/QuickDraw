@@ -62,15 +62,15 @@ function freeName(doc: Y.Doc, name: string, exceptId?: string): string {
     return candidate;
 }
 
-/** Returns the id of the new file. */
-export function addFile(doc: Y.Doc, language: CodeLanguage): string {
+/** Returns the id of the new file. Without `content` it holds the starter code. */
+export function addFile(doc: Y.Doc, language: CodeLanguage, content?: { name: string; text: string }): string {
     const id = crypto.randomUUID();
     doc.transact(() => {
         const file = new Y.Map<unknown>();
-        file.set('name', freeName(doc, starterFileName(language)));
+        file.set('name', freeName(doc, content?.name ?? starterFileName(language)));
         file.set('language', language);
         file.set('createdAt', Date.now());
-        file.set('text', new Y.Text(CODE_LANGUAGE_INFO[language].starter));
+        file.set('text', new Y.Text(content?.text ?? CODE_LANGUAGE_INFO[language].starter));
         filesMap(doc).set(id, file);
     });
     return id;

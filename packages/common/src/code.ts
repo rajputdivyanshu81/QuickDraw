@@ -8,7 +8,7 @@
  * Do not import yjs in this package: Node loads these files as ES modules while
  * the servers are CommonJS, which would load two copies of yjs.
  */
-export const CODE_LANGUAGES = ['java', 'python', 'cpp', 'typescript'] as const;
+export const CODE_LANGUAGES = ['java', 'python', 'cpp', 'typescript', 'text'] as const;
 export type CodeLanguage = (typeof CODE_LANGUAGES)[number];
 
 export const CODE_LANGUAGE_INFO: Record<CodeLanguage, { label: string; extension: string; starter: string }> = {
@@ -62,7 +62,8 @@ int main() {
 
 new Main().run();
 `
-    }
+    },
+    text: { label: 'Pseudocode', extension: 'txt', starter: '' }
 };
 
 /** The file every new room starts with. */
@@ -82,5 +83,6 @@ export function isCodeLanguage(value: unknown): value is CodeLanguage {
 
 /** Java wants a file named after its class; the others conventionally use lower case. */
 export function starterFileName(language: CodeLanguage): string {
+    if (language === 'text') return 'pseudocode.txt';
     return `${language === 'java' ? 'Main' : 'main'}.${CODE_LANGUAGE_INFO[language].extension}`;
 }

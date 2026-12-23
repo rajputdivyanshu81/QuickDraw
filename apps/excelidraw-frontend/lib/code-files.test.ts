@@ -62,3 +62,15 @@ it('renaming a file while someone types in it keeps the typing', () => {
         expect(listFiles(doc)[0]!.text.toString()).toMatch(/^typed /);
     }
 });
+
+it('adds a file with given text, and pseudocode starts empty', () => {
+    const doc = new Y.Doc();
+    addFile(doc, 'java', { name: 'Outline.java', text: 'class A {}' });
+    addFile(doc, 'java', { name: 'Outline.java', text: 'class B {}' });
+    addFile(doc, 'text');
+    expect(listFiles(doc).map(f => [f.name, f.text.toString()]).sort()).toEqual([
+        ['Outline.java', 'class A {}'], ['Outline2.java', 'class B {}'], ['pseudocode.txt', '']
+    ]);
+    // An unused pseudocode file is not sent to the AI
+    expect(allCode(doc)).not.toContain('pseudocode');
+});
