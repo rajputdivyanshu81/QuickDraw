@@ -30,6 +30,7 @@ console.log("HTTP Backend starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
 console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
 
+const ROOM_CLOSED = "This interview is finished, so its room is closed";
 const CHAT_PAGE_SIZE = 1000;
 const MAX_ROW_ID = 2_147_483_647; // ids are 32-bit integers
 
@@ -78,6 +79,10 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
         // A room opened by name may not exist until its WebSocket join creates it.
         if (access.status === "missing") {
             res.json({ messages: [] });
+            return;
+        }
+        if (await loadCandidatePhase(prismaClient, access.role, access.roomId) === "closed") {
+            res.status(403).json({ message: ROOM_CLOSED });
             return;
         }
 
@@ -140,8 +145,13 @@ app.get("/document/:roomId", middleware, async (req: Request, res: Response) => 
         }
 
         // System design notes start with the problem, which is secret until the interview starts
-        if (await loadCandidatePhase(prismaClient, access.role, access.roomId) === "waiting") {
+        const phase = await loadCandidatePhase(prismaClient, access.role, access.roomId);
+        if (phase === "waiting") {
             res.json({ document: "" });
+            return;
+        }
+        if (phase === "closed") {
+            res.status(403).json({ message: ROOM_CLOSED });
             return;
         }
 

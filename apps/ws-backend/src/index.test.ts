@@ -589,8 +589,29 @@ describe('interview stage and timer', () => {
         await until(() => expect(code(c).length).toBeGreaterThan(0));
     });
 
+    it('a candidate cannot come back later than 15 minutes after the end, until it is opened again', async () => {
+        Object.assign(row, { startedAt: new Date(0), endedAt: new Date(Date.now() - 16 * 60_000) });
+        rooms[1]!.id = 78;
+        const enter = async (user: string) => { const x = await connect(user); x.send({ type: 'join_room', roomId: 'secret' }); return x; };
+        const c = await enter('cand');
+        await until(() => expect(c.got).toEqual([{ type: 'room_denied', roomId: 'secret', reason: 'finished' }]));
+        const o = await connect('owner');
+        await join(o, 'secret');
+        c.send({ ...draw('2'), roomId: 'secret' });
+        c.send({ type: 'group_message', roomId: 'secret', message: 'let me in' });
+        o.send({ ...draw('2'), roomId: 'secret' });
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+        await settle(c);
+        expect(db.roomMessage.create).not.toHaveBeenCalledWith({ data: expect.objectContaining({ message: 'let me in' }) });
+        expect(c.got.filter(m => m.type === 'chat')).toEqual([]);
+
+        row.endedAt = null;
+        row.stageEndsAt = new Date(Date.now() + 60_000);
+        await join(await connect('cand'), 'secret');
+    });
+
     it('a candidate who opens a finished interview cannot change it', async () => {
-        Object.assign(row, { startedAt: new Date(0), endedAt: new Date(0) });
+        Object.assign(row, { startedAt: new Date(0), endedAt: new Date(Date.now() - 60_000) });
         rooms[1]!.id = 77; // not a room another test finished
         const c = await connect('cand');
         await join(c, 'secret');

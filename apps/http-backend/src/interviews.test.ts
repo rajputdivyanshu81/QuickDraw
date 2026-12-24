@@ -276,7 +276,7 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 
 describe('what each role sees', () => {
     const publicKeys = ['aiEnabled', 'cancelledAt', 'candidateNotes', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
-        'role', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
+        'role', 'roomClosed', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
         const { body } = await call('cand', 'GET', '/2');
@@ -303,6 +303,17 @@ describe('what each role sees', () => {
         mine.startedAt = new Date(0);
         expect((await call('cand', 'GET', '/2')).body.interview).toMatchObject({ problemId: 'parking-lot', followUpCount: 4 });
         expect((await call('cand', 'GET', '/2')).body.interview.followUps).toHaveLength(1);
+    });
+
+    it('a candidate keeps the page of a finished interview, and it says that the room is closed', async () => {
+        const mine = interviews.find(i => i.roomId === COMPANY);
+        Object.assign(mine, { startedAt: new Date(0), endedAt: new Date(0) });
+        const { body } = await call('cand', 'GET', '/2');
+        expect(body.interview.roomClosed).toBe(true);
+        expect(body.reviews).toHaveLength(1);
+        expect((await call('int', 'GET', '/2')).body.interview.roomClosed).toBe(false);
+        mine.endedAt = new Date();
+        expect((await call('cand', 'GET', '/2')).body.interview.roomClosed).toBe(false);
     });
 
     it('a guest gets no reviews, not even shared ones', async () => {

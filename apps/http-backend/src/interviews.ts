@@ -93,7 +93,8 @@ const CLUE_STAGES = ['CLARIFY', 'ENTITIES', 'DIAGRAM', 'CODE', 'EXTEND'] as cons
 /** Safe for everyone who may enter the room, including candidates and guests. */
 function publicView(interview: InterviewRow, role: RoomAccessRole) {
     // An invite is often opened days early. Nothing about the problem goes out before the start.
-    const secret = candidatePhase(role, interview) === 'waiting';
+    const phase = candidatePhase(role, interview);
+    const secret = phase === 'waiting';
     const mode = interviewMode(interview.room.visibility);
     const used = readCluesUsed(interview.cluesUsed);
     return {
@@ -110,6 +111,7 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
         endedAt: interview.endedAt,
         pausedSeconds: interview.pausedSeconds,
         workLocksAt: workLocksAt(interview),
+        roomClosed: phase === 'closed',
         aiEnabled: interview.aiEnabled,
         revealedHints: interview.revealedHints,
         ...(secret ? { followUps: [], followUpCount: 0 } : followUpsOf(interview, interview.revealedHints)),

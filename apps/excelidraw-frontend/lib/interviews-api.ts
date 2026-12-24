@@ -28,6 +28,8 @@ export interface Interview {
     endedAt: string | null;
     /** When a candidate can no longer change anything. null before the start. */
     workLocksAt: string | null;
+    /** The interview is over and this candidate cannot open the room any more. */
+    roomClosed?: boolean;
     aiEnabled: boolean;
     revealedHints: number;
     /** Seconds left while the timer is paused. */

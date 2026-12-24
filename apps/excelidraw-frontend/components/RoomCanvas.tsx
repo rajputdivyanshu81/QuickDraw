@@ -19,13 +19,20 @@ function Message({ children, busy = false }: { children: ReactNode; busy?: boole
 }
 
 export function RoomCanvas({ roomId }: { roomId: string }) {
-    const { error, socket, status, token, everLive } = useRoomSocket(roomId);
+    const { error, finished, socket, status, token, everLive } = useRoomSocket(roomId);
     // Asked for here, so it loads while the drawing server connects
     const interviewStatus = useInterviewStatus(roomId);
     const api = useInterviewsApi();
 
     if (error) {
-        return <Message><p role="alert" className="max-w-md">{error}</p><Link href="/" className="rm-btn">Back to the home page</Link></Message>;
+        return (
+            <Message>
+                <p role="alert" className="max-w-md">{error}</p>
+                {finished
+                    ? <Link href={`/interviews/${encodeURIComponent(roomId)}`} className="rm-btn">See what was shared with you</Link>
+                    : <Link href="/" className="rm-btn">Back to the home page</Link>}
+            </Message>
+        );
     }
     if (!socket || !token || !everLive) {
         return <Message busy><p role="status">{status === "reconnecting" ? "Can't reach the drawing server. Still trying..." : "Opening the room..."}</p></Message>;

@@ -67,7 +67,7 @@ A few minutes after you stop, the video is under **My interviews**, then **Recor
 3. The candidate can join the call from 15 minutes before the start. They do not see the problem yet.
 4. Choose a question, then press **Start interview**. Now the candidate sees it and the timer runs.
 5. Use the interviewer panel for private notes, new requirements and the scorecard. You can open it in its own window.
-6. Press **Finish**, which appears in the last stage, **Extend**. To stop early, click **Extend** first. After you press **Finish**, the candidate can no longer change their work, and the report is ready to print.
+6. Press **Finish**, which appears in the last stage, **Extend**. To stop early, click **Extend** first. After you press **Finish**, the candidate can no longer change their work, and the report is ready to print. After 15 more minutes they cannot open the room again. What you share with them stays on the interview's page. To let them back in, choose a stage again.
 
 If you use Meet or Zoom instead, choose **Open the room without video**.
 

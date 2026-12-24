@@ -74,7 +74,7 @@ it.each([['cand', 2], ['owner', 2], ['stranger', 1]])('%s can use room %i', asyn
     expect(grant.video.room).toBe(`interview-${id}`);
 });
 
-it.each([['waiting', null, null, ''], ['finished', new Date(0), new Date(0), 'notes']])(
+it.each([['waiting', null, null, ''], ['finished', new Date(0), new Date(Date.now() - 60_000), 'notes']])(
     'a candidate in a %s interview cannot change the notes or call the AI', async (_, startedAt, endedAt, seen) => {
         db.times = { startedAt, stageEndsAt: null, endedAt };
         try {
@@ -88,6 +88,19 @@ it.each([['waiting', null, null, ''], ['finished', new Date(0), new Date(0), 'no
             db.times = { startedAt: new Date(), stageEndsAt: null, endedAt: null };
         }
     });
+
+it('the room is closed for a candidate 15 minutes after the end, and for nobody else', async () => {
+    db.times = { startedAt: new Date(0), stageEndsAt: null, endedAt: new Date(Date.now() - 16 * 60_000) };
+    try {
+        for (const path of ['/chats/2', '/document/2']) {
+            expect((await call('cand', path)).status).toBe(403);
+            expect((await call('owner', path)).status).toBe(200);
+        }
+        expect((await voice('cand', '2')).status).toBe(403);
+    } finally {
+        db.times = { startedAt: new Date(), stageEndsAt: null, endedAt: null };
+    }
+});
 
 it('voice by room name and by id lands in the same call', async () => {
     expect((await voice('u', 'interview-open')).body.roomName).toBe('interview-1');

@@ -251,7 +251,7 @@ it('outsiders receive nothing and change nothing', async () => {
 });
 
 it('a candidate can read the code of a finished interview but not change it', async () => {
-    db.interview.findUnique.mockResolvedValueOnce({ startedAt: new Date(0), stageEndsAt: null, endedAt: new Date(0) });
+    db.interview.findUnique.mockResolvedValueOnce({ startedAt: new Date(0), stageEndsAt: null, endedAt: new Date(Date.now() - 60_000) });
     const c = await join('cand', '2'), o = await join('owner', '2');
     await c.synced(); await o.synced();
     const before = textOf(o.doc).toString();

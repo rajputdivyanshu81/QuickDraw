@@ -2,7 +2,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { syncUser } from "@repo/db/user-sync";
-import { canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
+import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
 import { CodeRooms } from './code-rooms';
@@ -41,6 +41,9 @@ const heartbeat = setInterval(() => {
 }, HEARTBEAT_MS);
 heartbeat.unref();
 wss.on('close', () => clearInterval(heartbeat));
+
+/** `finished`: a candidate after the interview. Their access to the scorecard and recordings stays. */
+type Entry = RoomAccess | { status: 'finished' };
 
 const codeRooms = new CodeRooms(prismaClient);
 
@@ -185,7 +188,7 @@ wss.on('connection', async function connection(ws, request) {
 
   const userId = userData.userId;
 
-  const joined = new Map<string, Promise<RoomAccess> | null>();
+  const joined = new Map<string, Promise<Entry> | null>();
 
   /**
    * Access for a room this connection asked to join, or null. Events that arrive
@@ -199,7 +202,7 @@ wss.on('connection', async function connection(ws, request) {
       pending = openRoom(key);
       joined.set(key, pending);
     }
-    let access: RoomAccess;
+    let access: Entry;
     try {
       access = await pending;
     } catch (e) {
@@ -214,10 +217,11 @@ wss.on('connection', async function connection(ws, request) {
   }
 
   /** Opening an unknown name creates that room. Unknown numeric ids do not. */
-  async function openRoom(key: string): Promise<RoomAccess> {
+  async function openRoom(key: string): Promise<Entry> {
     const access = await getRoomAccess(prismaClient, userId, key);
     if (access.status === "ok" && access.role === "CANDIDATE") {
       const times = await prismaClient.interview.findUnique({ where: { roomId: access.roomId }, select: interviewTimes });
+      if (candidatePhase(access.role, times) === "closed") return { status: "finished" };
       setWorkLock(access.roomId, times && workLocksAt(times));
     }
     if (access.status === "ok" && access.role === "OWNER") {

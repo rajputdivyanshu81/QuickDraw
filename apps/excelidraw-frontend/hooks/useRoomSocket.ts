@@ -7,6 +7,8 @@ import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
 
 /** The live connection to a room. `error` is set when the server does not let this person in. */
 export function useRoomSocket(roomId: string) {
+    /** The interview is over. Then there is still a page with what was shared. */
+    const [finished, setFinished] = useState(false);
     const { getToken, isLoaded, isSignedIn } = useAuth();
     const [error, setError] = useState<string | null>(null);
     const [socket, setSocket] = useState<RoomSocket | null>(null);
@@ -32,9 +34,12 @@ export function useRoomSocket(roomId: string) {
             const data = JSON.parse((event as MessageEvent).data);
             if (data.type !== "room_denied" && data.type !== "room_error") return;
             room.close();
+            setFinished(data.reason === "finished");
             setError(data.type === "room_error"
                 ? "Could not open this room. Reload to try again."
-                : data.reason === "deleted"
+                : data.reason === "finished"
+                    ? "This interview is finished, so you cannot open its room any more."
+                    : data.reason === "deleted"
                     ? "This board was deleted by its owner."
                     : data.reason === "missing"
                         ? "This room does not exist. Check the link and try again."
@@ -44,7 +49,7 @@ export function useRoomSocket(roomId: string) {
         return () => room.close();
     }, [roomId, isLoaded, isSignedIn, getToken]);
 
-    return { error, socket, status, token, everLive };
+    return { error, finished, socket, status, token, everLive };
 }
 
 const SETTLE_MS = 2000;

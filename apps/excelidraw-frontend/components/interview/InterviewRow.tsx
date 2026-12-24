@@ -77,7 +77,7 @@ function InterviewRow({ interview, now, upcoming }: { interview: Interview; now:
             </div>
             <Link href={`/interviews/${roomId}`} className="iv-booked-what"><strong>{title}</strong><small>{about}</small></Link>
             <div className="iv-booked-do">
-                {phase !== "cancelled" && (
+                {phase !== "cancelled" && !interview.roomClosed && (
                     <Link href={interviewRoomPath(roomId)} aria-label={isJoinable(phase) ? `Join ${title}` : `Open the room of ${title}`} className={`qd-btn qd-btn-small ${isJoinable(phase) ? "" : "qd-btn-quiet"}`}>
                         {isJoinable(phase) ? "Join" : "Open"}
                     </Link>
