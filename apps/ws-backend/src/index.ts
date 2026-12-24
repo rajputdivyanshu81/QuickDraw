@@ -6,6 +6,7 @@ import { syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
+import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
 import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
@@ -17,7 +18,7 @@ const server = createServer((req, res) => {
   }
   res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end('{"status":"ok"}');
 });
-export const wss = new WebSocketServer({ server });
+export const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES });
 server.listen(port);
 
 console.log("WebSocket Server starting...");

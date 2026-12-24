@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
+import { MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES } from '@repo/common/limits';
 
 const db = vi.hoisted(() => {
     process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
@@ -517,6 +518,34 @@ it('survives a malformed frame from someone who is not logged in', async () => {
     (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));
     await pause(100);
     await join(await connect('owner'), '1');
+});
+
+describe('the size of a message', () => {
+    const picture = (bytes: number) => ({ id: 'pic', type: 'image', data: `data:image/svg+xml;base64,${Buffer.alloc(bytes, 7).toString('base64')}` });
+    const closed = (c: Client) => new Promise<number>(done => { c.ws.on('close', done); });
+
+    it('the largest picture reaches the others, as a new shape and as a changed one', async () => {
+        const a = await connect('owner'), b = await connect('friend');
+        await join(a, '1'); await join(b, '1');
+        const shape = picture(MAX_PICTURE_BYTES);
+        a.send({ type: 'chat', roomId: '1', message: JSON.stringify({ shape }) });
+        a.send({ type: 'update_shape', roomId: '1', shape });
+        // Longer than until: 64 MB takes a few seconds on a slow computer
+        await vi.waitFor(() => expect(b.got.map(m => m.type)).toEqual(expect.arrayContaining(['chat', 'update_shape'])), { timeout: 25_000, interval: 50 });
+        expect(a.ws.readyState).toBe(WebSocket.OPEN);
+        // Not toEqual on the whole message: a failure would print 32 MB
+        expect(JSON.parse(b.got.find(m => m.type === 'chat').message).shape.data.length).toBe(shape.data.length);
+    }, 30_000);
+
+    it('a message over the limit closes only the connection that sent it', async () => {
+        const a = await connect('owner'), b = await connect('friend');
+        await join(a, '1'); await join(b, '1');
+        const code = closed(b);
+        b.ws.send(Buffer.alloc(MAX_MESSAGE_BYTES + 1, 0x20), () => { });
+        expect(await code).toBe(1009);
+        await ping(a, '1');
+        await join(await connect('friend'), '1');
+    }, 20_000);
 });
 
 describe('interview stage and timer', () => {

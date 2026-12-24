@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useAuth } from "@clerk/nextjs";
 import { MessageSquare } from "lucide-react";
+import { MAX_PICTURE_BYTES } from "@repo/common/limits";
 import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
 import { DARK_SHEET, LIGHT_SHEET } from "@/draw/ink";
 import type { ClassKind, Relation } from "@/draw/uml";
@@ -13,7 +14,7 @@ import { BoardBar } from "./BoardBar";
 import { ChatSidebar } from "./ChatSidebar";
 import { DocumentEditor } from "./DocumentEditor";
 import { IconPanel } from "./IconPanel";
-import { NoticeArea } from "./Notice";
+import { Notice, NoticeArea } from "./Notice";
 import { PPTBuilder, type Slide } from "./PPTBuilder";
 import { ProblemPanel } from "./ProblemPanel";
 import { RoomRail, type RoomView } from "./RoomRail";
@@ -440,7 +441,12 @@ export function Canvas({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [canvasRef, roomId, socket, measured, token]); 
 
+    const [pictureTooLarge, setPictureTooLarge] = useState(false);
     const handleImageUpload = (file: File) => {
+        // The server ends the connection when a message is too long
+        const tooLarge = file.size > MAX_PICTURE_BYTES;
+        setPictureTooLarge(tooLarge);
+        if (tooLarge) return;
         const reader = new FileReader();
         reader.onload = (e) => {
             const dataUrl = e.target?.result as string;
@@ -772,6 +778,12 @@ export function Canvas({
                 <ChatSidebar isOpen={panel === "chat" && !callView.on} onClose={closePanel} roomId={roomId} socket={socket} userId={myUserInfo.userId} onUnread={setUnread} />
                 <InterviewerPanel roomId={roomId} status={panelStatus} live={live} open={panel === "tools"} onClose={closePanel} {...(isLld && { diagramText, codeText })} />
                 <NoticeArea />
+                {pictureTooLarge && (
+                    <Notice role="alert">
+                        This picture is too large. The largest is {MAX_PICTURE_BYTES / 1_000_000} MB.
+                        <button type="button" className="rm-btn" onClick={() => setPictureTooLarge(false)}>Close</button>
+                    </Notice>
+                )}
             </div>
             {helpOpen && <ShortcutHelp interview={inInterview} panels={viewKeys(waiting ? [] : tabs).map(({ view, key }) => [view === "Board" || view === "Split" ? view : tabLabel(view, !!track), key])} onClose={() => setHelpOpen(false)} />}
         </div>

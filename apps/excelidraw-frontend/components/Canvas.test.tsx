@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InterviewStatus } from "@/hooks/useInterviews";
+import { MAX_PICTURE_BYTES } from "@repo/common/limits";
 import { formatDate } from "@/lib/interview-labels";
 import type { LiveInterview } from "@/lib/interviews-api";
 
@@ -258,6 +259,30 @@ it("choosing the question in the room moves everyone to the interview, without a
     expect($('[aria-label="fake code"]')).toBe(code);
     expect(mocks.mounts).toEqual({ code: 1, notes: 1 });
     expect(mocks.initDraw).toHaveBeenCalledTimes(1);
+});
+
+it("says that a picture is too large instead of sending it", async () => {
+    const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(() => { });
+    const pick = (size: number) => act(async () => {
+        const file = new File(["x"], "photo.png", { type: "image/png" });
+        Object.defineProperty(file, "size", { value: size });
+        vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+            Object.defineProperty(this, "files", { value: [file] });
+            this.onchange!(new Event("change"));
+        });
+        $('[aria-label="Upload an image"]')!.click();
+    });
+    await open("");
+    await pick(MAX_PICTURE_BYTES + 1);
+    expect($('[role="alert"]')!.textContent).toContain("This picture is too large. The largest is 24 MB.");
+    expect(read).not.toHaveBeenCalled();
+    await press("Close");
+    expect($('[role="alert"]')).toBeNull();
+
+    await pick(MAX_PICTURE_BYTES + 1);
+    await pick(MAX_PICTURE_BYTES);
+    expect($('[role="alert"]')).toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
 });
 
 it("the call stays in reach in call view, and the chat does not", async () => {

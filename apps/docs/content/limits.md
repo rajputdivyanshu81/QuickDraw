@@ -15,6 +15,7 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Boards in the list My boards | 500 |
 | Sequence diagram | 4,000 characters, 60 steps, 12 names |
 | Class box | 100 fields and 100 methods |
+| Picture on the board | 24 MB |
 | PowerPoint files | 10 in a minute for each person |
 
 ## Code
