@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Image as ImageIcon, Maximize, MousePointer2, MousePointerBan, Palette, Presentation, Redo, Shapes, Sparkles, SunMoon, Undo } from "lucide-react";
+import { Download, Image as ImageIcon, Maximize, MousePointerBan, MousePointerClick, Palette, Presentation, Redo, Shapes, Sparkles, SunMoon, Undo } from "lucide-react";
 import { Popover } from "./Popover";
 
 const SHEETS = [
@@ -72,11 +72,6 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
                     <button key={format} type="button" onClick={() => { onExport(format); close(); }}>Export as {format.toUpperCase()}</button>
                 ))}
             </Popover>
-            {pointers && (
-                <button type="button" title={pointers.hidden ? "Show Other People's Pointers" : "Hide Other People's Pointers"} aria-label="Hide other people's pointers" aria-pressed={pointers.hidden} onClick={pointers.onToggle} className="rm-icon">
-                    {pointers.hidden ? <MousePointerBan /> : <MousePointer2 />}
-                </button>
-            )}
             <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
                 {icons && (
                     <button type="button" title="Search Icons (I)" aria-label="Icons" aria-pressed={icons.open} onClick={icons.onToggle} className="rm-btn"><Shapes />{!compact && "Icons"}</button>
@@ -86,6 +81,11 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
                 )}
                 {slides && (
                     <button type="button" title="Toggle PPT Slides" aria-label="Slides" aria-pressed={slides.open} onClick={slides.onToggle} className="rm-btn"><Presentation />{!compact && "Slides"}</button>
+                )}
+                {pointers && (
+                    <button type="button" title={pointers.hidden ? "Show Other People's Pointers" : "Hide Other People's Pointers"} aria-label="Hide other people's pointers" aria-pressed={pointers.hidden} onClick={pointers.onToggle} className="rm-icon">
+                        {pointers.hidden ? <MousePointerBan /> : <MousePointerClick />}
+                    </button>
                 )}
             </div>
         </div>
