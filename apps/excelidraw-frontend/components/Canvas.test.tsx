@@ -309,5 +309,5 @@ it("marks solved problems and saves Submit in an ordinary room, and does neither
     expect([label("two-sum"), label("three-sum")]).toEqual(["Two Sum ✓", "3Sum"]);
     await act(async () => { expect(await run().onSubmitted!("three-sum", { solved: false, language: "java" })).toBe(true); });
     expect(label("three-sum")).toBe("3Sum (tried)");
-    expect(sent).toEqual([["GET", "/dsa/progress", undefined], ["PUT", "/dsa/progress/three-sum", { room: "1", result: { solved: false, language: "java" } }]]);
+    expect(sent).toEqual([["GET", "/dsa/progress", undefined], ["PUT", "/dsa/progress/three-sum", { room: "1", result: { solved: false, language: "java", day: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) } }]]);
 });

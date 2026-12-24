@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { CODE_LANGUAGE_INFO } from '@repo/common/code';
-import { addFile, allCode, deleteFile, listFiles, renameFile, setLanguage, totalChars } from './code-files';
+import { addFile, allCode, deleteFile, listFiles, renameFile, replaceCode, setLanguage, totalChars } from './code-files';
 
 const names = (doc: Y.Doc) => listFiles(doc).map(f => f.name);
 
@@ -73,4 +73,15 @@ it('adds a file with given text, and pseudocode starts empty', () => {
     ]);
     // An unused pseudocode file is not sent to the AI
     expect(allCode(doc)).not.toContain('pseudocode');
+});
+
+it('puts an earlier answer into a file, with its language', () => {
+    const doc = new Y.Doc();
+    const id = addFile(doc, 'java', { name: 'Solution.java', text: 'new work' });
+    let changes = 0;
+    doc.on('update', () => { changes++; });
+    replaceCode(doc, id, 'python', 'def old(): pass');
+    replaceCode(doc, 'gone', 'python', 'x');
+    expect(listFiles(doc).map(f => [f.name, f.language, f.text.toString()])).toEqual([['Solution.py', 'python', 'def old(): pass']]);
+    expect(changes).toBe(1);
 });

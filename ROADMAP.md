@@ -15,7 +15,7 @@ This document outlines the planned features and improvements for QuickDraw.
 - [x] **Joined arrows**: Arrows stay joined to shapes when they move, and can carry words.
 - [x] **Live pointers**: See where the other people in the room point, with their names.
 - [x] **My boards**: Find, name and delete the boards you made.
-- [x] **DSA practice**: Search and filter the 150 problems, solve each on its own page, and come back to your code.
+- [x] **DSA practice**: Search and filter the 150 problems, solve each on its own page, and come back to your code. With earlier answers, progress by topic, days in a row, and a timer of 20, 30 or 45 minutes.
 - [ ] **Layers Panel**: Manage drawing layers for complex designs.
 - [ ] **Image Uploads**: Drag and drop images directly onto the canvas.
 - [ ] **Export Options**: Export to SVG, PNG, and high-quality PDF.

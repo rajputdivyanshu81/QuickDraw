@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request } from 'express';
-import { DSA_PROBLEM_IDS, DsaProgressSchema, type DsaProgress } from '@repo/common/dsa';
+import { DSA_PROBLEM_IDS, DsaProgressSchema, MAX_SUBMISSIONS, type DsaProgress, type DsaProgressList, type DsaSubmission } from '@repo/common/dsa';
 import { parseRoomKey } from '@repo/db/access';
 import { prismaClient } from '@repo/db/client';
 import { HttpError, handle, parse, userIdOf } from './http.js';
@@ -16,6 +16,16 @@ const view = ({ triedAt, solvedAt, language, ...row }: Row): DsaProgress => ({
     solvedAt: solvedAt && solvedAt.toISOString(),
     language: language as DsaProgress['language']
 });
+
+const DAY_MS = 24 * 60 * 60_000;
+/** For one person, over all problems. Keeps the small database from filling up. */
+const MAX_SUBMISSIONS_IN_ALL = 1000;
+
+const submissionFields = { id: true, language: true, passed: true, total: true, accepted: true, createdAt: true } as const;
+const submissionView = <T extends { language: string; createdAt: Date }>(row: T) => ({
+    ...row, language: row.language as DsaSubmission['language'], createdAt: row.createdAt.toISOString()
+});
+const NEWEST = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
 
 function problemOf(req: Request): string {
     const problemId = req.params.problemId as string;
@@ -49,14 +59,52 @@ async function practiceRoomOf(userId: string, problemId: string): Promise<number
     });
 }
 
+/** Somewhere on earth it can be a day earlier or later than here. Any other date comes from a wrong clock. */
+function dayOf(date: string | undefined, now: Date) {
+    const day = date ? new Date(date) : null;
+    return day && Math.abs(day.getTime() + DAY_MS / 2 - now.getTime()) <= 1.5 * DAY_MS ? day : null;
+}
+
+/** Deletes the oldest answers. The last accepted one of a problem stays, however many failed after it. */
+async function deleteOldSubmissions(userId: string, problemId: string) {
+    const old = await prismaClient.dsaSubmission.findMany({
+        where: { userId, problemId }, orderBy: NEWEST, skip: MAX_SUBMISSIONS, select: { id: true }
+    });
+    if (old.length) {
+        const accepted = await prismaClient.dsaSubmission.findFirst({ where: { userId, problemId, accepted: true }, orderBy: NEWEST, select: { id: true } });
+        await prismaClient.dsaSubmission.deleteMany({ where: { userId, id: { in: old.map(s => s.id).filter(id => id !== accepted?.id) } } });
+    }
+    const tooMany = await prismaClient.dsaSubmission.findMany({ where: { userId }, orderBy: NEWEST, skip: MAX_SUBMISSIONS_IN_ALL, select: { id: true } });
+    if (tooMany.length) await prismaClient.dsaSubmission.deleteMany({ where: { userId, id: { in: tooMany.map(s => s.id) } } });
+}
+
 /** What someone solved. Everything is limited to the person asking, also when they are in a room of somebody else. */
 export function createDsaRouter(): Router {
     const router = Router();
     router.use(middleware);
 
-    router.get('/progress', handle(async (req): Promise<{ progress: DsaProgress[] }> => {
-        const rows = await prismaClient.dsaProgress.findMany({ where: { userId: userIdOf(req) }, select: fields });
-        return { progress: rows.map(view) };
+    router.get('/progress', handle(async (req): Promise<DsaProgressList> => {
+        const userId = userIdOf(req);
+        const [rows, days] = await Promise.all([
+            prismaClient.dsaProgress.findMany({ where: { userId }, select: fields }),
+            prismaClient.dsaDay.findMany({ where: { userId }, orderBy: { day: 'desc' }, select: { day: true } })
+        ]);
+        return { progress: rows.map(view), days: days.map(({ day }) => day.toISOString().slice(0, 10)) };
+    }));
+
+    router.get('/submissions/:problemId', handle(async (req): Promise<{ submissions: DsaSubmission[] }> => {
+        const rows = await prismaClient.dsaSubmission.findMany({
+            where: { userId: userIdOf(req), problemId: problemOf(req) }, orderBy: NEWEST, select: submissionFields
+        });
+        return { submissions: rows.map(submissionView) };
+    }));
+
+    router.get('/submissions/:problemId/:id', handle(async (req): Promise<{ submission: DsaSubmission & { code: string } }> => {
+        const row = await prismaClient.dsaSubmission.findFirst({
+            where: { userId: userIdOf(req), problemId: problemOf(req), id: req.params.id as string }, select: { ...submissionFields, code: true }
+        });
+        if (!row) throw new HttpError(404, 'Submission not found');
+        return { submission: submissionView(row) };
     }));
 
     router.post('/practice/:problemId', handle(async (req): Promise<{ roomId: number }> =>
@@ -75,18 +123,28 @@ export function createDsaRouter(): Router {
         if (!room || room.interview) throw new HttpError(409, 'Progress is not saved in this room');
 
         const now = new Date();
-        const change = { triedAt: now, language: result.language };
+        const day = dayOf(result.day, now);
         // Not the room: their code for this problem is behind the practice page, wherever they press Submit
-        let row: Row = await prismaClient.dsaProgress.upsert({
-            where: { userId_problemId: { userId, problemId } },
-            create: { userId, problemId, ...change, ...(result.solved && { solvedAt: now }) },
-            update: change,
-            select: fields
-        });
-        if (result.solved && !row.solvedAt) {
-            // Asks again for an empty one, so that two windows cannot move the first date
-            await prismaClient.dsaProgress.updateMany({ where: { userId, problemId, solvedAt: null }, data: { solvedAt: now } });
-            row = { ...row, solvedAt: now };
+        const change = { triedAt: now, language: result.language };
+        // All or nothing, so that the mark, the answer and the day always agree
+        const [saved] = await prismaClient.$transaction([
+            prismaClient.dsaProgress.upsert({
+                where: { userId_problemId: { userId, problemId } },
+                create: { userId, problemId, ...change, ...(result.solved && { solvedAt: now }) },
+                update: change,
+                select: fields
+            }),
+            // Only an empty one, so that two windows cannot move the first date
+            ...(result.solved ? [prismaClient.dsaProgress.updateMany({ where: { userId, problemId, solvedAt: null }, data: { solvedAt: now } })] : []),
+            ...(day ? [prismaClient.dsaDay.createMany({ data: { userId, day }, skipDuplicates: true })] : []),
+            ...(result.submission ? [prismaClient.dsaSubmission.createMany({
+                data: { ...result.submission, userId, problemId, language: result.language, accepted: result.solved },
+                skipDuplicates: true
+            })] : [])
+        ]);
+        const row: Row = result.solved && !saved.solvedAt ? { ...saved, solvedAt: now } : saved;
+        if (result.submission) {
+            await deleteOldSubmissions(userId, problemId).catch(e => console.warn('Could not delete old submissions:', e?.code ?? e));
         }
         return { progress: view(row) };
     }));

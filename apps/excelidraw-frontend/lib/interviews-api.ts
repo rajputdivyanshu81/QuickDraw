@@ -2,7 +2,7 @@
 
 import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
 import type { Board, BoardList } from "@repo/common/board";
-import type { DsaProgress, SaveDsaProgress } from "@repo/common/dsa";
+import type { DsaProgress, DsaProgressList, DsaSubmission, SaveDsaProgress } from "@repo/common/dsa";
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
 import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
 import type { RunCode, RunResult } from "@repo/common/run";
@@ -354,11 +354,15 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         deleteBoard: (roomId: number) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}`, undefined, 60_000),
 
         // Which DSA problems this person solved
-        dsaProgress: () => call<{ progress: DsaProgress[] }>("GET", "/dsa/progress"),
+        dsaProgress: () => call<DsaProgressList>("GET", "/dsa/progress"),
         /** Where the code of the practice page is kept. The first visit makes it. */
         openPractice: (problemId: string) => call<{ roomId: number }>("POST", `/dsa/practice/${encodeURIComponent(problemId)}`),
         saveDsaProgress: (problemId: string, body: SaveDsaProgress) =>
             call<{ progress: DsaProgress }>("PUT", `/dsa/progress/${encodeURIComponent(problemId)}`, body),
+        dsaSubmissions: (problemId: string) =>
+            call<{ submissions: DsaSubmission[] }>("GET", `/dsa/submissions/${encodeURIComponent(problemId)}`),
+        dsaSubmission: (problemId: string, id: string) =>
+            call<{ submission: DsaSubmission & { code: string } }>("GET", `/dsa/submissions/${encodeURIComponent(problemId)}/${encodeURIComponent(id)}`),
 
         // Video calls work in every room, so these are not under /interviews.
         callInfo: (roomId: number | string) => call<CallInfo>("GET", `/rooms${room(roomId)}/call`),

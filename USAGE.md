@@ -35,6 +35,12 @@ On the **DSA** screen, choose one of the 150 problems and open **Code**. The fun
 
 To practise these problems alone, see [Practise alone](#practise-alone).
 
+**Your progress by topic** shows where you are strong or weak. Click a topic to see only its problems. Above it you see how many days in a row you practised. A day counts when you press **Submit**, right or wrong.
+
+**Submissions** keeps the last 20 answers you handed in for a problem, and always your last accepted one. Open one to read it, or press **Use this code** to put it back into the editor.
+
+**Timer** gives you 20, 30 or 45 minutes. When the time is up you get a message, and you can still go on.
+
 With **Our own problem** there are no tests. Then Run starts the open file as a normal program, and you can give it some input.
 
 Only the open file runs, and only you see the result.

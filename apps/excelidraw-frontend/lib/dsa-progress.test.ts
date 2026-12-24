@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { DSA_PROBLEM_IDS, type DsaProgress } from "@repo/common/dsa";
 import { DSA_TOPICS, topicOf } from "@/config/dsa/topics";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
-import { NO_FILTER, filterProblems, statusOf, type DsaFilter } from "./dsa-progress";
+import { NO_FILTER, filterProblems, localDay, statusOf, streakOf, topicCounts, type DsaFilter } from "./dsa-progress";
 
 const ids = DSA_PROBLEMS.map((p) => p.id).sort();
 
@@ -28,4 +28,27 @@ it("the filters work together", () => {
     expect(find({ topic: "Two pointers", status: "tried" }).map((p) => p.id)).toEqual(["three-sum"]);
     expect(find({ topic: "Two pointers", difficulty: "Hard" }).map((p) => p.id)).toEqual(["trapped-rain-water"]);
     expect(find({ search: "nothing like this" })).toEqual([]);
+});
+
+it("counts what is solved in each topic", () => {
+    const counts = topicCounts((id) => (id === "two-sum" ? "solved" : id === "three-sum" ? "tried" : "new"));
+    expect(counts.find((c) => c.topic === "Arrays and hashing")).toEqual({ topic: "Arrays and hashing", solved: 1, total: 9 });
+    expect(counts.find((c) => c.topic === "Two pointers")).toMatchObject({ solved: 0 });
+    expect(counts.reduce((sum, c) => sum + c.total, 0)).toBe(150);
+});
+
+it("takes the date from the clock on the wall", () => {
+    expect(localDay(new Date(2026, 0, 5, 0, 1))).toBe("2026-01-05");
+    expect(localDay(new Date(2026, 11, 25, 23, 59))).toBe("2026-12-25");
+});
+
+it.each([
+    ["nobody practised", [], { current: 0, longest: 0, today: false }],
+    ["only today", ["2026-03-01"], { current: 1, longest: 1, today: true }],
+    ["yesterday, today is still open", ["2026-02-28", "2026-02-27"], { current: 2, longest: 2, today: false }],
+    ["a missed day ends it", ["2026-02-27", "2026-02-26"], { current: 0, longest: 2, today: false }],
+    ["over the end of a month, with a longer one before", ["2026-03-01", "2026-02-28", "2026-02-20", "2026-02-19", "2026-02-18"], { current: 2, longest: 3, today: true }],
+    ["after a flight to the west", ["2026-03-02", "2026-03-01"], { current: 2, longest: 2, today: true }],
+])("streak: %s", (_, days, streak) => {
+    expect(streakOf(days, "2026-03-01")).toEqual(streak);
 });

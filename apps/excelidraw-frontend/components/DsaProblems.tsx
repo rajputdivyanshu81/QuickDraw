@@ -1,11 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { DSA_TOPICS, topicOf } from "@/config/dsa/topics";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
-import { useInterviewsApi, useLoad, useRefresh } from "@/hooks/useInterviews";
-import { NO_FILTER, STATUS_TEXT, filterProblems, practicePath, statusOf, type DsaFilter } from "@/lib/dsa-progress";
+import { useInterviewsApi, useLoad, useNow, useRefresh } from "@/hooks/useInterviews";
+import { NO_FILTER, STATUS_TEXT, filterProblems, localDay, practicePath, statusOf, streakOf, topicCounts, type DsaFilter } from "@/lib/dsa-progress";
 import { ErrorNote } from "./interview/ErrorNote";
 
 /** Every DSA problem, with what this person solved. */
@@ -21,6 +21,13 @@ export function DsaProblems() {
     const solved = DSA_PROBLEMS.filter((p) => status(p.id) === "solved").length;
     const found = filterProblems(DSA_PROBLEMS, filter, status);
     const isFiltered = Object.values(filter).some(Boolean);
+    const filters = useRef<HTMLDivElement>(null);
+    const chooseTopic = (topic: string) => {
+        setFilter({ ...filter, topic: filter.topic === topic ? "" : topic });
+        // Otherwise nothing seems to happen where the list is below the screen
+        const box = filters.current;
+        if (box && box.getBoundingClientRect().bottom > window.innerHeight * 0.7) box.scrollIntoView({ block: "start" });
+    };
 
     const choice = (name: "topic" | "difficulty" | "status", label: string, all: string, options: [string, string][]) => (
         <select className="iv-input" aria-label={label} value={filter[name]} onChange={(e) => setFilter({ ...filter, [name]: e.target.value } as DsaFilter)}>
@@ -40,11 +47,13 @@ export function DsaProblems() {
                 <div className="iv-solved">
                     <p role="status">{data ? <><strong>{solved}</strong> of {DSA_PROBLEMS.length} solved</> : error === null ? "Loading what you solved…" : ""}</p>
                     {data && <progress aria-hidden="true" value={solved} max={DSA_PROBLEMS.length} />}
+                    {data && <StreakLine days={data.days} />}
                 </div>
             </div>
             {error !== null && <ErrorNote error={error} onRetry={reload} returnTo="/problems" />}
+            {data && <Topics counts={topicCounts(status)} chosen={filter.topic} onChoose={chooseTopic} />}
             <section aria-label="Problems">
-                <div className="iv-filters">
+                <div ref={filters} className="iv-filters">
                     <input type="search" className="iv-input" aria-label="Search problems" placeholder="Search by name" value={filter.search} onChange={(e) => setFilter({ ...filter, search: e.target.value })} />
                     {choice("topic", "Topic", "Every topic", same(Object.keys(DSA_TOPICS)))}
                     {choice("difficulty", "Difficulty", "Any difficulty", same(["Easy", "Medium", "Hard"]))}
@@ -69,5 +78,43 @@ export function DsaProblems() {
                 </ul>
             </section>
         </>
+    );
+}
+
+const inDays = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+
+function StreakLine({ days }: { days: string[] }) {
+    // The server does not know which day it is here
+    const now = useNow();
+    if (now === null) return null;
+    const { current, longest, today } = streakOf(days, localDay(new Date(now)));
+    return (
+        <div className="iv-streak">
+            <p>{current > 0 ? <><strong>{inDays(current)}</strong> in a row</> : "No streak at the moment"}{longest > current && `, longest ${inDays(longest)}`}</p>
+            <small>{current > 0 && !today ? "You can still add today, until midnight." : "A day counts when you press Submit, right or wrong."}</small>
+        </div>
+    );
+}
+
+/** What is solved in each topic. A click shows only that topic below. */
+function Topics({ counts, chosen, onChoose }: { counts: ReturnType<typeof topicCounts>; chosen: string; onChoose: (topic: string) => void }) {
+    const [open, setOpen] = useState(true);
+    // On a phone it would push the list out of sight
+    useEffect(() => { if (window.matchMedia?.("(max-width: 760px)").matches) setOpen(false); }, []);
+    return (
+        <details className="iv-topics" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+            <summary>Your progress by topic</summary>
+            <ul>
+                {counts.map(({ topic, solved, total }) => (
+                    <li key={topic}>
+                        <button type="button" aria-pressed={chosen === topic} onClick={() => onChoose(topic)}>
+                            <span>{topic}</span>
+                            <span>{solved} of {total}<span className="iv-sr"> solved</span></span>
+                            <progress aria-hidden="true" value={solved} max={total} />
+                        </button>
+                    </li>
+                ))}
+            </ul>
+        </details>
     );
 }

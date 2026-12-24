@@ -130,3 +130,14 @@ export function setLanguage(doc: Y.Doc, id: string, language: CodeLanguage) {
         }
     });
 }
+
+/** Puts other code into an open file, for example an earlier answer. Its language and extension follow. */
+export function replaceCode(doc: Y.Doc, id: string, language: CodeLanguage, code: string) {
+    const text = filesMap(doc).get(id)?.get('text');
+    if (!(text instanceof Y.Text)) return;
+    doc.transact(() => {
+        setLanguage(doc, id, language);
+        text.delete(0, text.length);
+        text.insert(0, code);
+    });
+}

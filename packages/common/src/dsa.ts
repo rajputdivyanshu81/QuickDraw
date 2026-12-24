@@ -44,12 +44,27 @@ export type DsaProblemId = (typeof DSA_PROBLEM_IDS)[number];
 /** Every language that can be run. */
 const language = z.enum(['java', 'python', 'cpp', 'typescript']);
 
+/** Longer answers are not kept. Even the longest real ones are far shorter. */
+export const MAX_SUBMISSION_CHARS = 20_000;
+/** How many answers are kept for one problem. */
+export const MAX_SUBMISSIONS = 20;
+
+const count = z.number().int().min(0).max(1000);
+
 /** Body of PUT /dsa/progress/:problemId. */
 export const DsaProgressSchema = z.object({
     /** The id or name of the room someone is in. */
     room: z.string().min(1).max(200),
     /** What Submit said. */
-    result: z.object({ solved: z.boolean(), language })
+    result: z.object({
+        solved: z.boolean(),
+        language,
+        /** The date where the person is, for their streak. */
+        day: z.iso.date().optional(),
+        /** What they handed in. The id is new for every Submit and the same when it is sent again. */
+        submission: z.object({ id: z.uuid(), code: z.string().min(1).max(MAX_SUBMISSION_CHARS), passed: count, total: count }).optional()
+    })
+        .refine(({ solved, submission: s }) => !s || (s.passed <= s.total && (!solved || (s.total > 0 && s.passed === s.total))))
 });
 export type SaveDsaProgress = z.infer<typeof DsaProgressSchema>;
 
@@ -64,4 +79,22 @@ export interface DsaProgress {
     language: z.infer<typeof language> | null;
     /** Where their code for this problem is kept, or null when they never opened it. */
     roomId: number | null;
+}
+
+/** GET /dsa/progress */
+export interface DsaProgressList {
+    progress: DsaProgress[];
+    /** The dates on which they pressed Submit, newest first. */
+    days: string[];
+}
+
+/** An earlier Submit, in the list. The code is asked for apart. */
+export interface DsaSubmission {
+    id: string;
+    language: z.infer<typeof language>;
+    passed: number;
+    /** 0 when the code did not compile. */
+    total: number;
+    accepted: boolean;
+    createdAt: string;
 }

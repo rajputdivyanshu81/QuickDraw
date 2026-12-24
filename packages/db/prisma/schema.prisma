@@ -25,6 +25,8 @@ model User {
   interviewQuestions  InterviewQuestion[]
   dsaProgress         DsaProgress[]
   emailUse            EmailUse[]
+  dsaSubmissions      DsaSubmission[]
+  dsaDays             DsaDay[]
 }
 
 model Payment {
@@ -232,6 +234,34 @@ model DsaProgress {
 
   @@id([userId, problemId])
   @@index([roomId])
+}
+
+/// The code of one Submit. Only the newest ones are kept, see dsa.ts in http-backend.
+model DsaSubmission {
+  /// Made by the browser, so that sending the same Submit twice saves it once
+  id        String
+  userId    String
+  problemId String
+  language  String
+  code      String
+  passed    Int
+  /// 0 when the code did not compile
+  total     Int
+  accepted  Boolean
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, id])
+  @@index([userId, problemId, createdAt])
+}
+
+/// A day on which someone pressed Submit, by their own clock. Submissions are deleted after a while, these are not.
+model DsaDay {
+  userId String
+  day    DateTime @db.Date
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
 }
 
 /// Yjs state for all code files in a room.
