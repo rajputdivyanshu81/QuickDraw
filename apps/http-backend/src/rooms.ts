@@ -5,7 +5,7 @@ import { prismaClient } from '@repo/db/client';
 import { deleteRoomRecordings } from './calls.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
-import { boardName } from './room-name.js';
+import { boardName, practiceRooms } from './room-name.js';
 
 const MAX_BOARDS = 500;
 const NOT_FOUND = 'Board not found';
@@ -46,7 +46,8 @@ export function createRoomsRouter(): Router {
 
     router.get('/', middleware, handle(async (req): Promise<BoardList> => {
         const rooms = await prismaClient.room.findMany({
-            where: { adminId: userIdOf(req), interview: null },
+            // Practice has its own page
+            where: { adminId: userIdOf(req), interview: null, NOT: practiceRooms },
             orderBy: [{ lastOpenedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }],
             take: MAX_BOARDS + 1,
             select: fields

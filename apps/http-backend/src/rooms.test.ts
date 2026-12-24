@@ -65,7 +65,7 @@ it('lists only my own boards, without interviews, last used first', async () => 
     expect(body.boards[0].lastOpenedAt).toBe('2026-12-20T10:00:00.000Z');
     expect(body.more).toBe(false);
     const query = db.room.findMany.mock.calls[0]![0];
-    expect(query.where).toEqual({ adminId: 'me', interview: null });
+    expect(query.where).toEqual({ adminId: 'me', interview: null, NOT: { visibility: 'PRIVATE', slug: { startsWith: 'practice-' } } });
     expect(query.orderBy).toEqual([{ lastOpenedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }]);
 });
 

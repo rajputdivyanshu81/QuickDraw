@@ -44,12 +44,12 @@ export type DsaProblemId = (typeof DSA_PROBLEM_IDS)[number];
 /** Every language that can be run. */
 const language = z.enum(['java', 'python', 'cpp', 'typescript']);
 
-/** Body of PUT /dsa/progress/:problemId. Without a result it only remembers the board. */
+/** Body of PUT /dsa/progress/:problemId. */
 export const DsaProgressSchema = z.object({
     /** The id or name of the room someone is in. */
     room: z.string().min(1).max(200),
     /** What Submit said. */
-    result: z.object({ solved: z.boolean(), language }).optional()
+    result: z.object({ solved: z.boolean(), language })
 });
 export type SaveDsaProgress = z.infer<typeof DsaProgressSchema>;
 
@@ -62,6 +62,6 @@ export interface DsaProgress {
     solvedAt: string | null;
     /** Of the last Submit. */
     language: z.infer<typeof language> | null;
-    /** Their own board for this problem, or null when there is none or it was deleted. */
+    /** Where their code for this problem is kept, or null when they never opened it. */
     roomId: number | null;
 }
