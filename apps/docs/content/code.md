@@ -3,7 +3,7 @@ title: Write and run code
 description: Use the shared code editor, run your program, and check a solution against all tests.
 ---
 
-The LLD and DSA screens have a code editor. Everyone in the room types in the same files, and you see the cursors of the others.
+The LLD and DSA screens of a room have a code editor. Everyone in the room types in the same files, and you see the cursors of the others.
 
 ## The editor
 
@@ -15,7 +15,7 @@ The LLD and DSA screens have a code editor. Everyone in the room types in the sa
 
 ## Solve a DSA problem
 
-You can run code on the **DSA** screen of an ordinary room. It is not available on the LLD screen or in interviews.
+You can run code on the **DSA** screen of an ordinary room, and on the [practice page](/docs/practice#dsa-problems) of a problem. It is not available on the LLD screen or in interviews. These are the steps in a room, for example with a friend:
 
 1. Open a room, press **DSA** and choose one of the 150 problems.
 2. Open **Code** and press **Starter code**. This adds a file with the function or class to write.
@@ -24,6 +24,8 @@ You can run code on the **DSA** screen of an ordinary room. It is not available 
 5. Press **Submit** to check all tests of the problem. The answer is **Accepted** or **Not accepted**, with the tests that failed.
 
 Only the open file runs, and only you see the result. **Stop** ends a run.
+
+A problem that passes all tests is marked as solved in your list of [DSA problems](/docs/practice#dsa-problems), and your answer is kept there. If you read "This result could not be saved to your problems", press **Submit** again. Nothing is saved in an interview room.
 
 > [!NOTE]
 > The tests check whether your answers are right. They do not measure how fast your solution is.
@@ -59,4 +61,4 @@ Choose **Our own problem** on the DSA screen. **Run** then runs the open file as
 | Stopped with an error | The program started, then failed. |
 | Stopped: it took too long or used too much memory | Look for a loop that never ends. |
 | Stopped: it printed too much | Print less, for example not in every step of a loop. |
-| This file has no ... | The tests call a function or class that is not in your file. **Starter code** gives you a file that has it. |
+| This file has no ... | The tests call a function or class that is not in your file. **Starter code** gives you a file that has it. On the practice page, **Start again** does this, but it deletes your code first. |

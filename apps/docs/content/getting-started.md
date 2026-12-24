@@ -28,13 +28,20 @@ Someone who has the link can also paste it into the field on the home page and p
 
 ## Find a room again
 
-Keep the link, for example as a bookmark. QuickDraw has no list of your ordinary rooms. Interviews and practice rounds are different: you find them under **My interviews**.
+Open [My boards](https://quick-draw-ai.vercel.app/boards) in the menu, or press **Boards** in the bar of an ordinary room. The page lists the boards you made, last used first.
+
+- **Search by name** finds a board. A board without a name is called "Untitled board".
+- **Rename** gives it a name of up to 80 characters.
+- **Delete** removes the board for everyone, with its drawing, notes, code, chat and call recordings. It asks first. This cannot be undone.
+
+> [!NOTE]
+> Boards that other people made are not in your list. Keep their links. Interviews and rounds for HLD and LLD have their own pages: **My interviews**, and **HLD and LLD** under **Practice**. The list shows at most 500 boards. Older ones still open from their link.
 
 ## What is in a room
 
 | Place | What you find there |
 | --- | --- |
-| Bar at the left edge | Notes, Split and Board, AI voice, Chat, Call, Timer, Share, Keys and Theme |
+| Bar at the left edge | Notes, Split and Board, AI voice, Boards, Chat, Call, Timer, Share, Keys and Theme |
 | Top row | The four [screens](/docs/screens): Board, HLD, LLD and DSA |
 | Bar above the board | Undo, zoom, board color, images, [export](/docs/board/export), [icons](/docs/board/icons), the assistant and slides |
 | Beside the board | The [drawing tools](/docs/board) and six colors |
@@ -43,4 +50,4 @@ Keep the link, for example as a bookmark. QuickDraw has no list of your ordinary
 
 - [Learn the drawing tools](/docs/board) and the [keyboard shortcuts](/docs/board/shortcuts).
 - [Start a video call](/docs/calls) in the room.
-- [Practise a design round alone](/docs/practice), or [interview someone](/docs/interviews).
+- [Practise alone](/docs/practice), or [interview someone](/docs/interviews).

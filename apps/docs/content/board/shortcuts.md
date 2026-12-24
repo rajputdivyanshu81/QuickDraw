@@ -32,6 +32,8 @@ Lasso copy and the laser pointer have no key.
 | <kbd>Ctrl</kbd> + <kbd>Y</kbd> or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Redo |
 | <kbd>Space</kbd> + drag | Move the board |
 | <kbd>Shift</kbd> + <kbd>1</kbd> | Show everything |
+| <kbd>Alt</kbd> + drag, with the arrow | Draw an arrow that does not [join](/docs/board#arrows) |
+| Double-click an arrow | Write on it |
 | <kbd>I</kbd> | Open or close the [icons](/docs/board/icons) |
 | <kbd>Esc</kbd> | Reset the view. In an interview it goes back to Select. |
 | <kbd>?</kbd> | List of shortcuts |

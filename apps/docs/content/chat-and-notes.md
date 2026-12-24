@@ -27,4 +27,4 @@ Press **Notes** for the notes alone, or **Split** for the notes beside the board
 
 Press **Timer** to start a countdown. Choose 1, 3, 5, 10, 15 or 25 minutes, or type a number up to 120. At the end you hear a sound and read "Time is up".
 
-Only you see and hear this timer. In an interview or a practice round there is a shared countdown for each stage instead.
+Only you see and hear this timer. In an interview or a practice round there is a shared countdown for each stage instead. The page of a [DSA problem](/docs/practice#timer) has a timer of its own.
