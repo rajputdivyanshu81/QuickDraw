@@ -11,12 +11,13 @@ Code in a room is shared, so someone else in the room can write the code that yo
 ## Decision
 **Python and TypeScript run in the browser of the person who presses the button.** Python uses Pyodide 0.29.5. TypeScript is turned into JavaScript with sucrase. The code runs in a worker inside a frame with an opaque origin and a strict content security policy, so it cannot use the login, storage or page of the person who runs it. One Python is kept for all runs of a person, because each new one takes memory that the browser gives back late. It is set back after each run, and replaced after Stop or an endless loop.
 
-**Java and C++ go to an outside compiler service, Wandbox, through our server.** They need a real compiler. `POST /code/run` on `http-backend` (`run-code.ts`) passes the program on.
-- It asks for a login and allows 15 runs a minute for each person. All users share our server's address at Wandbox, so at most 4 programs run there at once and 12 more wait.
+**Java and C++ go to an outside compiler service through our server: Compiler Explorer, and Wandbox when the first does not answer.** They need a real compiler. `POST /code/run` on `http-backend` (`run-code.ts`) passes the program on.
+- It asks for a login and allows 15 runs a minute for each person. All users share our server's address at the services, so at most 4 programs run there at once and 12 more wait.
 - `packages/common/src/run.ts` limits the size of the code, the input and the output.
 - The compilers are pinned: Java 21, and GCC 13.2 with C++20.
 - We send the code, its input and the compiler settings. We never send who the person is or which room they are in, and we do not write the code to our logs.
-- `CODE_RUNNER_URL` changes the address of the service. The other service must accept the same requests as Wandbox. `off` turns Java and C++ off.
+- Compiler Explorer gets 28 seconds. After that, or when it refuses, the same program goes to Wandbox. We ask Compiler Explorer not to keep the code for its own error reports.
+- `CODE_RUNNER_URL` changes the address of the service, and then only that one is used. The other service must accept the same requests as Wandbox. `off` turns Java and C++ off.
 
 **Nothing runs on our own server**, because it holds the database address and the keys of other services.
 
@@ -33,7 +34,8 @@ Code in a room is shared, so someone else in the room can write the code that yo
 - **Docker on Render.** Not possible on the free plan.
 
 ## Consequences
-- Wandbox makes no promise to be up. It can be slow: we saw 4 to 17 seconds for a run, and about 33 seconds before it stopped an endless loop. When it does not answer, Java and C++ do not run, while Python and TypeScript still do.
+- Neither service promises to be up. Wandbox alone was not enough: on a busy evening it needed 37 seconds for a tiny C++ program, and people only saw an error. Compiler Explorer needed 1 to 9 seconds for the same kind of program. When both do not answer, Java and C++ do not run, while Python and TypeScript still do.
+- Compiler Explorer cuts what a program prints at 32 KB.
 - Pyodide comes from jsDelivr, so Python needs that service to be reachable.
 - A few problems have smaller limits than on LeetCode, so that every value fits in a 32-bit int and an answer stays short.
 - The starter code is a shared file. When somebody chooses another problem and nobody wrote in the old starter, it is replaced for everyone.

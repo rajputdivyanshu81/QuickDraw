@@ -23,7 +23,7 @@ services:
         sync: false
       - key: STREAM_API_SECRET
         sync: false
-      # Optional. Empty uses Wandbox for Java and C++, and off turns them off
+      # Optional. Empty uses Compiler Explorer and Wandbox for Java and C++, and off turns them off
       - key: CODE_RUNNER_URL
         sync: false
 

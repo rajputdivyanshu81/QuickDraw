@@ -40,7 +40,8 @@ beforeEach(() => {
     // Someone new each time, so that no test uses up the runs of another
     user = `user-${++people}`;
     logged = '';
-    delete process.env.CODE_RUNNER_URL;
+    // Most tests are about one service. Without the setting there are two.
+    process.env.CODE_RUNNER_URL = URL_OF_SERVICE;
     service.mockReset().mockImplementation(async () => reply(answer()));
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => String(url).startsWith(base) ? realFetch(url, init) : service(url, init));
     vi.spyOn(console, 'error').mockImplementation((...args) => { logged += args.map(String).join(' '); });
@@ -107,7 +108,7 @@ describe('what the service gets', () => {
         const [url, init] = service.mock.calls[0]!;
         expect(url).toBe(URL_OF_SERVICE);
         expect(JSON.parse(init.body as string)).toEqual({ ...settings, code: RUN.code, stdin: RUN.input });
-        expect(init.headers).toEqual({ 'Content-Type': 'application/json', 'User-Agent': 'code-runner' });
+        expect(init.headers).toEqual({ 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'code-runner' });
         expect(init.redirect).toBe('error');
         expect(JSON.stringify([url, init])).not.toMatch(new RegExp(`${user}|quickdraw`, 'i'));
     });
@@ -172,6 +173,84 @@ describe('what the person gets', () => {
         await ends;
         vi.useRealTimers();
         await expectAllPlacesFree();
+    });
+});
+
+describe('without a setting', () => {
+    const explored = (extra: object = {}) => ({ code: 0, didExecute: true, timedOut: false, truncated: false, stdout: [], stderr: [], buildResult: { code: 0, stderr: [] }, ...extra });
+    const lines = (...all: string[]) => all.map(text => ({ text }));
+    const hosts = () => service.mock.calls.map(([url]) => new URL(url).host);
+    beforeEach(() => { delete process.env.CODE_RUNNER_URL; });
+
+    it.each([
+        ['cpp', 'https://godbolt.org/api/compiler/g132/compile', 'c++'],
+        ['java', 'https://godbolt.org/api/compiler/java2102/compile', 'java']
+    ])('asks Compiler Explorer first for %s', async (language, address, lang) => {
+        service.mockResolvedValue(reply(explored({ stdout: lines('3', '', ' 4') })));
+        expect(await post({ ...RUN, language })).toEqual({ status: 200, body: { outcome: 'finished', output: '3\n\n 4\n', errors: '' } });
+        expect(service).toHaveBeenCalledTimes(1);
+        const [url, init] = service.mock.calls[0]!;
+        expect(url).toBe(address);
+        expect(JSON.parse(init.body as string)).toMatchObject({
+            source: RUN.code, lang, allowStoreCodeDebug: false,
+            options: { executeParameters: { stdin: RUN.input }, compilerOptions: { executorRequest: true }, filters: { execute: true } }
+        });
+        expect(JSON.stringify([url, init])).not.toMatch(new RegExp(`${user}|quickdraw`, 'i'));
+    });
+
+    const SIGNAL = (name: string) => `Program terminated with signal ${name}`;
+    it.each([
+        ['a C++ compile error', 'cpp', { code: -1, didExecute: false, buildResult: { stderr: lines('two_sum.cpp:2:5: error: bad', '<source>:9:1: error: worse') } }, ['compile_error', '', 'two_sum.cpp:2:5: error: bad\nprog.cc:9:1: error: worse']],
+        ['a Java compile error', 'java', { code: 1, didExecute: false, stderr: lines('<source>:3: error: bad', '1 error') }, ['compile_error', '', 'prog.java:3: error: bad\n1 error']],
+        ['a Java exception', 'java', { code: 1, stdout: lines('a'), stderr: lines('Exception in thread "main"', '\tat Main.main(example.java:1)') }, ['crashed', 'a\n', 'Exception in thread "main"\n\tat Main.main(prog.java:1)']],
+        ['an exit code', 'cpp', { code: 3 }, ['crashed', '', 'The program ended with code 3.']],
+        ['a segfault', 'cpp', { code: 139, stderr: lines(SIGNAL('SIGSEGV (11)')) }, ['crashed', '', 'The program touched memory it may not use.']],
+        ['too much memory', 'cpp', { code: 137, stderr: lines(SIGNAL('SIGKILL (9)')) }, ['stopped', '', '']],
+        ['an endless loop', 'cpp', { code: 143, timedOut: true, stdout: lines('a'), stderr: lines('Killed - execution timed out after 20s', 'Program terminated with signal: SIGKILL') }, ['stopped', 'a\n', '']],
+        ['too much output', 'cpp', { truncated: true, stdout: lines('a', '[Truncated]') }, ['too_much_output', 'a\n[Truncated]\n', '']],
+        ['warnings', 'cpp', { stdout: lines('3'), buildResult: { stderr: lines('prog.cc:1:16: warning: unused') } }, ['finished', '3\n', '']]
+    ])('explains %s', async (_name, language, sent, [outcome, output, errors]) => {
+        service.mockResolvedValue(reply(explored(sent)));
+        expect(await post({ ...RUN, language })).toEqual({ status: 200, body: { outcome, output, errors } });
+        expect(service).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, () => Promise<Response>]>([
+        ['cannot be reached', async () => { throw new TypeError('fetch failed PRIVATE-code'); }],
+        ['is over its limit', async () => reply('slow down', 429)],
+        ['sends something else', async () => reply({ message: 'PRIVATE-code' })],
+        ['could not run it and gives no reason', async () => reply(explored({ code: -1, didExecute: false }))]
+    ])('asks Wandbox when it %s', async (_name, failure) => {
+        service.mockImplementationOnce(failure).mockResolvedValueOnce(reply(answer({ program_output: '3\n' })));
+        expect(await post()).toEqual({ status: 200, body: { outcome: 'finished', output: '3\n', errors: '' } });
+        expect(hosts()).toEqual(['godbolt.org', 'wandbox.org']);
+        expect(logged).toContain('godbolt.org');
+        expect(logged).not.toContain('PRIVATE');
+        await expectAllPlacesFree();
+    });
+
+    it('asks Wandbox after 28 seconds without an answer, and then gives up', async () => {
+        vi.useFakeTimers();
+        service.mockImplementation(hang);
+        const ends = expect(run()).rejects.toMatchObject(NOT_ANSWERING);
+        await vi.advanceTimersByTimeAsync(27_900);
+        expect(hosts()).toEqual(['godbolt.org']);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(hosts()).toEqual(['godbolt.org', 'wandbox.org']);
+        await vi.advanceTimersByTimeAsync(45_000);
+        await ends;
+        vi.useRealTimers();
+        await expectAllPlacesFree();
+    });
+
+    it('does not ask the second one for someone who left', async () => {
+        service.mockImplementation(hang);
+        const caller = new AbortController();
+        const left = expect(run(caller.signal)).rejects.toMatchObject({ status: 499 });
+        await vi.waitFor(() => expect(service).toHaveBeenCalledTimes(1));
+        caller.abort();
+        await left;
+        expect(service).toHaveBeenCalledTimes(1);
     });
 });
 

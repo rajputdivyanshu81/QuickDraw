@@ -130,8 +130,8 @@ export const MAX_DIAGRAM_CHARS = 12_000;
 export const MAX_CODE_CHARS = 30_000;
 const AI_TIMEOUT_MS = 120_000;
 const AI_CHAT_TIMEOUT_MS = 70_000;
-/** Compiling elsewhere is slow, and the service can be busy. */
-const RUN_TIMEOUT_MS = 70_000;
+/** Compiling elsewhere is slow. The server waits for a place, then for one service and then for the other. */
+const RUN_TIMEOUT_MS = 95_000;
 
 /** May this role run the interview? The server makes the real decision. */
 export const canControl = (role: Role) => role === "OWNER" || role === "INTERVIEWER";

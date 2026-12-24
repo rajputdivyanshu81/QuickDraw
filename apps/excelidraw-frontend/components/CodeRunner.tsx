@@ -167,7 +167,7 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
         file?.language === "text" && "Pseudocode cannot be run. Open a file in another language, or change the language of this one.",
         runnable && fileCount > 1 && "Only the open file runs.",
         runnable && (SERVER_RUN_LANGUAGES as readonly string[]).includes(file.language)
-            && "Java and C++ code is sent to Wandbox, an outside service, to run it."
+            && "Java and C++ code is sent to an outside service, Compiler Explorer or Wandbox, to run it."
     ].filter(Boolean).join(" ");
 
     /** The pressed button turns into Stop, so it keeps the focus. */

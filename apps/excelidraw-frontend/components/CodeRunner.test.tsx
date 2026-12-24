@@ -263,7 +263,7 @@ it("cannot run pseudocode, and says why", async () => {
     expect(document.getElementById(button("Run")!.getAttribute("aria-describedby")!)!.textContent).toContain("Pseudocode cannot be run");
     await act(async () => setLanguage(mocks.doc, listFiles(mocks.doc)[0]!.id, "cpp"));
     expect(button("Run")!.disabled).toBe(false);
-    expect(box.textContent).toContain("Java and C++ code is sent to Wandbox");
+    expect(box.textContent).toContain("Java and C++ code is sent to an outside service");
 });
 
 it("shows the reason from the server", async () => {

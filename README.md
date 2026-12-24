@@ -38,7 +38,7 @@ Choose a problem on the DSA screen and the function or class to fill in appears 
 
 - It works for Java, Python, C++ and TypeScript. Only the open file runs, and only you see the result.
 - The tests check that the answers are right, not how fast the code is.
-- Python and TypeScript run in your own browser. Java and C++ code, with its input, is sent to [Wandbox](https://wandbox.org), an outside service. Nobody promises that it is always up.
+- Python and TypeScript run in your own browser. Java and C++ code, with its input, is sent to an outside service: [Compiler Explorer](https://godbolt.org), or [Wandbox](https://wandbox.org) when the first does not answer. Nobody promises that it is always up.
 
 ### Interview someone
 ![Interviews planned for the week](docs/images/interviews.png)
@@ -101,7 +101,7 @@ Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead
 | Video calls and recording | `STREAM_API_KEY`, `STREAM_API_SECRET` from [Stream](https://getstream.io) | `apps/http-backend/.env` |
 | AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io) | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
 | AI voice interviewer | `DEEPGRAM_API_KEY` from [Deepgram](https://deepgram.com) | `apps/ai-interviewer-agent/.env` |
-| Running Java and C++ | `CODE_RUNNER_URL`. Leave it empty to use Wandbox. `off` turns Java and C++ off | `apps/http-backend/.env` |
+| Running Java and C++ | `CODE_RUNNER_URL`. Leave it empty to use Compiler Explorer with Wandbox as the backup. `off` turns Java and C++ off | `apps/http-backend/.env` |
 
 Everything else works without them.
 
