@@ -9,7 +9,7 @@ const db = vi.hoisted(() => {
     process.env.PORT = String(40000 + Math.floor(Math.random() * 20000));
     return {
         user: { upsert: vi.fn() },
-        room: { findUnique: vi.fn(), create: vi.fn() },
+        room: { findUnique: vi.fn(), create: vi.fn(), updateMany: async () => ({ count: 1 }) },
         chat: { create: vi.fn() },
         interview: { findUnique: vi.fn() },
         codeDocument: { findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn() }

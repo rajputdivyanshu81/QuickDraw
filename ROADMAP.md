@@ -14,6 +14,7 @@ This document outlines the planned features and improvements for QuickDraw.
 - [ ] **Hand-drawn mode**: Toggle between perfect shapes and Excalidraw-style "rough" strokes.
 - [x] **Joined arrows**: Arrows stay joined to shapes when they move, and can carry words.
 - [x] **Live pointers**: See where the other people in the room point, with their names.
+- [x] **My boards**: Find, name and delete the boards you made.
 - [ ] **Layers Panel**: Manage drawing layers for complex designs.
 - [ ] **Image Uploads**: Drag and drop images directly onto the canvas.
 - [ ] **Export Options**: Export to SVG, PNG, and high-quality PDF.

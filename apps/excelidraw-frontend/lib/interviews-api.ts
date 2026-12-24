@@ -1,6 +1,7 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
 import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
+import type { Board, BoardList } from "@repo/common/board";
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
 import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
 import type { RunCode, RunResult } from "@repo/common/run";
@@ -314,6 +315,12 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             }, AI_TIMEOUT_MS),
         setAi: (roomId: number | string, enabled: boolean) =>
             request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+
+        // The boards someone made themselves
+        boards: () => call<BoardList>("GET", "/rooms"),
+        renameBoard: (roomId: number, title: string) => call<{ board: Board }>("PATCH", `/rooms${room(roomId)}`, { title }),
+        /** With everything in it, for everyone. Its recordings are deleted one by one, so it can take a while. */
+        deleteBoard: (roomId: number) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}`, undefined, 60_000),
 
         // Video calls work in every room, so these are not under /interviews.
         callInfo: (roomId: number | string) => call<CallInfo>("GET", `/rooms${room(roomId)}/call`),

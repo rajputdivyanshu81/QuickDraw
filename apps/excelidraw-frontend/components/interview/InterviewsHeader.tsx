@@ -9,7 +9,8 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import "./interview.css";
 
 const PAGES = [
-    { href: "/interviews", name: "Home" },
+    { href: "/boards", name: "My boards" },
+    { href: "/interviews", name: "Interviews" },
     { href: "/interviews/schedule", name: "Schedule" },
     { href: "/interviews/practice", name: "Practice" },
     { href: "/interviews/questions", name: "My questions" },
@@ -41,7 +42,7 @@ function Pages() {
     }, [path]);
 
     return (
-        <nav aria-label="Interviews" className="iv-nav-pages">
+        <nav aria-label="Main" className="iv-nav-pages">
             <ul ref={list}>
                 {PAGES.map(({ href, name }) => (
                     <li key={href}><Link href={href} aria-current={path === href ? "page" : undefined}>{name}</Link></li>

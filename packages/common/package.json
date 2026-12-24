@@ -6,6 +6,7 @@
     "./interview": "./src/interview.ts",
     "./code": "./src/code.ts",
     "./ai": "./src/ai.ts",
+    "./board": "./src/board.ts",
     "./call": "./src/call.ts",
     "./run": "./src/run.ts"
   },

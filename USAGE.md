@@ -16,6 +16,8 @@ Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. E
 
 Your work saves by itself. Press **?** for the keyboard shortcuts.
 
+**My boards**, in the menu and in the bar beside the drawing tools, lists the boards you made. There you can search, rename and delete them. Deleting a board removes it for everyone and cannot be undone.
+
 ## Change the screen
 
 At the top of an ordinary room, choose **Board**, **HLD**, **LLD** or **DSA**. HLD, LLD and DSA add a problem and notes beside the board, and LLD and DSA add a code editor.

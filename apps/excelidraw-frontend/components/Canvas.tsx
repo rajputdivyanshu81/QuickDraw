@@ -548,6 +548,7 @@ export function Canvas({
                     textLabel={textName(tabs)}
                     onHelp={() => setHelpOpen(true)}
                     themed={!callView.on}
+                    boards={status.refused}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
                     ai={<div className={callView.on && !aiEnabled ? "hidden" : "contents"}>
                         <VoiceInterviewer

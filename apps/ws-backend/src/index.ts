@@ -115,6 +115,14 @@ function changeRoom(roomId: number, { userId }: User, change: () => void) {
   if (isHere() !== before) users.forEach(u => tellOthers(roomId, u));
 }
 
+/** Closes a room for everyone who has it open, if it is not in the database any more. */
+async function closeIfDeleted(key: string) {
+  const inside = users.filter(u => [...u.rooms].some(([id, joinedAs]) => String(id) === key || joinedAs === key));
+  const roomId = inside[0] && [...inside[0].rooms].find(([id, joinedAs]) => String(id) === key || joinedAs === key)?.[0];
+  if (roomId === undefined || await prismaClient.room.findUnique({ where: { id: roomId }, select: { id: true } })) return;
+  await Promise.all(users.filter(u => u.rooms.has(roomId)).map(u => u.recheck(roomId)));
+}
+
 function leaveRoom(roomId: number, user: User) {
   changeRoom(roomId, user, () => changeCall(roomId, () => {
     user.rooms.delete(roomId);
@@ -212,10 +220,15 @@ wss.on('connection', async function connection(ws, request) {
       const times = await prismaClient.interview.findUnique({ where: { roomId: access.roomId }, select: interviewTimes });
       setWorkLock(access.roomId, times && workLocksAt(times));
     }
+    if (access.status === "ok" && access.role === "OWNER") {
+      // For the order of their list of boards, so opening the room does not wait for it
+      prismaClient.room.updateMany({ where: { id: access.roomId }, data: { lastOpenedAt: new Date() } })
+        .catch(e => console.warn("Could not save when a board was opened:", e?.code ?? e));
+    }
     const parsed = parseRoomKey(key);
     if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
     try {
-      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId } });
+      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, lastOpenedAt: new Date() } });
       return { status: "ok", roomId: room.id, role: "OWNER" };
     } catch {
       // Someone else may have created it at the same moment
@@ -233,7 +246,7 @@ wss.on('connection', async function connection(ws, request) {
       codeRooms.leave(ws, key);
       const user = users.find(u => u.ws === ws);
       if (user) leaveRoom(roomId, user);
-      ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: now.status }));
+      ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: now.status === "missing" ? "deleted" : now.status }));
     }
   }
 
@@ -303,6 +316,8 @@ wss.on('connection', async function connection(ws, request) {
       await processMessage(result.data);
     } catch (e) {
       console.error("Error processing WS message:", e);
+      // The room is gone. Without this, they would go on drawing on a board that saves nothing.
+      if ((e as { code?: unknown } | null)?.code === "P2003" && "roomId" in parsedData) await closeIfDeleted(String(parsedData.roomId)).catch(() => {});
     }
   }
 
@@ -340,6 +355,9 @@ wss.on('connection', async function connection(ws, request) {
       });
       return;
     }
+
+    // From someone who is not in it any more, because nobody can be. The database decides if it is true.
+    if (event.type === "room_deleted") return closeIfDeleted(event.roomId);
 
     // Nothing below runs for a room this connection was not let into.
     const access = await accessFor(event.roomId);

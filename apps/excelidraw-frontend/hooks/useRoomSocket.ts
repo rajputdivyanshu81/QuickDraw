@@ -34,9 +34,11 @@ export function useRoomSocket(roomId: string) {
             room.close();
             setError(data.type === "room_error"
                 ? "Could not open this room. Reload to try again."
-                : data.reason === "missing"
-                    ? "This room does not exist. Check the link and try again."
-                    : "This room is private. Ask the owner for an invite.");
+                : data.reason === "deleted"
+                    ? "This board was deleted by its owner."
+                    : data.reason === "missing"
+                        ? "This room does not exist. Check the link and try again."
+                        : "This room is private. Ask the owner for an invite.");
         });
         setSocket(room);
         return () => room.close();
@@ -52,7 +54,16 @@ const GIVE_UP_MS = 10_000;
  * Closes the room in every window of someone who was just removed. The pages outside
  * the room have no connection of their own, so this opens one for a moment.
  */
-export function closeRoomFor(roomId: string, userId: string, getToken: () => Promise<string | null>): Promise<boolean> {
+export function closeRoomFor(roomId: string, userId: string, getToken: GetToken): Promise<boolean> {
+    return tellRoom(roomId, { type: "member_removed", userId }, getToken);
+}
+
+/** Closes a board that was just deleted for everyone who still has it open. */
+export const closeDeletedRoom = (roomId: string, getToken: GetToken) => tellRoom(roomId, { type: "room_deleted" }, getToken);
+
+type GetToken = () => Promise<string | null>;
+
+function tellRoom(roomId: string, message: { type: string; userId?: string }, getToken: GetToken): Promise<boolean> {
     return new Promise((resolve) => {
         const room = new RoomSocket(roomId, async () => {
             const token = await getToken();
@@ -66,7 +77,7 @@ export function closeRoomFor(roomId: string, userId: string, getToken: () => Pro
         };
         const giveUp = setTimeout(() => finish(false), GIVE_UP_MS);
         room.addEventListener("open", () => {
-            room.send(JSON.stringify({ type: "member_removed", roomId, userId }));
+            room.send(JSON.stringify({ ...message, roomId }));
             setTimeout(() => finish(true), SETTLE_MS);
         });
     });

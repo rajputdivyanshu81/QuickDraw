@@ -82,7 +82,7 @@
 .iv-nav .iv-nav-pages a[aria-current] { border-color: var(--iv-accent); color: var(--iv-text); font-weight: 650; }
 .iv-nav .iv-nav-pages a:focus-visible { outline-offset: -3px; }
 @media (max-width: 900px) {
-  .iv-nav { flex-wrap: wrap; height: auto; padding-top: 6px; row-gap: 0; }
+  .qd-nav.iv-nav { flex-wrap: wrap; height: auto; padding-top: 6px; row-gap: 0; }
   .iv-nav .iv-nav-pages { order: 3; flex-basis: 100%; margin: 0 calc(-1 * var(--gutter)); }
   .iv-nav .iv-nav-pages ul { padding: 0 var(--gutter); gap: 22px; }
 }
@@ -135,6 +135,11 @@
 .iv-send { gap: 10px; margin-top: 12px; }
 
 /* Recordings */
+.iv .iv-board-search { max-width: 420px; }
+.iv-list .iv-board { flex-wrap: wrap; }
+.iv-list .iv-board > :first-child { flex: 1 1 220px; }
+.iv-board form .iv-input { flex: 1 1 200px; min-width: 0; }
+.iv-board > :is(.iv-confirm, .iv-alert) { flex-basis: 100%; margin: 0; }
 .iv-list .iv-recording { flex-wrap: wrap; padding: 16px 0; }
 .iv-list .iv-recording > :first-child { flex: 1 1 220px; }
 .iv-recording > :is(.iv-alert, .iv-hint, .iv-sharing) { flex-basis: 100%; margin: 0; }

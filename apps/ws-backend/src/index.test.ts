@@ -5,7 +5,7 @@ const db = vi.hoisted(() => {
     process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
     return {
         user: { upsert: vi.fn() },
-        room: { findUnique: vi.fn(), create: vi.fn() },
+        room: { findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
         chat: { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
         roomMessage: { create: vi.fn() },
         interview: { findUnique: vi.fn(), update: vi.fn() }
@@ -30,13 +30,14 @@ beforeEach(() => {
     db.room.findUnique.mockImplementation(async ({ where, select }: any) => {
         await pause(15); // slow enough for events to overtake the join
         const r = rooms.find(r => (where.id ? r.id === where.id : r.slug === where.slug));
-        return r ? { ...r, members: r.members.filter(m => m.userId === select.members.where.userId) } : null;
+        return r ? { ...r, members: r.members.filter(m => m.userId === select.members?.where.userId) } : null;
     });
     db.room.create.mockImplementation(async ({ data }: any) => {
         const r = { id: 50, visibility: 'LINK', members: [], ...data };
         rooms.push(r);
         return r;
     });
+    db.room.updateMany.mockResolvedValue({ count: 1 });
     db.roomMessage.create.mockResolvedValue({ id: 9 });
     db.chat.findFirst.mockResolvedValue({ id: 3 });
 });
@@ -255,6 +256,41 @@ describe('pointers', () => {
     });
 });
 
+describe('a deleted board', () => {
+    it('closes for everyone who has it open, and nobody can use the message on a board that exists', async () => {
+        const a = await connect('owner'), b = await connect('friend'), other = await connect('late');
+        await join(a, '1'); await join(b, 'open');
+        reset();
+        other.send({ type: 'room_deleted', roomId: '1' });
+        await settle(other);
+        expect([...a.got, ...b.got]).toEqual([]);
+
+        rooms = rooms.filter(r => r.id !== 1);
+        other.send({ type: 'room_deleted', roomId: '1' });
+        await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: 'open', reason: 'deleted' }));
+        await until(() => expect(a.got).toContainEqual({ type: 'room_denied', roomId: '1', reason: 'deleted' }));
+    });
+
+    it('closes when a drawing can no longer be saved', async () => {
+        const b = await connect('friend');
+        await join(b, '1');
+        rooms = rooms.filter(r => r.id !== 1);
+        db.chat.create.mockRejectedValueOnce(Object.assign(new Error('fk'), { code: 'P2003' }));
+        b.send(draw('1'));
+        await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: '1', reason: 'deleted' }));
+    });
+
+    it('remembers when the owner opened a board, not when a guest did', async () => {
+        const b = await connect('friend');
+        await join(b, '1');
+        expect(db.room.updateMany).not.toHaveBeenCalled();
+        db.room.updateMany.mockRejectedValue(new Error('down')); // must not stop anyone from drawing
+        const a = await connect('owner');
+        await join(a, '1');
+        expect(db.room.updateMany).toHaveBeenCalledWith({ where: { id: 1 }, data: { lastOpenedAt: expect.any(Date) } });
+    });
+});
+
 describe('who is in the video call', () => {
     const presence = (inCall: boolean, roomId: string | number = '1') => ({ type: 'call_presence', roomId, inCall });
     const lists = (c: Client) => c.got.filter(m => m.type === 'call_people').map(m => m.people.map((p: any) => p.userId));
@@ -406,7 +442,7 @@ it('creates a room for an unknown name but not an unknown number', async () => {
     await until(() => expect(a.got).toEqual([{ type: 'room_denied', roomId: '999', reason: 'missing' }]));
     expect(db.room.create).not.toHaveBeenCalled();
     await join(a, 'brand-new');
-    expect(db.room.create).toHaveBeenCalledWith({ data: { slug: 'brand-new', adminId: 'owner' } });
+    expect(db.room.create).toHaveBeenCalledWith({ data: { slug: 'brand-new', adminId: 'owner', lastOpenedAt: expect.any(Date) } });
 });
 
 it('someone who only watches gets in despite a brief database error', async () => {

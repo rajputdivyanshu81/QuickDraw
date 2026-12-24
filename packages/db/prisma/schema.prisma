@@ -45,6 +45,10 @@ model Room {
   track      RoomTrack?
   problemId  String?
   visibility RoomVisibility @default(LINK)
+  /// The name its owner gave it. Empty for a board that nobody named.
+  title        String?
+  /// When its owner last opened it
+  lastOpenedAt DateTime?
   admin     User     @relation(fields: [adminId], references: [id])
   chats     Chat[]
   roomMessages RoomMessage[]
@@ -53,6 +57,8 @@ model Room {
   interview Interview?
   codeDocument CodeDocument?
   calls        RoomCall[]
+
+  @@index([adminId])
 }
 
 enum RoomTrack {
