@@ -32,7 +32,8 @@ import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { RequirementStrip } from "./interview/RequirementStrip";
 import { StageBar } from "./interview/StageBar";
 import { WaitingPanel } from "./interview/WaitingPanel";
-import type { InterviewStatus } from "@/hooks/useInterviews";
+import { useDsaProgress } from "@/hooks/useDsaProgress";
+import { useInterviewsApi, type InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
 import { ICON_DRAG, type BoardIcon } from "@/lib/board-icons";
@@ -130,6 +131,10 @@ export function Canvas({
     // Not before the server has answered, or the switch would show for a moment in every interview
     const canSwitch = !waiting && !track && (!!interview || status.refused);
     const { screen } = choice;
+    const onDsa = screen === "dsa" && !track;
+    // Not in an interview: its results are not for a list of solved problems
+    const keepsProgress = onDsa && status.refused;
+    const { markOf, save: saveProgress } = useDsaProgress(useInterviewsApi(), roomId, keepsProgress);
     const isLldScreen = track ? track === "LLD" : screen === "lld";
     const tabs = tabsFor(track, screen);
 
@@ -617,6 +622,7 @@ export function Canvas({
                                                 round={screen as Round}
                                                 problemId={choice.problemId}
                                                 canShare={interview?.mode !== "company"}
+                                                markOf={keepsProgress ? markOf : undefined}
                                                 onProblem={(problemId) => choose({ screen, problemId })}
                                                 onNotes={() => {
                                                     setTab("Notes");
@@ -640,7 +646,7 @@ export function Canvas({
                                     <div {...panelOf("Code")}>
                                         {/* A new copy on locking or unlocking shows exactly what the server has */}
                                         {opened.code && (
-                                            <CodeEditor key={String(locked)} readOnly={locked} run={screen === "dsa" && !track ? { problemId: choice.problemId } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
+                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
                                                 outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
                                         )}
                                     </div>

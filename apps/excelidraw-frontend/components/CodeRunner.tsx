@@ -5,6 +5,7 @@ import { MAX_RUN_INPUT_CHARS, MAX_RUN_OUTPUT_CHARS, SERVER_RUN_LANGUAGES, type R
 import { inputsOf } from "@/config/dsa-cases";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
 import type { Value } from "@/config/dsa-tests";
+import type { SaveResult } from "@/hooks/useDsaProgress";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import type { CodeFile } from "@/lib/code-files";
 import { InterviewApiError } from "@/lib/interviews-api";
@@ -14,11 +15,22 @@ import type { CaseResult, TestReport } from "@/lib/run/types";
 
 type Kind = "run" | "test";
 
+export interface RunSettings {
+    problemId: string | null;
+    /** Saves what Submit said. Leave out where nothing is kept. */
+    onSubmitted?: SaveResult;
+}
+
+/** Every test passed. */
+const isAccepted = ({ run, cases }: TestReport) => run.outcome !== "compile_error" && cases.length > 0 && cases.every((c) => c.state === "passed");
+
 /** The last run. It keeps the name and the problem it was started with, because both can change meanwhile. */
 interface Shown {
     kind: Kind;
     name: string;
     problemId: string | null;
+    /** Submit gave a result, but it is not in the list of solved problems. */
+    unsaved?: boolean;
     state:
         | { type: "busy"; text: string }
         | { type: "result"; result: RunResult }
@@ -72,7 +84,7 @@ const reason = (e: unknown) => e instanceof InterviewApiError || (e instanceof E
     : "The code could not be started. Check your connection and try again.";
 
 /** Everything about running code, for one person. The input and the last result stay while they look at another screen. */
-export function useCodeRunner(file: CodeFile | null, on: { problemId: string | null } | undefined) {
+export function useCodeRunner(file: CodeFile | null, on: RunSettings | undefined) {
     const api = useInterviewsApi();
     const [input, setInput] = useState("");
     /** Test cases that this person changed, by problem. */
@@ -104,6 +116,7 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
         const toRun = { language: file.language, name: file.name, code: file.text.toString() };
         const own = new AbortController();
         const report = (state: Shown["state"]) => setShown({ kind, name: toRun.name, problemId, state });
+        const save = on?.onSubmitted;
         setPart("result");
         if (!toRun.code.trim()) return report({ type: "failed", message: "This file is empty. Write some code first." });
 
@@ -130,6 +143,10 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
         if (current.current !== own) return;
         current.current = null;
         report(end);
+        if (kind !== "test" || end.type !== "report" || !save) return;
+        // After the result is on screen, so a slow or failed save cannot touch it
+        const saved = await save(problemId!, { solved: isAccepted(end.report), language: toRun.language });
+        if (!saved) setShown((now) => now && now.state === end ? { ...now, unsaved: true } : now);
     };
 
     // Without the buttons nobody could stop it
@@ -285,6 +302,7 @@ function Result({ shown }: { shown: Shown }) {
                     {shown.kind === "test" ? "All tests with" : "Run of"} <span className="font-mono [overflow-wrap:anywhere]">{name}</span>.{ended && " Only you see this result."}
                 </p>
             </header>
+            {shown.unsaved && <p role="status" className="text-marigold">This result could not be saved to your problems. Press Submit again to save it.</p>}
             {state.type === "failed" && <p className="text-warn">{state.message}</p>}
             {state.type === "result" && <RunOutput result={state.result} />}
             {state.type === "report" && <Report report={state.report} problemId={shown.problemId} />}

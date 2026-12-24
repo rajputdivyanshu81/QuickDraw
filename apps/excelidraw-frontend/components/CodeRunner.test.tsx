@@ -409,3 +409,39 @@ it("runCode sends the code, and an abort is not reported as a lost connection", 
     expect(send.mock.calls[2]![1].signal!.aborted).toBe(true);
     await expect(api.runCode(body, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
 });
+
+it("saves what Submit said, and nothing else", async () => {
+    await add("python", "a.py", "code");
+    const onSubmitted = vi.fn(async () => true);
+    await show({ run: { problemId: "two-sum", onSubmitted } });
+    const cases = pending<TestReport>(mocks.test);
+    const one = { args: [[1, 2], 3], expected: [0, 1] };
+    const passed = { state: "passed", case: one, value: [0, 1] }, wrong = { state: "wrong", case: one, value: [1, 1] };
+    const give = async (name: string, report: unknown) => { await press(name); await cases.at(-1)!.answer(report as TestReport); };
+
+    await give("Run", { run: result(), cases: [passed] });
+    expect(onSubmitted).not.toHaveBeenCalled();
+    await give("Submit", { run: result(), cases: [passed, wrong] });
+    await give("Submit", { run: result({ outcome: "compile_error" }), cases: [] });
+    await give("Submit", { run: result(), cases: [passed, passed] });
+    expect(onSubmitted.mock.calls).toEqual([false, false, true].map((solved) => ["two-sum", { solved, language: "python" }]));
+    expect(panel()!.textContent).not.toContain("could not be saved");
+
+    // The service was down, or they stopped it: that says nothing about the answer
+    await press("Submit");
+    await cases.at(-1)!.fail(new Error("down"));
+    await press("Submit");
+    await press("Stop");
+    expect(onSubmitted).toHaveBeenCalledTimes(3);
+});
+
+it("a failed save leaves the result alone and says so", async () => {
+    await add("python", "a.py", "code");
+    await show({ run: { problemId: "two-sum", onSubmitted: async () => false } });
+    const cases = pending<TestReport>(mocks.test);
+    await press("Submit");
+    await cases[0]!.answer({ run: result(), cases: [{ state: "passed", case: { args: [[1, 2], 3], expected: [0, 1] }, value: [0, 1] }] } as TestReport);
+    expect(panel()!.textContent).toContain("Accepted: 1 of 1 tests passed");
+    expect(panel()!.textContent).toContain("could not be saved");
+    expect(button("Submit")!.disabled).toBe(false);
+});

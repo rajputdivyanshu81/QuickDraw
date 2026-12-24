@@ -22,7 +22,7 @@ import {
 import { addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
 import type { RunLanguage } from "@/lib/run/types";
-import { RunBar, RunPanel, useCodeRunner } from "./CodeRunner";
+import { RunBar, RunPanel, useCodeRunner, type RunSettings } from "./CodeRunner";
 
 const RUN_LANGUAGES = CODE_LANGUAGES.filter((l): l is RunLanguage => l !== "text");
 
@@ -48,7 +48,7 @@ interface CodeEditorProps {
     /** Class outlines for the diagram on the board, or "" when it has no classes. Leave out to hide the button. */
     outline?: (language: CodeLanguage) => string;
     /** Lets people run the open file and test it against this problem. Leave out to hide the buttons. */
-    run?: { problemId: string | null };
+    run?: RunSettings;
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
     /** Called with every file as one text when any of them changes, by anyone. */

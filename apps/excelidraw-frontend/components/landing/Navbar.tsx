@@ -34,6 +34,7 @@ export default function Navbar({ grade = "theme" }: { grade?: string }) {
                 </SignedOut>
                 <SignedIn>
                     <button type="button" onClick={() => { closeMenu(); setPracticeOpen(true); }}>Practice</button>
+                    <Link href="/problems" onClick={closeMenu}>DSA</Link>
                     <Link href="/boards" onClick={closeMenu}>My boards</Link>
                     <Link href="/interviews" onClick={closeMenu}>My interviews</Link>
                     <Link href="/settings" onClick={closeMenu}>AI settings</Link>

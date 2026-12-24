@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
 import { LLD_PROBLEMS } from "@/config/lld-problems";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
+import type { DsaStatus } from "@/lib/dsa-progress";
 import { PROBLEMS_OF, type Round } from "@/lib/room-screen";
 import { BriefPanel } from "./interview/BriefPanel";
 import { ProblemOptions } from "./ProblemOptions";
@@ -74,7 +75,7 @@ function Problem({ round, problemId }: { round: Round; problemId: string }) {
 }
 
 /** A problem this person picks for themselves. It is not saved, only kept in the address. */
-export function ProblemPanel({ round, problemId, onProblem, onNotes, canShare }: {
+export function ProblemPanel({ round, problemId, onProblem, onNotes, canShare, markOf }: {
     round: Round;
     /** null for a problem of their own. */
     problemId: string | null;
@@ -83,13 +84,15 @@ export function ProblemPanel({ round, problemId, onProblem, onNotes, canShare }:
     canShare: boolean;
     /** Opens the notes. */
     onNotes: () => void;
+    /** What this person solved, for the marks in the menu. */
+    markOf?: (problemId: string) => DsaStatus;
 }) {
     return (
         <div className="flex h-full flex-col">
             <div className="shrink-0 border-b border-rule px-4 py-2.5">
                 <select aria-label="Problem" value={problemId ?? ""} onChange={(e) => onProblem(e.target.value || null)} className="rm-field w-full">
                     <option value="">Our own problem</option>
-                    <ProblemOptions problems={PROBLEMS_OF[round]} />
+                    <ProblemOptions problems={PROBLEMS_OF[round]} markOf={markOf} />
                 </select>
                 <p className="mt-1.5 text-[13px] text-muted">Only you see this choice.{canShare && " To show others the same problem, send them the link from Share."}</p>
             </div>

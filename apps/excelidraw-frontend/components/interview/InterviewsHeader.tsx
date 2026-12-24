@@ -10,6 +10,7 @@ import "./interview.css";
 
 const PAGES = [
     { href: "/boards", name: "My boards" },
+    { href: "/problems", name: "DSA problems" },
     { href: "/interviews", name: "Interviews" },
     { href: "/interviews/schedule", name: "Schedule" },
     { href: "/interviews/practice", name: "Practice" },

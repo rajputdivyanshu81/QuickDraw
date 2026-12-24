@@ -8,6 +8,7 @@
     "./ai": "./src/ai.ts",
     "./board": "./src/board.ts",
     "./call": "./src/call.ts",
+    "./dsa": "./src/dsa.ts",
     "./run": "./src/run.ts"
   },
   "main": "index.js",

@@ -23,6 +23,7 @@ model User {
   reviews             InterviewReview[]
   interviewNotes      InterviewNote[]
   interviewQuestions  InterviewQuestion[]
+  dsaProgress         DsaProgress[]
 }
 
 model Payment {
@@ -57,6 +58,7 @@ model Room {
   interview Interview?
   codeDocument CodeDocument?
   calls        RoomCall[]
+  dsaProgress  DsaProgress[]
 
   @@index([adminId])
 }
@@ -190,6 +192,25 @@ model InterviewReview {
   user        User?        @relation(fields: [authorId], references: [id])
 
   @@index([interviewId])
+}
+
+/// What one person did with one of the built-in DSA problems. The browser reports it, so it proves nothing.
+model DsaProgress {
+  userId    String
+  problemId String
+  /// The last Submit. Empty when the problem was only opened.
+  triedAt   DateTime?
+  /// The first Submit that passed all tests
+  solvedAt  DateTime?
+  /// Of the last Submit
+  language  String?
+  /// Their own board for this problem. Deleting the board keeps the row.
+  roomId    Int?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room      Room?     @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@id([userId, problemId])
+  @@index([roomId])
 }
 
 /// Yjs state for all code files in a room.

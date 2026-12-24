@@ -33,6 +33,8 @@ On the **DSA** screen, choose one of the 150 problems and open **Code**. The fun
 - **Run** tries your code with the examples. To use your own test cases, change them in **Test cases and result**, one in each line.
 - **Submit** checks your code with all tests of the problem and says whether it is accepted. The tests check that the answers are right, not how fast the code is.
 
+**DSA problems** in the menu lists all of them, with a search and filters for topic, difficulty and what you solved. **Start** opens a board for the problem, and **Continue** brings you back to it. A problem is solved when **Submit** passes all tests. Later mistakes do not take the mark away, and deleting the board does not either. Only you see your marks. Nothing is marked in an interview room.
+
 With **Our own problem** there are no tests. Then Run starts the open file as a normal program, and you can give it some input.
 
 Only the open file runs, and only you see the result.
