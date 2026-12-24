@@ -124,17 +124,20 @@ importScripts("${PYODIDE_URL}pyodide.js");
     // away to stop the program, which then gets a KeyboardInterrupt.
     let stopFile = null, nextCheck = 0;
     const Request = self.XMLHttpRequest, now = performance.now.bind(performance);
+    const isThere = file => {
+        try {
+            const request = new Request();
+            request.open("GET", file, false);
+            request.send();
+            return true;
+        } catch {
+            return false;
+        }
+    };
     const shouldStop = () => {
         if (!stopFile || now() < nextCheck) return false;
         nextCheck = now() + ${STOP_CHECK_MS};
-        try {
-            const request = new Request();
-            request.open("GET", stopFile, false);
-            request.send();
-            return false;
-        } catch {
-            return true;
-        }
+        return !isThere(stopFile);
     };
     // Python reads the first item now and then while it runs, and sets it back to 0
     py.setInterruptBuffer({ get 0() { return shouldStop() ? 2 : 0; }, set 0(value) {} });
@@ -161,7 +164,8 @@ importScripts("${PYODIDE_URL}pyodide.js");
         });
         let outcome, errors, again = true;
         nextCheck = now() + ${STOP_CHECK_MS};
-        stopFile = data.stopFile;
+        // A browser that never lets us read it would stop every program. There, Stop replaces Python.
+        stopFile = isThere(data.stopFile) ? data.stopFile : null;
         try {
             // Called this way asyncio.run works, in browsers that can do it
             [outcome, errors] = (await run.callPromising(data.code, data.own, data.name)).toJs();
