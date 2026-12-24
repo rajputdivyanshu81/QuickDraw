@@ -37,7 +37,7 @@ export function totalChars(doc: Y.Doc): number {
 const STARTERS = new Set(CODE_LANGUAGES.map(l => CODE_LANGUAGE_INFO[l].starter));
 
 /** The file every room begins with, or another plain starter, as long as nobody has changed it. */
-export const isPlainStarter = (file: CodeFile) => STARTERS.has(file.text.toString());
+export const isPlainStarter = (file: CodeFile) => file.text.toString() === CODE_LANGUAGE_INFO[file.language].starter;
 
 /** Starter files nobody has changed are left out. */
 function writtenFiles(doc: Y.Doc) {

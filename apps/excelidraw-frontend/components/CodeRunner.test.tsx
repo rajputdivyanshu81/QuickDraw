@@ -5,7 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
-import { MAX_CODE_CHARS, MAX_CODE_FILES, type CodeLanguage } from "@repo/common/code";
+import { CODE_LANGUAGE_INFO, MAX_CODE_CHARS, MAX_CODE_FILES, type CodeLanguage } from "@repo/common/code";
 import { MAX_RUN_OUTPUT_CHARS, type RunResult } from "@repo/common/run";
 import { addFile, listFiles, setLanguage } from "@/lib/code-files";
 import type { CodeToRun, RunOptions } from "@/lib/run/runner";
@@ -514,6 +514,21 @@ it("an earlier answer replaces only the code in its own language, and undo bring
     expect(shownCode().state.doc.toString()).toBe("mine starter two-sum python");
     await undo();
     expect(texts()).toEqual(["old java", "starter two-sum python"]);
+});
+
+it.each([["empty", ""], ["the same as a plain file", CODE_LANGUAGE_INFO.java.starter]])("the editor stays when the code is %s, also after opening the page again", async (_, code) => {
+    await practise();
+    await act(async () => shownCode().dispatch({ changes: { from: 0, to: shownCode().state.doc.length, insert: code } }));
+    const stays = () => {
+        expect(shownCode().state.doc.toString()).toBe(code);
+        expect(languageMenu().value).toBe("java");
+        expect(files()).toEqual([["two-sum.java", "java", code]]);
+    };
+    await press("Run");
+    stays();
+    await act(async () => root.render(null));
+    await show(PRACTICE);
+    stays();
 });
 
 it("an earlier answer that does not fit changes nothing and says why", async () => {

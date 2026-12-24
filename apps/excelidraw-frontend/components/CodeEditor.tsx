@@ -179,8 +179,9 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
     }, [sync, socket]);
 
     const opened = files.find(file => file.id === activeId) ?? files[0] ?? null;
-    // In practice the plain file that a new document begins with goes away at once, so it is not shown
-    const active = run?.isPractice && opened && isPlainStarter(opened) ? null : opened;
+    // In practice the plain file that a new document begins with goes away at once, so it is not shown.
+    // A file that was opened stays, whatever is in it.
+    const active = run?.isPractice && opened && opened.id !== activeId && isPlainStarter(opened) ? null : opened;
     const tabsRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
         tabsRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
