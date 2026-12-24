@@ -139,7 +139,7 @@ it("keeps the problem in the address, one for each screen", async () => {
     });
     expect(window.location.search).toBe("?screen=dsa&problemId=two-sum");
     expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
-    expect(box.textContent).toContain("Run tests checks it");
+    expect(box.textContent).toContain("You only fill in what is asked for");
     await press("LLD");
     expect(window.location.search).toBe("?screen=lld&problemId=elevator");
 });
