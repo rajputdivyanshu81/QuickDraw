@@ -63,7 +63,7 @@ const MAX_AWARENESS_BYTES = 4 * 1024;
 const base64 = (maxBytes: number) =>
     z.string().superRefine((value, ctx) => {
         const maxLength = Math.ceil(maxBytes / 3) * 4;
-        const fail = (message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+        const fail = (message: string) => ctx.addIssue({ code: "custom", message });
         if (value.length > maxLength) return fail("too_large");
         const padding = value.indexOf("=");
         const valid = value.length > 0

@@ -154,6 +154,6 @@ export const ClueSchema = z.object({
     /** The count the caller sees now, so a double click uses only one. */
     current: z.number().int().min(0).max(1000)
 });
-export const CluesUsedSchema = z.record(z.number().int().min(0));
+export const CluesUsedSchema = z.record(z.string(), z.number().int().min(0));
 
 export const AiToggleSchema = z.object({ enabled: z.boolean() });

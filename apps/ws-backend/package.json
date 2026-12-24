@@ -23,7 +23,7 @@
     "lib0": "^0.2.117",
     "ws": "^8.18.0",
     "yjs": "^13.6.33",
-    "zod": "^3.24.1"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@repo/backend-common": "workspace:*",
