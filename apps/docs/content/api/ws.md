@@ -21,7 +21,7 @@ Every message is JSON text with a `type`. After connecting, join a room:
 { "type": "join_room", "roomId": "42" }
 ```
 
-The answer comes only if something is wrong: `room_denied` or `room_error`. You can send events for the room directly after `join_room`. They wait until the check is done.
+If you are new in the room, everyone in it gets `room_people` with the number of other people. If something is wrong, you get `room_denied` or `room_error`. You can send events for the room directly after `join_room`. They wait until the check is done.
 
 > [!NOTE]
 > The server checks every message with the schema `ClientMessageSchema` in `packages/common/src/types.ts`. It ignores messages that do not fit, and does not answer them.
@@ -40,6 +40,9 @@ All of them have a `roomId`. It is the number of the room or its name, and you g
 | `update_shape` | `shape` | Replaces the shape with the same `id` |
 | `delete_shape` | `shapeId` | Removes a shape |
 | `laser_pointer` | `x`, `y` | Position of the laser pointer |
+| `pointer` | `x`, `y` | Where your mouse is on the board. It is never saved. Send at most 20 in a second, and none while you are alone. |
+| `room_people` | | Asks how many other people are in the room |
+| `room_deleted` | | Send it after you deleted a board over HTTP. If the room is not in the database any more, the server closes it for everyone. Otherwise nothing happens. |
 | `group_message` | `message` | A text message in the chat, 1 to 10,000 characters |
 | `call_presence` | `inCall` | Says whether this tab is in the video call |
 
@@ -82,12 +85,14 @@ Send `code_sync` first. The answer has everything that you do not have yet.
 
 | Type | Fields | When |
 | --- | --- | --- |
-| `room_denied` | `reason`: `missing` or `denied` | The room does not exist, or you may not open it |
+| `room_denied` | `reason`: `missing`, `denied`, `finished` or `deleted` | The room does not exist, you may not open it, the interview is over for the candidate, or the owner deleted the board |
+| `room_people` | `others` | Someone came or went, or you asked. The number of other people in the room. Someone with two windows counts once. |
 | `room_error` | | The room could not be checked after three tries |
 | `chat` | `message` | Someone added a shape |
 | `update_shape` | `shape` | Someone changed a shape |
 | `delete_shape` | `shapeId` | Someone removed a shape |
 | `laser_pointer` | `userId`, `name`, `x`, `y` | Someone else moves the laser pointer |
+| `pointer` | `userId`, `name`, `x`, `y` | Someone else moves their mouse on the board |
 | `group_message` | `message`, `userId`, `name`, `id` | A text message |
 | `call_people` | `people` | Who is in the call has changed. Each person has `userId` and `name`. |
 | `interview_state` | `stage`, `stageEndsAt`, `startedAt`, `endedAt`, `pausedSeconds`, `aiEnabled`, `revealedHints`, `serverNow` | The interview has changed, or you asked |
@@ -96,7 +101,7 @@ Send `code_sync` first. The answer has everything that you do not have yet.
 | `code_awareness` | `update` | Someone moved their cursor |
 | `code_error` | `reason`: `invalid`, `too_large` or `unavailable` | Your code change was not taken |
 
-All events also have the `roomId`. You also get your own shapes and text messages back. You do not get your own laser pointer back.
+All events also have the `roomId`. You also get your own shapes and text messages back. You do not get your own laser pointer or pointer back.
 
 ## Good to know
 
@@ -104,4 +109,6 @@ All events also have the `roomId`. You also get your own shapes and text message
 - **Older shapes** are not sent over the WebSocket. Get them with [`GET /chats/:roomId`](/docs/api/http#rooms-and-boards).
 - **Time:** count down to `stageEndsAt` with `serverNow`, not with the clock of the browser.
 - **Lost connections:** the server does not remember what you missed. Join again, load the shapes, and send `code_sync` again. The app does this by itself, with a pause of up to 15 seconds between two tries.
-- **After an interview has finished,** drawing and code from the candidate are ignored.
+- **After an interview has finished,** drawing and code from the candidate are ignored. From 15 minutes after the finish, a candidate who joins gets `room_denied` with `finished`.
+- **Arrows** can have `fromId` and `toId`, the shapes at their ends, and a `label`. The saved points of a joined end are only where it was last. Each browser works out the real place, so moving a shape sends that shape only.
+- **Awake or not:** `GET /health` on the same address answers without a login. It wakes a server that sleeps.

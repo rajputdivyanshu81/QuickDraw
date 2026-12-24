@@ -37,7 +37,14 @@ These values are read when the site is built. Build again after you change one.
 | `PORT` | No | Port of the server. Without it: 3001 |
 | `STREAM_API_KEY`, `STREAM_API_SECRET` | For video calls | Keys from Stream. Without them, rooms work without calls. |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | For AI voice | Keys from LiveKit |
+| `BREVO_API_KEY` | For emails | Key from [Brevo](https://www.brevo.com) for invitations and reminders |
+| `EMAIL_FROM` | For emails | The address that sends the emails. It must be a confirmed sender in Brevo. |
+| `REMINDER_SECRET` | For reminders | A long random text. The [daily job](/docs/deployment#emails-and-reminders) on GitHub needs the same one. |
+| `SITE_URL` | For emails from your own copy | Address of your site, for the links in emails. Without it, they lead to the public QuickDraw site. |
+| `BREVO_API_URL` | No | Another address in place of Brevo, for tests |
 | `CODE_RUNNER_URL` | No | Where Java and C++ run. Empty: Compiler Explorer, then Wandbox. `off`: they cannot be run. Another address: a service that works like Wandbox. |
+
+Without `BREVO_API_KEY` or `EMAIL_FROM`, the app does not offer emails, and everything else works.
 
 ## WebSocket server
 
@@ -58,5 +65,16 @@ These values are read when the site is built. Build again after you change one.
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Yes | The same LiveKit project as the HTTP server |
 | `DEEPGRAM_API_KEY` | Yes | Turns speech into text, and text into speech |
 | `PORT` | No | Port of the health check. Without it: 8080, which the WebSocket server also uses on your computer. |
+
+## GitHub
+
+Only for the daily job that hands over reminders. Set them in the settings of the repository, under **Secrets and variables**, **Actions**.
+
+| Name | Kind | What it is for |
+| --- | --- | --- |
+| `BACKEND_URL` | Variable | Address of the HTTP server |
+| `REMINDER_SECRET` | Secret | The same text as on the HTTP server |
+
+## AI keys
 
 There is no variable for an AI key. Each person [brings their own](/docs/ai).

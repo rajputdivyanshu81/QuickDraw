@@ -78,6 +78,7 @@ Open the site, sign up, and make a room.
 Drawing, notes, chat and interviews work without any other key. So does running code: the browser downloads Python from the internet, and Java and C++ go to public services.
 
 - **Video calls** need `STREAM_API_KEY` and `STREAM_API_SECRET` in `apps/http-backend/.env`. Without them, the app says that calls are not set up.
+- **Emails** need `BREVO_API_KEY` and `EMAIL_FROM` in `apps/http-backend/.env`. Set `SITE_URL` to `http://localhost:3000`, so that the links in emails lead to your computer. Without a key, nothing about email is shown.
 - **The AI interviewer with voice** is an app of its own. It needs LiveKit and Deepgram keys. Put the same LiveKit keys in `apps/http-backend/.env`, then:
 
   ```bash
@@ -106,5 +107,6 @@ pnpm test
 | "QuickDraw is starting up. Try again in a moment." | The HTTP server cannot reach the database. Check that Docker runs, and check `DATABASE_URL`. |
 | The answer is always 403 | The site and the backends use keys of two different Clerk applications. |
 | "Can't reach the drawing server" | Start `ws-backend`, and check `NEXT_PUBLIC_WS_URL`. |
+| Errors about a missing table or column after an update | Run [Create the tables](#create-the-tables) again. An update can bring new migrations. |
 | A port is in use | Stop the other program. For the backends you can also set `PORT`. |
 | Every page crashes after a build on Windows | Run the build from a path with a capital drive letter, such as `C:\QuickDraw`. |
