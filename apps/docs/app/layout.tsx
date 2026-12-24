@@ -1,42 +1,42 @@
-import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Archivo, Martian_Mono, Shantell_Sans } from "next/font/google";
+import { ThemeProvider } from "next-themes";
+import { SearchProvider } from "@/components/Search";
+import { SITE_URL } from "@/lib/links";
 import "./globals.css";
-import Navbar from "@/components/Navbar";
-import Sidebar from "@/components/Sidebar";
+import "./site.css";
 
-const inter = Inter({ subsets: ["latin"] });
+const archivo = Archivo({ variable: "--font-archivo", subsets: ["latin"], axes: ["wdth"] });
+const martian = Martian_Mono({ variable: "--font-martian", subsets: ["latin"] });
+const shantell = Shantell_Sans({ variable: "--font-shantell", subsets: ["latin"] });
+
+const TITLE = "QuickDraw docs";
+const DESCRIPTION = "How to use QuickDraw: the shared whiteboard, video calls, interviews and practice. How to run it yourself, with the API and the WebSocket events.";
 
 export const metadata: Metadata = {
-  title: "QuickDraw Documentation",
-  description: "Official documentation for the QuickDraw collaborative whiteboarding app.",
+    metadataBase: new URL(SITE_URL),
+    title: { default: TITLE, template: "%s | QuickDraw docs" },
+    description: DESCRIPTION,
+    openGraph: {
+        type: "website", siteName: TITLE, title: TITLE, description: DESCRIPTION,
+        images: [{ url: "/images/landing.png", width: 2160, height: 1215, alt: "The QuickDraw home page" }],
+    },
+    twitter: { card: "summary_large_image", creator: "@DivyanshuRaj81" },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
-  return (
-    <html lang="en" className="scroll-smooth" suppressHydrationWarning>
-      <body className={`${inter.className} antialiased bg-white selection:bg-purple-100 selection:text-purple-900`}>
-        {/* Decorative Background Elements */}
-        <div className="fixed inset-0 pointer-events-none overflow-hidden z-[-1]">
-          <div className="wf-grid opacity-[0.03]" />
-          <div className="absolute top-[-10%] right-[-10%] w-[40%] h-[40%] bg-purple-100/30 rounded-full blur-[120px] animate-pulse" />
-          <div className="absolute bottom-[-10%] left-[-10%] w-[30%] h-[30%] bg-blue-100/20 rounded-full blur-[100px] animate-pulse" style={{ animationDelay: '2s' }} />
-        </div>
+export const viewport: Viewport = {
+    themeColor: [{ media: "(prefers-color-scheme: dark)", color: "#0e2a2f" }, { color: "#0e2a2f" }],
+};
 
-        <Navbar />
-        
-        <div className="flex pt-[110px] max-w-7xl mx-auto px-6 lg:px-12 relative z-10 min-h-screen">
-          <Sidebar />
-          <main className="flex-1 lg:ml-72 py-12 min-h-screen">
-            <div className="animate-fade-in">
-              {children}
-            </div>
-          </main>
-        </div>
-      </body>
-    </html>
-  );
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+    return (
+        <html lang="en" suppressHydrationWarning>
+            <body className={`${archivo.variable} ${martian.variable} ${shantell.variable} antialiased`}>
+                {/* The same start as on the main site */}
+                <ThemeProvider attribute="data-theme" defaultTheme="dark" enableSystem={false} enableColorScheme={false}>
+                    <SearchProvider>{children}</SearchProvider>
+                </ThemeProvider>
+            </body>
+        </html>
+    );
 }

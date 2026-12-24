@@ -1,0 +1,206 @@
+/*
+ * What the home page and the articles share. Copied from landing.css of the main site, where the palette,
+ * the 3D stage and the exhibits are adapted from CodeSync by Akarsh Kushwaha (MIT).
+ * See THIRD_PARTY_NOTICES.md.
+ */
+/* The home page is darker than the pages people read. */
+html:not([data-theme="light"]) .qd[data-grade="theme"], html:not([data-theme="light"]) .qd [data-grade="theme"] {
+  --board: #07181c;
+  --board-raised: #14383e;
+  --line: #548484;
+}
+/* Colour grades. The page floods from one to the next as the camera moves through the system. */
+.qd [data-grade="red"] {
+  --board: #f0492e; --board-raised: #e23c22; --line: #08191c; --paper: #08191c; --muted: #08191c;
+  --vermilion: #08191c; --on-accent: #f1f4ea; --marigold: #08191c; --warn: #08191c;
+}
+.qd [data-grade="amber"] {
+  --board: #f2b134; --board-raised: #e6a220; --line: #0a2227; --paper: #0a2227; --muted: #0a2227;
+  --vermilion: #0a2227; --on-accent: #f1f4ea; --marigold: #0a2227; --warn: #0a2227;
+}
+.qd [data-grade="teal"] {
+  --board: #085c62; --board-raised: #0b6c72; --line: #96c8c2; --paper: #f1f4ea; --muted: #f1f4ea;
+  --vermilion: #f2b134; --on-accent: #0a2227; --marigold: #f2b134; --warn: #f1f4ea;
+}
+.qd [data-grade="night"] {
+  color-scheme: dark;
+  --board: #07181c; --board-raised: #14383e; --line: #34585c; --paper: #f1f4ea; --muted: #9db5b1;
+  --vermilion: #f0492e; --on-accent: #08191c; --marigold: #f2b134;
+}
+.qd [data-grade] { color: var(--paper); }
+
+body {
+  --hand: var(--font-shantell), "Comic Sans MS", cursive;
+  --mono: var(--font-martian), ui-monospace, monospace;
+  --gutter: clamp(16px, 2.4vw, 32px);
+  --nav: 64px;
+}
+.qd {
+  background: var(--board);
+  color: var(--paper);
+  line-height: 1.5;
+  min-height: 100vh;
+}
+.qd h1, .qd h2, .qd h3 { line-height: 1.08; text-wrap: balance; }
+.qd h1, .qd h2 { font-stretch: 122%; font-weight: 680; letter-spacing: -.03em; }
+.qd h2 { font-size: clamp(30px, 4.2vw, 64px); }
+.qd p { text-wrap: pretty; }
+/* :where() keeps these weaker than any class, so the order the stylesheets load in does not matter. */
+:where(.qd) a { color: inherit; text-underline-offset: 4px; }
+:where(.qd) button { font: inherit; color: inherit; cursor: pointer; }
+.qd button:disabled { cursor: not-allowed; opacity: .55; }
+.qd :focus-visible { outline: 3px solid var(--marigold); outline-offset: 2px; }
+
+.skip { position: absolute; left: 8px; top: -80px; z-index: 60; padding: 12px 18px; background: var(--paper); color: var(--board); font-weight: 700; }
+.skip:focus { top: 8px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Ink */
+.qd-ink {
+  fill: none; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 1; stroke-dashoffset: 1;
+  animation: qd-draw .7s ease-out forwards;
+}
+.qd-ink-teal { stroke: var(--ink-teal); }
+.qd-ink-red { stroke: var(--ink-red); }
+.qd-ink-paper { stroke: var(--muted); }
+.qd-note { font-family: var(--hand); font-weight: 600; opacity: 0; animation: qd-show .3s forwards; }
+.qd-note-teal { fill: var(--ink-teal); }
+.qd-note-red { fill: var(--ink-red); }
+.qd-note-paper { fill: var(--paper); }
+/* Waits until it is on screen. See InkOnView. */
+[data-ink]:not([data-play]) :is(.qd-ink, .qd-note) { animation-play-state: paused; }
+@keyframes qd-draw { to { stroke-dashoffset: 0; } }
+@keyframes qd-show { to { opacity: 1; } }
+
+/* Buttons */
+.qd .qd-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 52px; padding: 0 26px; border: 0;
+  background: var(--vermilion); color: var(--on-accent);
+  font-weight: 700; text-decoration: none; white-space: nowrap; transition: background-color .15s, color .15s;
+}
+.qd .qd-btn:hover:not(:disabled) { background: var(--paper); color: var(--board); }
+.qd .qd-btn-small { min-height: 42px; padding: 0 18px; font-size: 15px; }
+.qd .qd-btn-quiet { background: transparent; color: var(--paper); border: 1px solid var(--line); }
+.qd-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; background: none; border: 0; }
+
+/* Nav */
+.qd-nav {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: space-between; gap: 24px;
+  height: var(--nav); padding: 0 var(--gutter);
+  background: var(--board); border-bottom: 1px solid var(--line);
+  transition: background-color .2s, color .2s, border-color .2s;
+}
+.qd-logo { display: inline-flex; align-items: center; gap: 8px; font-stretch: 122%; font-weight: 700; font-size: 19px; letter-spacing: -.02em; text-decoration: none; }
+/* Handwritten beside the name, as someone would note it on the board */
+.qd-logo span { margin: 0 0 0 1px; color: var(--ink-red); font-family: var(--hand); font-size: 20px; font-stretch: normal; font-weight: 600; letter-spacing: 0; transform: rotate(-5deg) translateY(1px); }
+[data-grade]:is([data-grade="red"], [data-grade="amber"], [data-grade="teal"]) .qd-logo span { color: inherit; }
+.qd-nav > nav { display: flex; gap: clamp(14px, 2vw, 28px); font-size: 15px; font-weight: 500; white-space: nowrap; }
+.qd-nav > nav a { padding: 8px 0; text-decoration: none; color: var(--paper); }
+.qd-nav > nav a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.qd-nav > nav a[aria-current] { padding-bottom: 5px; border-bottom: 3px solid var(--vermilion); font-weight: 650; }
+.qd-nav-actions { display: flex; align-items: center; gap: 12px; }
+.qd-nav .qd-menu-btn { display: none; }
+.qd-search-btn { display: flex; align-items: center; gap: 10px; width: 210px; height: 42px; padding: 0 8px 0 12px; border: 1px solid var(--line); background: none; font-size: 15px; font-weight: 500; text-align: left; transition: background-color .15s, color .15s; }
+.qd-search-btn span { flex: 1; }
+.qd-search-btn kbd { padding: 2px 6px; border: 1px solid var(--line); font: 500 11px/16px var(--mono); }
+.qd-search-btn:hover { background: var(--paper); color: var(--board); }
+
+/* The list of all pages under the bar, on phones and tablets */
+.qd-menu { position: fixed; inset: calc(var(--nav) + 1px) 0 0; z-index: 39; overflow-y: auto; overscroll-behavior: contain; padding: 18px var(--gutter) 40px; background: var(--board); color: var(--paper); }
+.qd-menu > .qd-btn { width: 100%; margin-bottom: 22px; }
+
+/* The pages, in groups: beside an article, or in the menu above */
+.pages > div + div { margin-top: 26px; }
+.pages p { margin-bottom: 6px; font-size: 14px; font-weight: 700; font-stretch: 112%; }
+.pages a { position: relative; display: block; padding: 5px 10px 5px 0; color: var(--muted); font-size: 15px; line-height: 1.35; text-decoration: none; transition: color .12s, background-color .12s, padding .12s; }
+.pages a:hover { padding-left: 10px; background: var(--paper); color: var(--board); }
+.pages a[aria-current] { padding-left: 26px; color: var(--paper); font-weight: 650; }
+.pages a[aria-current]:hover { color: var(--board); }
+.pages a svg { position: absolute; left: 0; top: 7px; width: 20px; height: 14px; }
+
+/* Closing and footer */
+.qd > footer { position: relative; z-index: 1; }
+.qd-closing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 28px; padding: clamp(40px, 5vw, 64px) var(--gutter); background: var(--board); }
+.qd-closing > div { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; font-weight: 600; }
+.qd-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; padding: 28px var(--gutter); background: var(--board); color: var(--muted); font-size: 15px; }
+.qd-footer .qd-logo { color: var(--paper); }
+.qd-footer nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.qd-footer nav a { text-decoration: none; }
+.qd-footer nav a:hover { color: var(--paper); text-decoration: underline; }
+.is-calm .qd-footer { border-top: 1px solid var(--line); }
+
+/* Search */
+.qd-modal { width: min(720px, calc(100vw - 32px)); max-height: min(680px, calc(100dvh - 32px)); margin: 12dvh auto auto; padding: 0; background: var(--board); color: var(--paper); border: 1px solid var(--line); box-shadow: 10px 10px 0 var(--slab); overflow: hidden; }
+.qd-modal[open] { display: flex; flex-direction: column; }
+.qd-modal::backdrop { background: rgb(4 14 17 / .8); }
+.qd-modal form { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 0 8px 0 18px; border-bottom: 1px solid var(--line); }
+.qd-modal input { flex: 1; min-width: 0; height: 62px; background: none; border: 0; color: inherit; font: 500 19px var(--font-archivo), sans-serif; outline: none; }
+.qd-modal input::-webkit-search-cancel-button { display: none; }
+.qd-modal form:focus-within { box-shadow: inset 0 -3px 0 var(--vermilion); }
+.qd-modal > p { padding: 12px 18px; color: var(--muted); font-size: 14px; }
+.qd-modal ul { overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--rule); }
+.qd-modal li + li { border-top: 1px solid var(--rule); }
+.qd-modal li a { display: block; padding: 12px 18px; text-decoration: none; }
+.qd-modal li a:is(:hover, :focus) { background: var(--paper); color: var(--board); }
+.qd-modal li a:focus-visible { outline-offset: -3px; }
+.qd-modal li small { display: block; color: var(--muted); font-size: 13px; }
+.qd-modal li strong { display: block; font-size: 17px; font-weight: 680; }
+.qd-modal li span { display: block; margin-top: 2px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.qd-modal li a:is(:hover, :focus) small { color: inherit; }
+.qd-modal mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--vermilion); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+/* The start of an article, and of the page for a wrong address */
+.docs-group { margin-bottom: 6px; color: var(--marigold); font-size: 18px; font-weight: 600; }
+.qd :is(.docs-page, .docs-lost) h1 { font-size: clamp(34px, 5vw, 56px); font-weight: 800; letter-spacing: -.02em; }
+.docs-stroke { display: block; margin-top: 6px; overflow: visible; }
+.docs-lead { margin-top: 16px; color: var(--muted); font-size: clamp(18px, 1.6vw, 21px); font-weight: 500; line-height: 1.45; }
+
+/* A page that does not exist */
+.docs-lost { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 40px clamp(32px, 6vw, 96px); align-items: center; max-width: 1200px; min-height: calc(100svh - var(--nav) - 100px); margin: 0 auto; padding: 56px var(--gutter); }
+.docs-lost-do { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0; }
+.docs-lost li { border-top: 1px solid var(--rule); }
+.docs-lost li a { display: block; padding: 11px 0; font-weight: 600; text-decoration: none; transition: background-color .12s, color .12s, padding .12s; }
+.docs-lost li a:hover { padding-left: 12px; background: var(--paper); color: var(--board); }
+
+.qd-ticks {
+  height: 20px;
+  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to right, var(--line) 1px, transparent 1px);
+  background-size: 50px 100%, 10px 50%; background-repeat: repeat-x;
+}
+.qd-ticks-up { background-position: left bottom; border-bottom: 1px solid var(--line); transform-origin: left; }
+@keyframes qd-rule { from { transform: scaleX(0); } }
+
+@media (max-width: 1100px) {
+  .qd-nav > nav, .qd-nav .qd-open { display: none; }
+  .qd-nav .qd-menu-btn { display: inline-flex; margin-right: -10px; }
+}
+@media (max-width: 760px) {
+  .docs-lost { grid-template-columns: 1fr; padding-block: 36px; }
+  .docs-lost > svg { display: none; }
+}
+@media (max-width: 639px) {
+  .qd-nav { gap: 6px; }
+  .qd-nav-actions { gap: 0; }
+  .qd-search-btn { width: 44px; height: 44px; justify-content: center; padding: 0; border: 0; }
+  .qd-search-btn :is(span, kbd) { display: none; }
+  .qd-modal { margin-top: 16px; box-shadow: 5px 5px 0 var(--slab); }
+  .qd-modal input { font-size: 17px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .qd-ticks-up[data-play] { animation: qd-rule .7s cubic-bezier(.2, .7, .1, 1) backwards; }
+  .qd-ticks-up:not([data-play]) { transform: scaleX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qd-ink { animation: none; stroke-dashoffset: 0; }
+  .qd-note { animation: none; opacity: 1; }
+  .qd *, .qd *::before, .qd *::after { transition: none !important; }
+}
+/* Without scripts nothing tells the page that a drawing is on screen. */
+@media (scripting: none) {
+  .qd-ink { animation: none; stroke-dashoffset: 0; }
+  .qd-note { animation: none; opacity: 1; }
+  .qd-ticks-up:not([data-play]) { transform: none; }
+}
