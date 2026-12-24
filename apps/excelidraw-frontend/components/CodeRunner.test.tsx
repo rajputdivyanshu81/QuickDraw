@@ -447,6 +447,8 @@ it("a failed save leaves the result alone and says so", async () => {
     expect(button("Submit")!.disabled).toBe(false);
 });
 
+/** Files made in the same millisecond have no fixed order. */
+const texts = () => files().map((f) => f[2]!).sort();
 const PRACTICE = { run: { problemId: "two-sum", isPractice: true } };
 const languageMenu = () => box.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
 const chooseLanguage = (language: CodeLanguage) => act(async () => {
@@ -467,10 +469,10 @@ it("practice has one file for each language, and remembers the language", async 
 
     await act(async () => listFiles(mocks.doc)[0]!.text.insert(0, "mine "));
     await chooseLanguage("python");
-    expect(files().map((f) => f[2])).toEqual(["mine starter two-sum java", "starter two-sum python"]);
-    await act(async () => listFiles(mocks.doc)[1]!.text.insert(0, "also mine "));
+    expect(texts()).toEqual(["mine starter two-sum java", "starter two-sum python"]);
+    await act(async () => listFiles(mocks.doc).find((f) => f.language === "python")!.text.insert(0, "also mine "));
     await chooseLanguage("java");
-    expect(files().map((f) => f[2])).toEqual(["mine starter two-sum java", "also mine starter two-sum python"]);
+    expect(texts()).toEqual(["also mine starter two-sum python", "mine starter two-sum java"]);
 
     await chooseLanguage("python");
     await act(async () => root.render(null));
@@ -499,7 +501,7 @@ it("practice never opens the code of another problem from an older board", async
     expect(open()).toBe("starter two-sum python");
     await chooseLanguage("java");
     expect(open()).toBe("sum");
-    expect(files().map((f) => f[2])).toEqual(expect.arrayContaining(["coins", "sum", "three"]));
+    expect(texts()).toEqual(expect.arrayContaining(["coins", "sum", "three"]));
 });
 
 it("Start again asks first, then every language is fresh", async () => {
@@ -509,7 +511,7 @@ it("Start again asks first, then every language is fresh", async () => {
     await show(PRACTICE);
     const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     await press("Start again");
-    expect(files().map((f) => f[2])).toEqual(["old", "old too"]);
+    expect(texts()).toEqual(["old", "old too"]);
     await press("Start again");
     expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
     expect(ask).toHaveBeenCalledTimes(2);
