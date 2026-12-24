@@ -16,6 +16,17 @@ function attachedConnectors(shapes: Shape[], ids: Set<string>): Shape[] {
     return shapes.filter(s => s.type === "connector" && !ids.has(s.id) && (ids.has(s.fromId) || ids.has(s.toId)));
 }
 
+/** Arrows joined to any of these shapes, as changes that leave them loose where they are now. */
+function loosened(shapes: Shape[], ids: Set<string>): Edit {
+    return shapes.flatMap(s => {
+        if (s.type !== "arrow" || ids.has(s.id)) return [];
+        const after = cloneShape(s);
+        if (ids.has(after.fromId ?? "")) delete after.fromId;
+        if (ids.has(after.toId ?? "")) delete after.toId;
+        return after.fromId === s.fromId && after.toId === s.toId ? [] : [{ before: cloneShape(s), after }];
+    });
+}
+
 /** The fields of `after` that differ, so saving does not undo what someone else changed meanwhile. */
 export function changedFields<T extends object>(before: object, after: T): Partial<T> {
     const old = before as Record<string, unknown>;
@@ -29,14 +40,21 @@ export function mergeWhileDragging(ours: Shape, theirs: Shape): Shape {
     if (ours.type === "class" && theirs.type === "class") return { ...theirs, x: ours.x, y: ours.y, width: ours.width };
     if (ours.type === "sequence" && theirs.type === "sequence") return { ...theirs, x: ours.x, y: ours.y };
     if (ours.type === "icon" && theirs.type === "icon") return { ...theirs, x: ours.x, y: ours.y, size: ours.size };
+    if (ours.type === "arrow" && theirs.type === "arrow") {
+        const { startX, startY, endX, endY, fromId, toId } = ours;
+        return { ...theirs, startX, startY, endX, endY, fromId, toId };
+    }
     return ours;
 }
 
-/** Deletes shapes together with the connectors attached to them. Connectors go first. */
+/** Deletes shapes together with the connectors attached to them. Connectors go first. Arrows stay, but are loose. */
 export function deletionOf(shapes: Shape[], ids: string[]): Edit {
     const wanted = new Set(ids);
     const doomed = shapes.filter(s => wanted.has(s.id));
-    return [...attachedConnectors(shapes, wanted), ...doomed].map(before => ({ before: cloneShape(before) }));
+    return [
+        ...loosened(shapes, wanted),
+        ...[...attachedConnectors(shapes, wanted), ...doomed].map(before => ({ before: cloneShape(before) }))
+    ];
 }
 
 /** Applies an edit to `shapes` in place and returns what to tell the room. */
@@ -66,12 +84,18 @@ export function applyEdit(shapes: Shape[], edit: Edit): OutgoingMessage[] {
 const reverse = (edit: Edit): Edit => edit.map(({ before, after }) => ({ before: after, after: before })).reverse();
 
 /**
- * Adds connectors that were attached to a box since the edit was made, so undoing
- * "add box" takes them away too and redo brings them back.
+ * Adds what was attached to a box since the edit was made, so undoing "add box" takes its
+ * connectors away too and makes its arrows loose, and redo brings that back.
  */
 function withAttached(shapes: Shape[], edit: Edit): Edit {
     const removed = new Set(edit.filter(c => !c.after && c.before).map(c => c.before!.id));
-    return [...attachedConnectors(shapes, removed).map(before => ({ before: cloneShape(before) })), ...edit];
+    if (removed.size === 0) return edit;
+    return [
+        ...loosened(shapes, removed),
+        ...attachedConnectors(shapes, removed).map(before => ({ before: cloneShape(before) })),
+        // Not the arrows that were loosened when this was first done, because they can be elsewhere by now
+        ...edit.filter(({ before, after }) => !(before && after?.type === "arrow"))
+    ];
 }
 
 export class History {
@@ -127,15 +151,19 @@ export function mergeSaved(local: Shape[], saved: Shape[], recent: Set<string>):
     return [...merged, ...local.filter(s => recent.has(s.id) && !known.has(s.id))];
 }
 
-/** What to put on the clipboard: the chosen shapes, plus connectors whose two boxes are both chosen. */
+/** What to put on the clipboard: the chosen shapes, plus connectors and arrows between two of them. */
 export function copyShapes(shapes: Shape[], ids: string[]): Shape[] {
     const chosen = new Set(ids);
+    const between = ({ fromId = "", toId = "" }: { fromId?: string; toId?: string }) => chosen.has(fromId) && chosen.has(toId);
     return shapes
-        .filter(s => s.type === "connector" ? chosen.has(s.fromId) && chosen.has(s.toId) : chosen.has(s.id))
+        .filter(s => s.type === "connector" ? between(s) : chosen.has(s.id) || (s.type === "arrow" && between(s)))
         .map(cloneShape);
 }
 
-/** Fresh copies with new ids. Connectors are re-pointed at the pasted boxes, or dropped if a box was not copied. */
+/**
+ * Fresh copies with new ids. Connectors and arrows are re-pointed at the pasted boxes. If a box was
+ * not copied, its connectors are dropped, and its arrows are loose at that end.
+ */
 export function pasteShapes(copied: Shape[], offset = 20): Shape[] {
     const newIds = new Map(copied.map(s => [s.id, newShapeId()]));
     const pasted: Shape[] = [];
@@ -148,6 +176,9 @@ export function pasteShapes(copied: Shape[], offset = 20): Shape[] {
             if (!fromId || !toId) continue;
             shape.fromId = fromId;
             shape.toId = toId;
+        } else if (shape.type === "arrow") {
+            shape.fromId = newIds.get(shape.fromId ?? "");
+            shape.toId = newIds.get(shape.toId ?? "");
         }
         moveShape(shape, offset, offset);
         pasted.push(shape);

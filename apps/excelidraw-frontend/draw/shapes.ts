@@ -1,4 +1,5 @@
 import type { ClassShape, ConnectorShape } from "./uml";
+import { MAX_ARROW_LABEL, type ArrowShape } from "./arrow";
 import { ICON_PATH, MAX_ICON_LABEL, MAX_ICON_PATH, MAX_ICON_SIZE, MIN_ICON_SIZE, type IconShape } from "./icon";
 import { MAX_SEQUENCE_CHARS, MAX_SEQUENCE_TITLE, type SequenceShape } from "./sequence";
 import { CLASS_KINDS, DEFAULT_CLASS_WIDTH, MAX_LABEL_LENGTH, MAX_LINE_LENGTH, MAX_MEMBERS, MAX_NAME_LENGTH, RELATIONS, clampClassWidth } from "./uml";
@@ -32,28 +33,24 @@ export type Shape = ({
     endX: number;
     endY: number;
 } | {
-    type: "arrow";
-    startX: number;
-    startY: number;
-    endX: number;
-    endY: number;
-} | {
     type: "image";
     data: string;
     x: number;
     y: number;
     width: number;
     height: number;
-} | ClassShape | ConnectorShape | SequenceShape | IconShape) & { id: string; color?: string };
+} | ArrowShape | ClassShape | ConnectorShape | SequenceShape | IconShape) & { id: string; color?: string };
 
-/** The server only accepts ids matching ^[A-Za-z0-9-]{1,64}$. */
+/** The server only accepts these. */
+const SHAPE_ID = /^[A-Za-z0-9-]{1,64}$/;
+
 export function newShapeId(): string {
     return Math.random().toString(36).substring(2, 11).padEnd(9, "0");
 }
 
 export const cloneShape = <T extends Shape>(shape: T): T => JSON.parse(JSON.stringify(shape));
 
-/** Moves a shape in place. Connectors have no position of their own, so they stay as they are. */
+/** Moves a shape in place. Connectors have no position of their own, so they stay as they are. Joined ends of arrows go back when they are aimed. */
 export function moveShape(shape: Shape, dx: number, dy: number): void {
     switch (shape.type) {
         case "circle":
@@ -119,6 +116,14 @@ export function parseShape(raw: unknown, fallbackId?: string): Shape | null {
         case "circle":
             if ((shape.radius as number) < 0) return null;
             break;
+        case "arrow": {
+            // Dropped one by one, because an arrow can do without them
+            for (const end of ["fromId", "toId"]) if (typeof shape[end] !== "string" || !SHAPE_ID.test(shape[end])) delete result[end];
+            const words = typeof shape.label === "string" ? shape.label.trim().slice(0, MAX_ARROW_LABEL) : "";
+            if (words) result.label = words;
+            else delete result.label;
+            break;
+        }
         case "text":
             if (typeof shape.text !== "string") return null;
             break;

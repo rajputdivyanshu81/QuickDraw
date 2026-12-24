@@ -18,8 +18,8 @@ interface Message {
     failed?: boolean;
 }
 
-/** Answers questions with the person's own AI key. */
-export function AssistantPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+/** Answers questions with the person's own AI key. `board` is what is on the board as text, and goes along with each question. */
+export function AssistantPanel({ isOpen, board, onClose }: { isOpen: boolean; board: string; onClose: () => void }) {
     const api = useInterviewsApi();
     const { active: ai } = useAiSettings();
     const [messages, setMessages] = useState<Message[]>([]);
@@ -42,7 +42,7 @@ export function AssistantPanel({ isOpen, onClose }: { isOpen: boolean; onClose: 
         setDraft("");
         setLoading(true);
         try {
-            const { content } = await api.askAssistant(conversation, ai);
+            const { content } = await api.askAssistant(conversation, ai, board);
             setMessages((all) => [...all, { role: "assistant", content }]);
         } catch (error) {
             setMessages((all) => [...all, { role: "assistant", content: errorMessage(error), failed: true }]);
@@ -60,7 +60,7 @@ export function AssistantPanel({ isOpen, onClose }: { isOpen: boolean; onClose: 
     return (
         <SidePanel title="Assistant" open={isOpen} onClose={onClose}>
             <div ref={list} role="log" aria-label="Conversation" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-                {messages.length === 0 && <p className="text-[15px] text-muted">Ask about a design, a tradeoff or how to use the board. It cannot see your drawing.</p>}
+                {messages.length === 0 && <p className="text-[15px] text-muted">Ask about a design, a tradeoff or how to use the board. It can read class diagrams, sequence diagrams and arrows that join two shapes. It cannot see other drawings.</p>}
                 {messages.map((msg, i) => msg.role === "user" ? (
                     <p key={i} className="rm-said rm-said-mine w-fit">{msg.content}</p>
                 ) : (
@@ -79,6 +79,7 @@ export function AssistantPanel({ isOpen, onClose }: { isOpen: boolean; onClose: 
                 <p className="text-[13px] text-muted">
                     {ai ? `Uses your ${AI_PROVIDERS[ai.provider].label} key. ` : "The assistant uses your own AI key. "}
                     <a href="/settings" target="_blank" className="rm-link">{ai ? "Change" : "Add your AI key"}</a>
+                    {ai && board && <span className="block">Your question is sent with the diagrams and joined arrows on this board.</span>}
                 </p>
                 <div className="flex gap-2">
                     <input ref={field} aria-label="Question" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Ask anything..." disabled={loading || !ai} className="rm-field flex-1" />

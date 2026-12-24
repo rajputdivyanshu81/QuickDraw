@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { InterviewNoteSchema, ScoresSchema, AcceptInviteSchema } from "../../../packages/common/src/interview";
+import { MAX_BOARD_CHARS } from "@repo/common/ai";
 import { InterviewApiError, MAX_CODE_CHARS, MAX_DIAGRAM_CHARS, createInterviewsApi } from "./interviews-api";
 import { MAX_NOTE_LENGTH } from "./notes-autosave";
 import { RUBRIC } from "./rubric";
@@ -63,6 +64,16 @@ describe("requests", () => {
         expect(body.code).toHaveLength(MAX_CODE_CHARS);
         expect(body.ai).toEqual(ai);
         expect(send.mock.calls[0]![0]).toBe("http://api/interviews/7/review");
+    });
+
+    it("sends the assistant what is on the board, but not more than it accepts, and nothing when it is empty", async () => {
+        const { api, send } = setup(reply(200), reply(200));
+        const ai = { provider: "groq", apiKey: "gsk_my-own-key", model: "m" } as const;
+        await api.askAssistant([{ role: "user", content: "Hi" }], ai, "b".repeat(MAX_BOARD_CHARS + 1));
+        await api.askAssistant([{ role: "user", content: "Hi" }], ai, "");
+        const [long, empty] = send.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+        expect(long.board).toHaveLength(MAX_BOARD_CHARS);
+        expect(empty).toEqual({ messages: [{ role: "user", content: "Hi" }], ai });
     });
 
     it("sends an AI key in the body, never in the URL, and does not repeat a refused one", async () => {

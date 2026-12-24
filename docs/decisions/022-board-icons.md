@@ -23,5 +23,5 @@ System design drawings are easier to read with icons for clients, servers, datab
 ## Consequences
 - Services that Simple Icons does not have, such as Amazon SNS or Azure Cosmos DB, use a general symbol with the name of the service. It is not the official logo.
 - An older copy of the site ignores icons, as it does with any shape type that it does not know.
-- Arrows do not stick to icons. Moving an icon does not move an arrow that was drawn to it.
+- Arrows did not stick to icons at first. They do since [ADR 023](023-joined-arrows.md).
 - In PowerPoint the icon is a picture and its label is text.

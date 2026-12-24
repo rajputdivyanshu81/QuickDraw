@@ -1,6 +1,6 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
-import type { AiSettings } from "@repo/common/ai";
+import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
 import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
 import type { RunCode, RunResult } from "@repo/common/run";
@@ -340,8 +340,9 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
 
         /** Fails with the reason if the key or model does not work. */
         checkAiKey: (ai: AiSettings) => call<{ ok: true }>("POST", "/ai/check", { ai }, AI_CHAT_TIMEOUT_MS),
-        askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings) =>
-            call<{ content: string }>("POST", "/ai-chat", { messages, ai }, AI_CHAT_TIMEOUT_MS),
+        /** `board` is what is on the board, as text. */
+        askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings, board = "") =>
+            call<{ content: string }>("POST", "/ai-chat", { messages, ai, ...(board && { board: board.slice(0, MAX_BOARD_CHARS) }) }, AI_CHAT_TIMEOUT_MS),
 
         /** Java and C++ only. Aborting the signal rejects with an AbortError. */
         runCode: (body: RunCode, signal?: AbortSignal) => call<RunResult>("POST", "/code/run", body, RUN_TIMEOUT_MS, signal),

@@ -165,8 +165,27 @@ function lineInBox(p: Point, d: Point, box: Box): [number, number] | null {
     return enter <= leave ? [enter, leave] : null;
 }
 
-/** Straight line between two boxes, edge to edge. Null when they overlap and there is no gap to draw in. */
-export function edgeToEdge(from: Box, to: Box, offset = 0): [Point, Point] | null {
+/** The same for the circle that fills the box. */
+function lineInCircle(p: Point, d: Point, box: Box): [number, number] | null {
+    const x = p.x - box.x - box.width / 2;
+    const y = p.y - box.y - box.height / 2;
+    const a = d.x * d.x + d.y * d.y;
+    const b = x * d.x + y * d.y;
+    const root = b * b - a * (x * x + y * y - (box.width / 2) ** 2);
+    return root < 0 ? null : [(-b - Math.sqrt(root)) / a, (-b + Math.sqrt(root)) / a];
+}
+
+/** What a line stops at. It aims at the middle of the box, and does not cross the label either. */
+export type Outline = Box & { round?: boolean; label?: Box };
+
+function lineInOutline(p: Point, d: Point, shape: Outline): [number, number] | null {
+    const main = shape.round ? lineInCircle(p, d, shape) : lineInBox(p, d, shape);
+    const label = main && shape.label && lineInBox(p, d, shape.label);
+    return label ? [Math.min(main[0], label[0]), Math.max(main[1], label[1])] : main;
+}
+
+/** Straight line between two shapes, edge to edge. Null when they overlap and there is no gap to draw in. */
+export function edgeToEdge(from: Outline, to: Outline, offset = 0): [Point, Point] | null {
     const a = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
     const b = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
     const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -178,8 +197,8 @@ export function edgeToEdge(from: Box, to: Box, offset = 0): [Point, Point] | nul
     const shift = Math.max(-limit, Math.min(limit, offset));
     const p = { x: a.x - (d.y / length) * shift, y: a.y + (d.x / length) * shift };
 
-    const inFrom = lineInBox(p, d, from);
-    const inTo = lineInBox(p, d, to);
+    const inFrom = lineInOutline(p, d, from);
+    const inTo = lineInOutline(p, d, to);
     if (!inFrom || !inTo || inFrom[1] >= inTo[0]) return null;
     const at = (t: number) => ({ x: p.x + d.x * t, y: p.y + d.y * t });
     return [at(inFrom[1]), at(inTo[0])];
@@ -283,6 +302,29 @@ function connectorPath(shape: ConnectorShape, points: Point[]): ConnectorPath {
 }
 
 /**
+ * Links between the same two shapes, spread out side by side. `offset` is how far each one moves
+ * to the side, and `index` is its place among them.
+ */
+export function sideBySide<T extends { id: string; fromId: string; toId: string }>(links: T[]): { link: T; index: number; offset: number }[] {
+    const pairs = new Map<string, T[]>();
+    for (const link of links) {
+        const key = [link.fromId, link.toId].sort().join("|");
+        const pair = pairs.get(key);
+        if (pair) pair.push(link);
+        else pairs.set(key, [link]);
+    }
+    return [...pairs.values()].flatMap(pair => {
+        // Same order for everyone, whatever order the messages arrived in
+        pair.sort((a, b) => (a.id < b.id ? -1 : 1));
+        return pair.map((link, index) => {
+            // The side flips with direction, so measure it from one fixed end
+            const side = link.fromId < link.toId ? 1 : -1;
+            return { link, index, offset: side * (index - (pair.length - 1) / 2) * PARALLEL_GAP };
+        });
+    });
+}
+
+/**
  * Where every connector is right now. Connectors that cannot be drawn (a box is
  * missing, or the two boxes overlap) are left out, so callers just skip them.
  */
@@ -294,32 +336,10 @@ export function layoutConnectors(shapes: Shape[]): Map<string, ConnectorPath> {
     const boxes = new Map<string, Box>();
     for (const shape of shapes) if (shape.type === "class") boxes.set(shape.id, classBox(shape));
 
-    // Several connectors between the same two boxes are spread out side by side
-    const pairs = new Map<string, typeof connectors>();
-    for (const connector of connectors) {
-        if (!boxes.has(connector.fromId) || !boxes.has(connector.toId)) continue;
-        const key = [connector.fromId, connector.toId].sort().join("|");
-        const pair = pairs.get(key);
-        if (pair) pair.push(connector);
-        else pairs.set(key, [connector]);
-    }
-
-    for (const pair of pairs.values()) {
-        // Same order for everyone, whatever order the messages arrived in
-        pair.sort((a, b) => (a.id < b.id ? -1 : 1));
-        pair.forEach((connector, index) => {
-            const from = boxes.get(connector.fromId)!;
-            const to = boxes.get(connector.toId)!;
-            let points: Point[] | null;
-            if (connector.fromId === connector.toId) {
-                points = selfLoop(from, index);
-            } else {
-                // The side flips with direction, so measure it from one fixed end
-                const side = connector.fromId < connector.toId ? 1 : -1;
-                points = edgeToEdge(from, to, side * (index - (pair.length - 1) / 2) * PARALLEL_GAP);
-            }
-            if (points) paths.set(connector.id, connectorPath(connector, points));
-        });
+    for (const { link, index, offset } of sideBySide(connectors.filter(c => boxes.has(c.fromId) && boxes.has(c.toId)))) {
+        const from = boxes.get(link.fromId)!;
+        const points = link.fromId === link.toId ? selfLoop(from, index) : edgeToEdge(from, boxes.get(link.toId)!, offset);
+        if (points) paths.set(link.id, connectorPath(link, points));
     }
     return paths;
 }

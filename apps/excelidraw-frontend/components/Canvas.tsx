@@ -688,6 +688,11 @@ export function Canvas({
                                 {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
                                     <UmlOptions tool={selectedTool} classKind={classKind} onClassKind={setClassKind} relation={relation} onRelation={setRelation} />
                                 )}
+                                {!locked && selectedTool === "arrow" && (
+                                    <p className="rm-float pointer-events-none absolute left-3 top-3 max-w-[calc(100%-24px)] px-3 py-2 text-[13px]">
+                                        Start or end on a shape to join the arrow to it. <span className="[@media(pointer:coarse)]:hidden">Hold Alt to keep it loose.</span> Double-click an arrow to write on it.
+                                    </p>
+                                )}
                             </div>
                         </div>
 
@@ -726,7 +731,7 @@ export function Canvas({
                 </div>
 
                 <IconPanel open={panel === "icons" && !locked} onClose={closePanel} onPick={(icon) => addIcon(icon)} />
-                <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAi} onClose={closePanel} />
+                <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAi} board={diagramText} onClose={closePanel} />
                 <PPTBuilder
                     isOpen={panel === "slides" && !callView.on}
                     onClose={closePanel}

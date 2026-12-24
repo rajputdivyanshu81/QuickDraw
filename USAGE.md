@@ -10,7 +10,8 @@ Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. E
 2. Press **Share** and send the link. Anyone who signs in with it can draw with you.
 3. Pick a tool on the left. **Notes** and **Chat** are in the bar beside it.
 4. Press **Icons** above the board, or the I key, to search for icons such as client, server, AWS or Kubernetes. Click one to add it, or drag it to its place. Double-click an icon on the board to rename it.
-5. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
+5. To connect two shapes, choose the arrow and drag from one to the other. The arrow stays joined when you move them. Double-click it to write on it, for example HTTP. Hold Alt while you draw to keep an arrow loose. To join it to something else later, select it and drag its end.
+6. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
 
 Your work saves by itself. Press **?** for the keyboard shortcuts.
 
@@ -76,6 +77,8 @@ The built-in LLD problems have more help: **I'm stuck** gives one small hint at 
 ## Use AI
 
 Open **AI settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback and the AI voice interviewer.
+
+The assistant can read class diagrams, sequence diagrams and arrows that join two shapes. They are sent to the AI company with each question. It cannot see pictures, handwriting or loose arrows.
 
 ## If something does not work
 
