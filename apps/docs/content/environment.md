@@ -1,0 +1,62 @@
+---
+title: Environment variables
+description: Every setting that the apps read, what it is for, and whether you need it.
+---
+
+Each app has an example file called `.env.example`. Copy it to `.env` and fill it in. This page lists only names, never values.
+
+> [!WARNING]
+> Variables that start with `NEXT_PUBLIC_` become part of the page in the browser, where everyone can read them. Never put a secret in one.
+
+## Site
+
+`apps/excelidraw-frontend`
+
+| Name | Needed | What it is for |
+| --- | --- | --- |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Yes | The public key of your Clerk application |
+| `CLERK_SECRET_KEY` | Yes | The secret key of your Clerk application. It is used on the server to protect pages. |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL` | Yes | Path of the page for logging in |
+| `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | Yes | Path of the page for signing up |
+| `NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL` | No | Where people go after they log in |
+| `NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL` | No | Where people go after they sign up |
+| `NEXT_PUBLIC_HTTP_BACKEND` | In production | Address of the HTTP server. Without it: `http://localhost:3001` |
+| `NEXT_PUBLIC_WS_URL` | In production | Address of the WebSocket server. Without it: `ws://localhost:8080`. The older name `NEXT_PUBLIC_WS_BACKEND` still works |
+| `NEXT_PUBLIC_DOCS_URL` | No | Address of your own docs. Without it, links go to the public docs. |
+
+These values are read when the site is built. Build again after you change one.
+
+## HTTP server
+
+`apps/http-backend`
+
+| Name | Needed | What it is for |
+| --- | --- | --- |
+| `CLERK_SECRET_KEY` | Yes | Checks who is signed in |
+| `DATABASE_URL` | Yes | Address of the PostgreSQL database |
+| `PORT` | No | Port of the server. Without it: 3001 |
+| `STREAM_API_KEY`, `STREAM_API_SECRET` | For video calls | Keys from Stream. Without them, rooms work without calls. |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | For AI voice | Keys from LiveKit |
+| `CODE_RUNNER_URL` | No | Where Java and C++ run. Empty: Compiler Explorer, then Wandbox. `off`: they cannot be run. Another address: a service that works like Wandbox. |
+
+## WebSocket server
+
+`apps/ws-backend`
+
+| Name | Needed | What it is for |
+| --- | --- | --- |
+| `CLERK_SECRET_KEY` | Yes | Checks who is signed in |
+| `DATABASE_URL` | Yes | The same database as the HTTP server |
+| `PORT` | No | Port of the server. Without it: 8080 |
+
+## AI interviewer with voice
+
+`apps/ai-interviewer-agent`, optional
+
+| Name | Needed | What it is for |
+| --- | --- | --- |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Yes | The same LiveKit project as the HTTP server |
+| `DEEPGRAM_API_KEY` | Yes | Turns speech into text, and text into speech |
+| `PORT` | No | Port of the health check. Without it: 8080, which the WebSocket server also uses on your computer. |
+
+There is no variable for an AI key. Each person [brings their own](/docs/ai).

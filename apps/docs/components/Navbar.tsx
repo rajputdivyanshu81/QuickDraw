@@ -1,55 +1,81 @@
-import React from 'react';
-import Link from 'next/link';
-import { Github, ExternalLink } from 'lucide-react';
+"use client";
 
-const Navbar = () => {
-  return (
-    <header className="fixed top-[18px] left-0 right-0 z-[200] flex items-center justify-between px-10 gap-3 pointer-events-none">
-      {/* Logo Pill */}
-      <Link href="/" className="nav-pill nav-logo-pill px-5 py-2.5 flex items-center gap-2.5 pointer-events-auto no-underline text-gray-900 font-bold text-[15px]">
-        <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
-          <rect width="26" height="26" rx="7" fill="#0f0520" />
-          <path d="M7 18 Q13 6 19 13 Q13 19 7 13" stroke="#a78bfa" strokeWidth="2" fill="none" strokeLinecap="round" />
-          <circle cx="19" cy="9" r="2.5" fill="#f97316" />
-        </svg>
-        <div className="flex flex-col leading-tight">
-          <span>QuickDraw</span>
-          <span className="text-[9px] uppercase tracking-[0.2em] text-purple-600 font-black">Docs</span>
-        </div>
-      </Link>
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Menu, Search, X } from "lucide-react";
+import { APP_URL, docsPath, GITHUB_URL } from "@/lib/links";
+import type { MenuGroup } from "@/lib/nav";
+import { Logo } from "./Logo";
+import { Pages } from "./Pages";
+import { useSearch } from "./Search";
+import { ThemeToggle } from "./ThemeToggle";
 
-      {/* Links Pill */}
-      <nav className="nav-pill px-2.5 py-2 flex items-center gap-0.5 pointer-events-auto hidden md:flex">
-        <Link href="/docs/architecture" className="px-4 py-1.5 rounded-[40px] text-sm font-medium text-gray-600 hover:bg-purple-50 hover:text-purple-600 transition-all">
-          Architecture
-        </Link>
-        <Link href="/docs/api/http" className="px-4 py-1.5 rounded-[40px] text-sm font-medium text-gray-600 hover:bg-purple-50 hover:text-purple-600 transition-all">
-          API
-        </Link>
-        <Link href="/docs/contributing" className="px-4 py-1.5 rounded-[40px] text-sm font-medium text-gray-600 hover:bg-purple-50 hover:text-purple-600 transition-all">
-          Contributing
-        </Link>
-      </nav>
+const PARTS = [
+    { name: "Guides", slug: "getting-started" },
+    { name: "Interviews", slug: "interviews" },
+    { name: "Developers", slug: "local-setup" },
+];
 
-      {/* CTA Pill */}
-      <div className="flex items-center gap-3 pointer-events-auto">
-        <Link 
-          href="https://github.com/rajputdivyanshu81/QuickDraw" 
-          className="nav-pill p-2.5 text-gray-500 hover:text-purple-600 transition-colors"
-        >
-          <Github size={20} />
-        </Link>
-        <Link 
-          href="https://quick-draw-excelidraw-frontend.vercel.app" 
-          className="nav-cta-pill flex items-center gap-2.5 no-underline"
-        >
-          <div className="nav-cta-orb" />
-          <span className="text-sm font-bold">Go Live</span>
-          <ExternalLink size={14} />
-        </Link>
-      </div>
-    </header>
-  );
-};
+/** `grade` is the colour of the section behind the bar. */
+export function Navbar({ grade, menu }: { grade?: string; menu: MenuGroup[] }) {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const openSearch = useSearch();
+    const path = usePathname();
+    const closeMenu = () => setMenuOpen(false);
 
-export default Navbar;
+    useEffect(() => {
+        if (!menuOpen) return;
+        const close = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+        // The page behind it must not scroll
+        document.body.style.overflow = "hidden";
+        window.addEventListener("keydown", close);
+        return () => {
+            document.body.style.overflow = "";
+            window.removeEventListener("keydown", close);
+        };
+    }, [menuOpen]);
+
+    /** The groups of the menu belong to three parts. */
+    const group = menu.find(({ pages }) => pages.some(({ href }) => href === path))?.title;
+    const current = !group ? null : group === "Developers" || group === "Interviews" ? group : "Guides";
+
+    return (
+        <>
+            <header className="qd-nav" data-grade={menuOpen ? undefined : grade}>
+                <Link href="/" className="qd-logo" onClick={closeMenu}><Logo /></Link>
+
+                <nav aria-label="Main">
+                    {PARTS.map(({ name, slug }) => (
+                        <Link key={slug} href={docsPath(slug)} aria-current={name === current ? "true" : undefined}>{name}</Link>
+                    ))}
+                    <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+                </nav>
+
+                <div className="qd-nav-actions">
+                    <button type="button" className="qd-search-btn" aria-label="Search the docs" aria-keyshortcuts="Control+K Meta+K" onClick={() => openSearch()}>
+                        <Search size={18} aria-hidden="true" /><span>Search</span><kbd>Ctrl K</kbd>
+                    </button>
+                    <ThemeToggle />
+                    <a href={APP_URL} className="qd-btn qd-btn-small qd-open">Open QuickDraw</a>
+                    <button
+                        type="button"
+                        className="qd-icon-btn qd-menu-btn"
+                        aria-label={menuOpen ? "Close menu" : "Open menu"}
+                        aria-expanded={menuOpen}
+                        aria-controls="site-menu"
+                        onClick={() => setMenuOpen(!menuOpen)}
+                    >
+                        {menuOpen ? <X size={22} /> : <Menu size={22} />}
+                    </button>
+                </div>
+            </header>
+            {menuOpen && (
+                <div id="site-menu" className="qd-menu">
+                    <a href={APP_URL} className="qd-btn">Open QuickDraw</a>
+                    <Pages menu={menu} onOpen={closeMenu} />
+                </div>
+            )}
+        </>
+    );
+}

@@ -1,0 +1,58 @@
+---
+title: Security
+description: How QuickDraw checks who you are, who may open a room, and what is not protected.
+---
+
+## Report a problem
+
+Please do not write about a security problem in a public issue. Use a private way to reach the project, which you find in [SUPPORT.md](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/SUPPORT.md), and give the steps to repeat it.
+
+## Who you are
+
+- [Clerk](https://clerk.com) handles accounts and passwords. QuickDraw never sees your password.
+- The browser sends a token from Clerk with each request to the HTTP server, and once when it opens the WebSocket. Both servers check it with the secret key.
+- Only one request to the HTTP server works without a login. It finds the number of an ordinary room by its name.
+
+## Who may open a room
+
+`getRoomAccess` in `packages/db/src/access.ts` is the only place that decides this. HTTP, WebSocket and voice all use it.
+
+| Kind of room | Who gets in |
+| --- | --- |
+| `LINK`: ordinary and practice rooms | Everyone who is signed in and has the link |
+| `PRIVATE`: interviews | The owner, and people who accepted an invite or signed in with the email address that the interviewer entered |
+
+> [!WARNING]
+> Room numbers count up, so the number of a `LINK` room can be guessed. Treat these rooms as public for all signed-in people.
+
+## Invite links
+
+- An invite link has a random secret of 256 bits. It works once and expires.
+- The secret is behind the `#` in the address, so browsers do not send it to the server with the page request.
+- The database holds only a SHA-256 hash of it. Nobody can read a link from the database.
+- A person can try ten links in a minute.
+
+## In an interview
+
+- The server sends the problem, the notes and the code to a candidate only after the start.
+- Private notes, the interviewer guide and what to look for are never sent to a candidate.
+- When someone is removed, the server closes the room for them at once and takes them out of the call.
+
+## What people type
+
+- Every WebSocket event is checked with a Zod schema. Unknown events are ignored.
+- Notes are HTML, so they are cleaned before they are shown.
+- Python and TypeScript run in a frame of their own, without access to the page, the login or other websites.
+- Java and C++ never run on the QuickDraw server.
+
+## Keys
+
+- AI keys of users stay in their browser. The server passes them on and never saves them. They can only go to four fixed addresses, those of the AI providers. See [AI with your own key](/docs/ai#where-your-key-is-stored).
+- Tokens for calls are valid for one hour.
+
+## What to know before you run your own copy
+
+- The HTTP server accepts requests from every origin. Requests need a token in a header, so another website cannot use someone's login.
+- The WebSocket token is part of the address of the connection. Some proxies write addresses in their logs. Turn this off for the WebSocket server.
+- Only some routes have a [limit on requests](/docs/api/http#limits). Put a proxy in front if you need more.
+- Data is not encrypted from one person to the other. The people who run the server and the database can read boards, notes and chat.

@@ -1,0 +1,107 @@
+---
+title: WebSocket events
+description: How to connect, every event that a browser may send, and every event that the server sends.
+---
+
+The WebSocket carries everything that happens live: drawing, chat, shared code, the stages of an interview and who is in the call.
+
+## Connect
+
+The token from Clerk is part of the address:
+
+```text
+ws://localhost:8080?token=<session token from Clerk>
+```
+
+If the token is not valid, the server closes the connection. The server sends a ping every 30 seconds and ends connections that do not answer. Browsers answer by themselves.
+
+Every message is JSON text with a `type`. After connecting, join a room:
+
+```json
+{ "type": "join_room", "roomId": "42" }
+```
+
+The answer comes only if something is wrong: `room_denied` or `room_error`. You can send events for the room directly after `join_room`. They wait until the check is done.
+
+> [!NOTE]
+> The server checks every message with the schema `ClientMessageSchema` in `packages/common/src/types.ts`. It ignores messages that do not fit, and does not answer them.
+
+## Events you send
+
+All of them have a `roomId`. It is the number of the room or its name, and you get it back in the same form.
+
+### Room and board
+
+| Type | Fields | What it does |
+| --- | --- | --- |
+| `join_room` | | Opens the room. A name that does not exist yet makes a new ordinary room, and you own it. An unknown number does not. |
+| `leave_room` | | Leaves the room |
+| `chat` | `message` | A **new shape**, as JSON text with a `shape` that has an `id` |
+| `update_shape` | `shape` | Replaces the shape with the same `id` |
+| `delete_shape` | `shapeId` | Removes a shape |
+| `laser_pointer` | `x`, `y` | Position of the laser pointer |
+| `group_message` | `message` | A text message in the chat, 1 to 10,000 characters |
+| `call_presence` | `inCall` | Says whether this tab is in the video call |
+
+```json A new rectangle
+{
+    "type": "chat",
+    "roomId": "42",
+    "message": "{\"shape\":{\"id\":\"b7c1\",\"type\":\"rect\",\"x\":10,\"y\":20,\"width\":160,\"height\":90,\"color\":\"black\"}}"
+}
+```
+
+The `id` of a shape has 1 to 64 letters, digits or hyphens.
+
+### Interviews
+
+Only interviewers can use these, except `interview_refresh`. Events from others are ignored.
+
+| Type | Fields | What it does |
+| --- | --- | --- |
+| `interview_stage` | `stage`, `minutes` | Goes to a stage. `minutes`, from 0.5 to 180, starts a countdown. Leave it out for none. |
+| `interview_pause` | `paused` | Stops the countdown, or goes on |
+| `interview_refresh` | | Asks for the current state. From an interviewer, everyone else gets it too. |
+| `member_removed` | `userId` | Checks again whether this person may be here. Send it after you removed them over HTTP. |
+
+The stages are `CLARIFY`, `ENTITIES`, `DIAGRAM`, `CODE`, `EXTEND` and `DONE`.
+
+### Shared code
+
+The content is [Yjs](https://yjs.dev) data in base64.
+
+| Type | Fields | Limit |
+| --- | --- | --- |
+| `code_sync` | `stateVector` | 64 KB |
+| `code_update` | `update` | 1 MB. The whole document of a room also has at most 1 MB. |
+| `code_awareness` | `update` | 4 KB. Cursors and selections |
+
+Send `code_sync` first. The answer has everything that you do not have yet.
+
+## Events you get
+
+| Type | Fields | When |
+| --- | --- | --- |
+| `room_denied` | `reason`: `missing` or `denied` | The room does not exist, or you may not open it |
+| `room_error` | | The room could not be checked after three tries |
+| `chat` | `message` | Someone added a shape |
+| `update_shape` | `shape` | Someone changed a shape |
+| `delete_shape` | `shapeId` | Someone removed a shape |
+| `laser_pointer` | `userId`, `name`, `x`, `y` | Someone else moves the laser pointer |
+| `group_message` | `message`, `userId`, `name`, `id` | A text message |
+| `call_people` | `people` | Who is in the call has changed. Each person has `userId` and `name`. |
+| `interview_state` | `stage`, `stageEndsAt`, `startedAt`, `endedAt`, `pausedSeconds`, `aiEnabled`, `revealedHints`, `serverNow` | The interview has changed, or you asked |
+| `code_sync` | `update`, `stateVector`, `awareness` | Answer to your `code_sync` |
+| `code_update` | `update` | Someone typed |
+| `code_awareness` | `update` | Someone moved their cursor |
+| `code_error` | `reason`: `invalid`, `too_large` or `unavailable` | Your code change was not taken |
+
+All events also have the `roomId`. You also get your own shapes and text messages back. You do not get your own laser pointer back.
+
+## Good to know
+
+- **Order:** a shape is saved first and then sent. A shape that you get is already in the database.
+- **Older shapes** are not sent over the WebSocket. Get them with [`GET /chats/:roomId`](/docs/api/http#rooms-and-boards).
+- **Time:** count down to `stageEndsAt` with `serverNow`, not with the clock of the browser.
+- **Lost connections:** the server does not remember what you missed. Join again, load the shapes, and send `code_sync` again. The app does this by itself, with a pause of up to 15 seconds between two tries.
+- **After an interview has finished,** drawing and code from the candidate are ignored.

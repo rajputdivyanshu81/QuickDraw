@@ -1,0 +1,170 @@
+/*
+ * The home page. Copied from landing.css of the main site, where the palette, the 3D stage and the
+ * exhibits are adapted from CodeSync by Akarsh Kushwaha (MIT). See THIRD_PARTY_NOTICES.md.
+ */
+/* Story: the page moves over a pinned 3D scene */
+.qd-story { position: relative; overflow-x: clip; }
+.qd-stage-holder { position: sticky; top: var(--nav); z-index: 0; height: calc(100lvh - var(--nav)); margin-bottom: calc(var(--nav) - 100lvh); }
+.qd-stage { position: absolute; inset: 0; overflow: hidden; background: var(--board); }
+.qd-stage-drawing { position: absolute; left: 0; bottom: 0; width: 100%; height: 68%; opacity: .2; transition: opacity .3s; }
+.qd-stage-drawing.is-final { opacity: .7; }
+.qd-stage-drawing.is-hidden { opacity: 0; }
+.qd-fill-accent { fill: var(--vermilion); }
+.qd-fill-card { fill: var(--board-raised); }
+.qd-story-text { position: relative; z-index: 1; pointer-events: none; }
+.qd main { outline: none; }
+
+.qd-hero { display: flex; flex-direction: column; min-height: max(calc(100svh - var(--nav)), 560px); padding: 14px var(--gutter) 28px; }
+.qd .qd-hero h1 { font-size: min(8.8vw, 17svh); font-stretch: 125%; font-weight: 700; letter-spacing: -.045em; line-height: 1.02; margin-left: -.05em; white-space: nowrap; }
+.qd-hero h1 > span { display: block; }
+.qd-hero-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-top: auto; padding-top: 20px; }
+.qd-hero-card, .qd-toy { pointer-events: auto; background: var(--board); border: 1px solid var(--line); }
+.qd-hero-card { width: 430px; }
+.qd-hero-card > p:first-child { padding: 16px 18px; font-size: 18px; font-weight: 500; line-height: 1.4; }
+.qd-join { display: flex; border-top: 1px solid var(--line); }
+.qd-join input { flex: 1; min-width: 0; height: 56px; padding: 0 18px; font: inherit; background: transparent; color: var(--paper); border: 0; }
+.qd .qd-join input:focus-visible { outline-offset: -3px; }
+.qd .qd-join .qd-btn { min-height: 56px; }
+.qd input::placeholder { color: var(--muted); opacity: 1; }
+.qd-toy { width: 500px; }
+.qd-toy-head { padding: 12px 16px; font-weight: 700; }
+.qd-toy-buttons { display: grid; grid-template-columns: .8fr 1.3fr 1.1fr .7fr .9fr; border-block: 1px solid var(--line); }
+.qd-toy-buttons button { height: 48px; padding: 0 4px; border: 0; background: none; font-weight: 600; transition: background-color .15s, color .15s; }
+.qd-toy-buttons button + button { border-left: 1px solid var(--line); }
+.qd-toy-buttons button[aria-pressed="true"] { background: var(--paper); color: var(--board); }
+.qd-toy-buttons button:hover { background: var(--vermilion); color: var(--on-accent); }
+.qd .qd-toy-buttons button:focus-visible { outline-offset: -3px; }
+.qd-toy-said { padding: 12px 16px 14px; font-size: 16px; line-height: 1.4; }
+/* As tall as the longest answer, so the card does not jump */
+.qd-toy-said p { min-height: 2lh; }
+.qd-toy-said a { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 650; text-decoration-line: underline; text-decoration-color: var(--vermilion); text-decoration-thickness: 2px; }
+.qd-toy-said a:hover { text-decoration-color: currentColor; }
+
+/* A name on each part of the model, on a solid ground so it reads over anything. */
+.qd-stage-label { position: absolute; left: 0; top: 0; pointer-events: none; transition: opacity .2s; }
+.qd-stage-label > span { position: absolute; bottom: 14px; left: 0; padding: 1px 7px; border: 1px solid var(--line); background: var(--board); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.qd-stage-label::before { content: ""; position: absolute; left: 0; bottom: 0; height: 15px; border-left: 1px solid var(--paper); }
+.qd-stage-label.is-end > span { left: auto; right: 0; }
+.qd-stage-label.is-hot > span { background: var(--paper); color: var(--board); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Tall enough that the colour can change while no words are on screen. */
+.qd-chapter { display: flex; align-items: center; justify-content: flex-end; min-height: 165svh; padding: 0 var(--gutter); }
+.qd-chapter:nth-of-type(2) { margin-top: 40svh; }
+.qd-chapter.is-left { justify-content: flex-start; }
+.qd-chapter:nth-last-of-type(2) { margin-bottom: 45svh; }
+.qd-chapter-panel { width: 47vw; scroll-margin-top: calc(var(--nav) + 3svh); }
+.qd-chapter-words { width: fit-content; margin-left: -16px; padding: 12px 16px 16px; background: var(--board); }
+.qd .qd-chapter h2 { font-size: clamp(32px, min(3.7vw, 7.4svh), 76px); font-stretch: 125%; font-weight: 700; letter-spacing: -.04em; line-height: .96; }
+.qd-chapter-words p { max-width: 34rem; margin-top: 16px; font-size: clamp(16px, 1.35vw, 20px); font-weight: 500; line-height: 1.4; }
+.qd-chapter-words a { pointer-events: auto; font-weight: 700; text-decoration-line: underline; text-decoration-thickness: 2px; }
+.qd-chapter-exhibit { margin-top: 12px; pointer-events: auto; }
+.qd-ending { display: flex; flex-direction: column; justify-content: flex-end; min-height: calc(100svh - var(--nav)); padding-top: 56svh; }
+.qd-ending-panel { padding: 32px var(--gutter) 40px; border-block: 1px solid var(--line); background: var(--board); pointer-events: auto; }
+.qd-index { columns: 4; column-gap: 32px; margin-top: 24px; }
+.qd .qd-index > div { margin: 0; padding-bottom: 24px; break-inside: avoid; }
+.qd-index h3 { margin-bottom: 6px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 17px; font-weight: 700; font-stretch: 112%; }
+.qd-index a { font-size: 16px; }
+
+/* The steps climb to the right, and the heading stands on the low ones. */
+.qd-chapter.is-below { align-items: flex-end; padding-bottom: 24svh; }
+.qd-chapter.is-below .qd-chapter-panel { width: 100%; scroll-margin-top: calc(100svh - 440px); }
+.qd-chapter.is-below .qd-chapter-words { position: relative; z-index: 1; width: 40%; margin: 0 0 -104px -16px; }
+.qd-chapter.is-below .qd-chapter-exhibit { margin: 0; }
+
+/* No WebGL, or less motion wanted: an ordinary page with a still picture behind the headline. */
+.qd-story.is-plain .qd-stage-holder { position: absolute; inset: 0 0 auto; margin: 0; height: max(calc(100svh - var(--nav)), 560px); }
+.qd-story.is-plain .qd-chapter { min-height: 0; margin: 0; padding-block: clamp(48px, 7vw, 88px); background: var(--board); }
+.qd-story.is-plain .qd-ending { min-height: 0; padding-top: 0; }
+
+/* A sheet lying on the scene, with a hard edge instead of a soft shadow. */
+.qd-slab { box-shadow: 10px 10px 0 rgb(8 25 28 / .9); }
+/* Chalk paper keeps its own ink in every theme. */
+.qd-sheet { --paper: #0e2a2f; --muted: #5f7a77; --ink-teal: #0b6469; --ink-red: #d8361b; --board: #f1f4ea; --line: #8fa39a; --vermilion: #d8361b; --on-accent: #fff; --marigold: #7a5200; background: #f1f4ea; color: #0e2a2f; color-scheme: light; }
+.qd-drawboard-paper { background-image: radial-gradient(rgb(14 42 47 / .22) 1.2px, transparent 1.4px); background-size: 20px 20px; }
+.qd-drawboard-paper svg { display: block; width: 100%; height: auto; padding: 12px; }
+.qd .qd-sheet :focus-visible { outline-color: #0b6469; }
+
+/* Typing, in character steps. Without motion the finished text is simply there. */
+.qd-pair { background: var(--board); }
+.qd-pair pre { padding: 24px 28px 22px; overflow-x: auto; font: 13px/28px var(--mono); }
+.qd-typed { position: relative; display: block; width: max-content; min-height: 1lh; white-space: pre; }
+.qd-typed i { position: absolute; top: .2lh; left: calc(var(--n) * 1ch); height: .65lh; border-left: 2px solid var(--vermilion); opacity: 0; }
+.qd-typed[data-last] i { opacity: 1; }
+
+/* The interview as steps */
+.qd-steps ol { display: grid; grid-template-columns: repeat(5, 1fr); align-items: end; }
+.qd-steps li { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 16px; height: calc(172px + var(--i) * 44px); padding: 16px 18px; background: #f1f4ea; color: #0a2227; transform-origin: bottom; transition: background-color .15s, color .15s; }
+.qd-steps li[data-tone="teal"] { background: #0b6469; color: #f1f4ea; }
+.qd-steps li[data-tone="red"] { background: #f0492e; color: #08191c; }
+.qd-steps small { font: 13px var(--mono); }
+.qd-steps p { font-size: 15px; line-height: 1.35; }
+.qd-steps strong { display: block; margin-bottom: 6px; font-size: 21px; line-height: 1.1; }
+/* The whole step is the link */
+.qd-steps a { text-decoration: none; }
+.qd-steps a::after { content: ""; position: absolute; inset: 0; }
+.qd-steps li:hover { background: #0a2227; color: #f1f4ea; }
+.qd-steps li:hover a { text-decoration-line: underline; text-decoration-thickness: 2px; }
+.qd .qd-steps a:focus-visible { outline: none; }
+.qd-steps li:has(:focus-visible) { outline: 3px solid #0a2227; outline-offset: 3px; z-index: 1; }
+
+.qd-problems { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border-top: 1px solid var(--line); }
+.qd-problems li { background: var(--board); }
+.qd-problems a { display: flex; align-items: center; gap: 12px; height: 100%; min-height: 50px; padding: 6px 14px 6px 20px; font-weight: 600; line-height: 1.25; text-decoration: none; }
+.qd-problems a span { flex: 1; }
+.qd-problems svg { flex-shrink: 0; color: var(--vermilion); }
+.qd-problems a:hover { background: var(--paper); color: var(--board); }
+.qd .qd-problems a:focus-visible { outline-offset: -3px; }
+
+@media (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+  .qd-pair:not([data-play]) .qd-typed { visibility: hidden; }
+  .qd-pair[data-play] .qd-typed > span { display: block; animation: qd-type var(--for) steps(var(--n)) var(--from) backwards; }
+  .qd-pair[data-play] .qd-typed i { animation: qd-caret var(--for) steps(var(--n)) var(--from); }
+  .qd-pair[data-play] .qd-typed[data-last] i { animation: qd-wait var(--from) step-end, qd-caret var(--for) steps(var(--n)) var(--from); }
+  .qd-steps:not([data-play]) li { transform: scaleY(0); }
+  .qd-steps[data-play] li { animation: qd-step .42s cubic-bezier(.2, .7, .1, 1) var(--from) backwards; }
+}
+@keyframes qd-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes qd-caret { from { left: 0; opacity: 1; } to { opacity: 1; } }
+@keyframes qd-wait { from, to { opacity: 0; } }
+@keyframes qd-step { from { transform: scaleY(0); } }
+
+@media (max-width: 1100px) {
+  .qd-hero-foot { flex-direction: column-reverse; align-items: flex-start; }
+}
+/* Narrow screens hold the words low, with the model above them. */
+@media (max-width: 1023px) {
+  .qd-chapter { align-items: flex-end; padding-bottom: 6svh; }
+  .qd-chapter-panel { width: 100%; padding-top: 12px; scroll-margin-top: 42svh; }
+  .qd-chapter-words { width: calc(100% + 2 * var(--gutter)); margin: 0 calc(-1 * var(--gutter)); padding: 12px var(--gutter); }
+  .qd-chapter.is-below { padding-bottom: 6svh; }
+  .qd-chapter.is-below .qd-chapter-panel { scroll-margin-top: 42svh; }
+  .qd-chapter.is-below .qd-chapter-words { width: calc(100% + 2 * var(--gutter)); margin: 0 calc(-1 * var(--gutter)); }
+  .qd-index { columns: 2; }
+}
+@media (max-width: 760px) {
+  .qd-steps ol { grid-template-columns: 1fr; }
+  .qd-steps li { flex-direction: row; justify-content: flex-start; gap: 20px; height: auto; }
+  .qd-steps small { flex: 0 0 52px; padding-top: 5px; }
+}
+@media (max-width: 639px) {
+  .qd .qd-hero h1 { font-size: min(14vw, 9svh); line-height: .98; }
+  .qd-hero { padding-bottom: 16px; }
+  /* Above the two cards */
+  .qd-stage-drawing { height: 44%; bottom: 38%; }
+  .qd-hero-foot { align-items: stretch; gap: 10px; }
+  .qd-hero-card, .qd-toy { width: 100%; }
+  .qd-hero-card > p:first-child { padding: 10px 14px; font-size: 15px; }
+  .qd-join input { height: 50px; padding: 0 14px; font-size: 16px; }
+  .qd .qd-join .qd-btn { min-height: 50px; padding: 0 16px; }
+  .qd-toy-head { padding: 8px 14px; }
+  .qd-toy-buttons { grid-template-columns: repeat(5, 1fr); }
+  .qd-toy-buttons button { font-size: 14px; }
+  .qd-toy-buttons button > span { display: none; }
+  .qd-toy-said { padding: 8px 14px 10px; font-size: 14px; }
+  .qd-slab { box-shadow: 5px 5px 0 rgb(8 25 28 / .9); }
+  .qd-pair pre { padding-inline: 16px; font-size: 11px; line-height: 24px; }
+  .qd-problems { grid-template-columns: 1fr; }
+}
+@media (max-width: 460px) {
+  .qd-index { columns: 1; }
+}
