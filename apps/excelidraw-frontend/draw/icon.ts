@@ -70,10 +70,15 @@ export function freePlace(shapes: Shape[], middle: Point): Point {
 
 // Reading path data is slow, and the board is drawn many times a second
 const drawings = new Map<string, Path2D>();
+/** More than there are icons to choose from. Only odd paths from someone else get past it. */
+const MAX_DRAWINGS = 1000;
 
 export function drawIcon(ctx: CanvasRenderingContext2D, icon: IconShape, color: string): void {
     let drawing = drawings.get(icon.path);
-    if (!drawing) drawings.set(icon.path, drawing = new Path2D(icon.path));
+    if (!drawing) {
+        if (drawings.size >= MAX_DRAWINGS) drawings.clear();
+        drawings.set(icon.path, drawing = new Path2D(icon.path));
+    }
     // Nothing set here may stay, because text is measured with the font that was used last
     ctx.save();
     ctx.translate(icon.x, icon.y);

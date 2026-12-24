@@ -16,6 +16,7 @@ import { createQuestionsRouter } from './questions.js';
 import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
 import { createRunCodeRouter } from './run-code.js';
+import { userIdOf } from './http.js';
 
 dotenv.config();
 
@@ -202,7 +203,16 @@ app.use(createCallsRouter());
 app.use(createAiRouter());
 app.use(createRunCodeRouter());
 
-app.post("/generate-ppt", async (req: Request, res: Response) => {
+const slidesLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 10,
+    keyGenerator: userIdOf,
+    message: { message: 'You have made many slide files. Wait a minute and try again.' },
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+});
+
+app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: Response) => {
     try {
         const { slides } = req.body;
         if (!slides || !Array.isArray(slides)) {

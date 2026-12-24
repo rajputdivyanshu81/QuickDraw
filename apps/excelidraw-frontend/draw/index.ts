@@ -589,7 +589,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         };
         document.body.appendChild(input);
         // After the click that opened it, which would take the focus away again
-        setTimeout(() => input.select(), 0);
+        setTimeout(() => { input.focus(); input.select(); }, 0);
     };
 
     const handleDoubleClick = (e: MouseEvent) => {

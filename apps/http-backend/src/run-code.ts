@@ -16,6 +16,7 @@ const WANDBOX_TIMEOUT_MS = 45_000;
 const MAX_ANSWER_BYTES = 2_000_000;
 // All users share this server's address at the services, so it must not send many at once.
 const MAX_RUNNING = 4;
+const MAX_RUNNING_EACH = 2;
 const MAX_WAITING = 12;
 const MAX_WAIT_MS = 20_000;
 
@@ -236,8 +237,24 @@ export function createRunCodeRouter(): Router {
         legacyHeaders: false
     });
 
-    router.post('/code/run', middleware, runLimiter, handle((req, res): Promise<RunResult> =>
-        runCode(parse(RunCodeSchema, req.body), callerSignal(res))));
+    // One person must not take all the places. The page runs one program at a time, so two leaves
+    // room for a second tab.
+    const active = new Map<string, number>();
+
+    router.post('/code/run', middleware, runLimiter, handle(async (req, res): Promise<RunResult> => {
+        const run = parse(RunCodeSchema, req.body);
+        const userId = userIdOf(req);
+        const mine = active.get(userId) ?? 0;
+        if (mine >= MAX_RUNNING_EACH) throw new HttpError(429, 'Your other programs are still running. Stop one or wait until it ends.');
+        active.set(userId, mine + 1);
+        try {
+            return await runCode(run, callerSignal(res));
+        } finally {
+            const left = active.get(userId)! - 1;
+            if (left) active.set(userId, left);
+            else active.delete(userId);
+        }
+    }));
 
     return router;
 }

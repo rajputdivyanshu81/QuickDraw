@@ -241,7 +241,7 @@ describe('who may do what', () => {
         }
         expect((await join('owner', 99)).status).toBe(404);
         // The router sits at the root. Other addresses keep their own rules.
-        expect((await call('', 'POST', '/generate-ppt', {})).status).toBe(400);
+        expect((await call('', 'GET', '/room/nothing-here')).status).not.toBe(403);
         expect(stream.getOrCreate).not.toHaveBeenCalled();
     });
 

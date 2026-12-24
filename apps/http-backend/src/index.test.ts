@@ -141,7 +141,7 @@ it('does not report a failed page as the end of the board', async () => {
 it('puts class diagrams and arrows on slides', async () => {
     const res = await fetch(base + '/generate-ppt', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', authorization: 'u' },
         body: JSON.stringify({ slides: [{ width: 800, height: 450, bgColor: '#ffffff', elements: [
             { type: 'rect', x: 10, y: 10, width: 180, height: 80, color: 'black' },
             { type: 'label', text: 'ParkingLot', x: 18, y: 15, width: 164, height: 18, fontSize: 13, bold: true, italic: false, align: 'center', color: 'black' },
@@ -159,6 +159,12 @@ it('puts class diagrams and arrows on slides', async () => {
     expect(slide).toContain('prstDash val="dash"');
     expect(slide).toContain('tailEnd type="triangle"');
     expect(slide).not.toContain('NaN');
+});
+
+it('makes slides only for people who are logged in, and not without end', async () => {
+    expect((await call('', '/generate-ppt', 'POST', { slides: [] })).status).toBe(403);
+    for (let i = 0; i < 10; i++) expect((await call('many-slides', '/generate-ppt', 'POST', {})).status).toBe(400);
+    expect((await call('many-slides', '/generate-ppt', 'POST', {})).status).toBe(429);
 });
 
 it('says the server is not ready, not that the login is wrong, when the database is down', async () => {

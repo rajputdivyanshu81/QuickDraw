@@ -31,11 +31,11 @@ const STOP_CHECK_MS = 100;
 const MAX_KEPT_BYTES = 200_000_000;
 
 const PYTHON_RUN = String.raw`
-import builtins, gc, linecache, os, random, sys, traceback, types
+import builtins, gc, io, linecache, os, random, sys, traceback, types
 # What answers use most, so that a program that changes one of them cannot spoil the next
 import bisect, collections, copy, dataclasses, datetime, functools, heapq, itertools, json, math, operator, re, string, time, typing
 
-fresh = ({name: dict(vars(m)) for name, m in sys.modules.items() if name not in ('sys', '__main__') and isinstance(m, types.ModuleType)}, set(sys.modules), list(sys.path), os.getcwd(), sys.getrecursionlimit(), sys.stdin, sys.stdout, sys.stderr)
+fresh = ({name: dict(vars(m)) for name, m in sys.modules.items() if name not in ('sys', '__main__') and isinstance(m, types.ModuleType)}, set(sys.modules), list(sys.path), os.getcwd(), sys.getrecursionlimit(), sys.stdout, sys.stderr)
 loaded = dict(sys.modules)
 
 def reset():
@@ -54,7 +54,9 @@ def reset():
     sys.path[:] = path
     os.chdir(folder)
     sys.setrecursionlimit(limit)
-    sys.stdin, sys.stdout, sys.stderr = streams
+    sys.stdout, sys.stderr = streams
+    # A new one, because the old one may still hold input that the program before did not read
+    sys.stdin = sys.__stdin__ = io.open(0, encoding="utf-8", errors="replace", closefd=False)
     random.seed()
     linecache.clearcache()
     gc.collect()

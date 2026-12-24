@@ -90,6 +90,19 @@ describe('who may run what', () => {
         expect(service).toHaveBeenCalledTimes(16);
     });
 
+    it('runs two programs of one person at a time', async () => {
+        service.mockImplementation(hang);
+        const stop = new AbortController();
+        const first = [post(RUN, user, stop.signal), post(RUN, user, stop.signal)].map(p => p.catch(() => 'left'));
+        await vi.waitFor(() => expect(service).toHaveBeenCalledTimes(2));
+        expect(await post()).toEqual({ status: 429, body: { message: 'Your other programs are still running. Stop one or wait until it ends.' } });
+        stop.abort();
+        expect(await Promise.all(first)).toEqual(['left', 'left']);
+        service.mockImplementation(async () => reply(answer()));
+        await vi.waitFor(async () => expect((await post()).status).toBe(200));
+        expect((await post()).status).toBe(200);
+    });
+
     it('can be turned off', async () => {
         process.env.CODE_RUNNER_URL = 'off';
         expect(await post()).toEqual({

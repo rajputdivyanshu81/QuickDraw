@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@clerk/nextjs";
 import { Crop, Download, Trash2 } from "lucide-react";
 import axios from "axios";
 import { HTTP_BACKEND } from "@/config";
@@ -28,6 +29,7 @@ export function PPTBuilder({ isOpen, onClose, capturing, onCaptureRequest, slide
     slides: Slide[];
     onDeleteSlide: (id: string) => void;
 }) {
+    const { getToken } = useAuth();
     const [generating, setGenerating] = useState(false);
     const [failed, setFailed] = useState(false);
 
@@ -35,9 +37,10 @@ export function PPTBuilder({ isOpen, onClose, capturing, onCaptureRequest, slide
         setGenerating(true);
         setFailed(false);
         try {
+            const token = await getToken();
             const { data } = await axios.post(`${HTTP_BACKEND}/generate-ppt`, {
                 slides: slides.map(({ image, elements, pencilImage, width, height, bgColor }) => ({ image, elements, pencilImage, width, height, bgColor }))
-            }, { responseType: "arraybuffer" });
+            }, { responseType: "arraybuffer", headers: { Authorization: `Bearer ${token}` } });
             const url = URL.createObjectURL(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }));
             const link = document.createElement("a");
             link.href = url;
