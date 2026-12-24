@@ -2,7 +2,7 @@
 
 **Draw anything. Defend everything.**
 
-QuickDraw is a shared whiteboard with everything a system design interview needs built in: problems, a timer, a code editor that runs your code, video calls and a report. Use it to draw with your team, to practise alone or to interview someone. It is free and open source.
+QuickDraw is a shared whiteboard with everything a system design interview needs built in: problems, a timer, a code editor that runs your code, video calls and a report. Use it to draw with your team, to practise alone or to interview someone. It comes with 78 design problems and 150 coding problems, and it is free and open source.
 
 **[Open QuickDraw](https://quick-draw-ai.vercel.app)** | [Documentation](https://quick-draw-docs.vercel.app) | [How to use it](USAGE.md) | [Run it on your computer](#run-it-on-your-computer) | [Discussions](https://github.com/rajputdivyanshu81/QuickDraw/discussions)
 
@@ -33,7 +33,7 @@ Every ordinary room has these four screens. Each person picks their own. The boa
 | --- | --- |
 | HLD | 45 high-level design problems with requirements and scale numbers |
 | LLD | 33 low-level design problems, UML class boxes and a shared code editor |
-| DSA | The NeetCode 150: 150 coding problems with examples and tests |
+| DSA | Data structures and algorithms: the 150 problems of the NeetCode 150, with examples and tests |
 
 The code editor supports Java, Python, C++ and TypeScript, and can write class outlines from a class diagram.
 
@@ -48,6 +48,9 @@ Choose a problem on the DSA screen, and the function or class to fill in appears
 - The tests check that the answers are right, not how fast the code is.
 - Python and TypeScript run in your own browser. Java and C++ code, with its input, is sent to an outside service: [Compiler Explorer](https://godbolt.org), or [Wandbox](https://wandbox.org) when the first does not answer. Nobody promises that it is always up.
 
+### Practise alone
+Pick an HLD or LLD problem and a length. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer to read after you finish.
+
 ### Interview someone
 - Start at once or book a time, then send an invite link.
 - The candidate sees the problem only after you press **Start interview**. Their work locks when you finish.
@@ -61,9 +64,6 @@ Choose a problem on the DSA screen, and the function or class to fill in appears
 - Camera, microphone and screen sharing beside the board.
 - The host can record the call, watch it later and share it. Everyone in the call sees when it is being recorded.
 - Recordings hold faces, voices and shared screens, and are kept for 14 days. Download the ones you want to keep.
-
-### Practise alone
-Pick an HLD or LLD problem and a length. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer to read after you finish.
 
 ### Use AI, if you want it
 A chat assistant, written feedback on LLD work and a voice interviewer. They need your own Claude, OpenAI, Grok or Groq key, which you add in AI settings. The key is saved in your browser and not in our database. Our servers only pass it on to the AI company when you use it.
@@ -125,7 +125,7 @@ Clerk does not put names in its session token by default. In the Clerk dashboard
 </details>
 
 <details>
-<summary><b>Add video calls, recording and the AI voice interviewer</b></summary>
+<summary><b>Optional: video calls, recording and the AI voice interviewer</b></summary>
 
 Everything else works without these.
 
@@ -147,7 +147,7 @@ pnpm --filter ai-interviewer-agent dev
 
 ## How it is built
 
-TypeScript, in one repository with pnpm and Turborepo.
+QuickDraw is one TypeScript repository with pnpm and Turborepo.
 
 ```mermaid
 flowchart TD
