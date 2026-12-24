@@ -72,6 +72,16 @@ export function getMenu(): MenuGroup[] {
     }));
 }
 
+export interface PageLink { href: string; title: string }
+
+/** A link from a page that is not in content/, such as the home page. Stops the build if the page or the heading does not exist. */
+export function linkTo(target: string): PageLink {
+    const [slug, id] = target.split("#") as [string, string?];
+    const page = getPages().find((each) => each.slug === slug);
+    if (!page || (id && !idsOf(page.blocks).includes(id))) throw new Error(`There is no page or heading ${target}.`);
+    return { href: `${docsPath(slug)}${id ? `#${id}` : ""}`, title: page.title };
+}
+
 /** One entry for the start of each page and one for each heading in it. */
 export function getSearchIndex(): SearchEntry[] {
     return getPages().flatMap((page) => {

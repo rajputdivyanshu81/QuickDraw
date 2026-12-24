@@ -4,19 +4,12 @@ import { Footer } from "@/components/Footer";
 import { Ink, Note } from "@/components/Ink";
 import { Navbar } from "@/components/Navbar";
 import { SearchButton } from "@/components/SearchButton";
-import { getMenu } from "@/lib/content";
-import { docsPath } from "@/lib/links";
+import { getMenu, linkTo } from "@/lib/content";
 import { sketchArrow, sketchRect } from "@/lib/sketch";
 
 export const metadata: Metadata = { title: "Page not found" };
 
-const PLACES = [
-    { slug: "getting-started", title: "Getting started" },
-    { slug: "interviews", title: "Set up an interview" },
-    { slug: "interviews/candidates", title: "For candidates" },
-    { slug: "faq", title: "Questions and problems" },
-    { slug: "local-setup", title: "Run it on your computer" },
-];
+const PLACES = ["getting-started", "interviews", "interviews/candidates", "faq", "local-setup"];
 
 export default function NotFound() {
     return (
@@ -31,7 +24,7 @@ export default function NotFound() {
                         <SearchButton />
                         <Link href="/" className="qd-btn qd-btn-quiet">To the start</Link>
                     </div>
-                    <ul>{PLACES.map(({ slug, title }) => <li key={slug}><Link href={docsPath(slug)}>{title}</Link></li>)}</ul>
+                    <ul>{PLACES.map(linkTo).map(({ href, title }) => <li key={href}><Link href={href}>{title}</Link></li>)}</ul>
                 </div>
                 <svg viewBox="0 0 420 300" aria-hidden="true">
                     <Ink d={sketchRect(30, 60, 130, 80, 3)} />
