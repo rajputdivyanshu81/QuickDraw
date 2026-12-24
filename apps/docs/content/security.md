@@ -11,7 +11,7 @@ Please do not write about a security problem in a public issue. Use a private wa
 
 - [Clerk](https://clerk.com) handles accounts and passwords. QuickDraw never sees your password.
 - The browser sends a token from Clerk with each request to the HTTP server, and once when it opens the WebSocket. Both servers check it with the secret key.
-- Only one request to the HTTP server works without a login. It finds the number of an ordinary room by its name.
+- Three requests to the HTTP server work without a login. One finds the number of an ordinary room by its name. `GET /health` only says that the server is awake. `POST /reminders/run` needs its own secret.
 
 ## Who may open a room
 
@@ -19,7 +19,8 @@ Please do not write about a security problem in a public issue. Use a private wa
 
 | Kind of room | Who gets in |
 | --- | --- |
-| `LINK`: ordinary and practice rooms | Everyone who is signed in and has the link |
+| `LINK`: ordinary rooms and design rounds | Everyone who is signed in and has the link |
+| `PRIVATE`: the code of a DSA practice page | Its owner |
 | `PRIVATE`: interviews | The owner, and people who accepted an invite or signed in with the email address that the interviewer entered |
 
 > [!WARNING]
@@ -31,11 +32,19 @@ Please do not write about a security problem in a public issue. Use a private wa
 - The secret is behind the `#` in the address, so browsers do not send it to the server with the page request.
 - The database holds only a SHA-256 hash of it. Nobody can read a link from the database.
 - A person can try ten links in a minute.
+- When the email address of the candidate changes, links that QuickDraw sent to the old address stop working.
+
+## Emails
+
+- An email goes only to the address that is saved with the interview, in a fixed text. Only the title and the notes come from the interviewer.
+- An account can send 20 in a day. The count is in the database.
+- Reminders have no invite link in them.
 
 ## In an interview
 
 - The server sends the problem, the notes and the code to a candidate only after the start.
 - Private notes, the interviewer guide and what to look for are never sent to a candidate.
+- The candidate cannot open the room after 15 minutes from the finish. The database decides this for HTTP and for the WebSocket.
 - When someone is removed, the server closes the room for them at once and takes them out of the call.
 
 ## What people type
