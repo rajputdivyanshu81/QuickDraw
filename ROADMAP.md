@@ -18,7 +18,7 @@ This document outlines the planned features and improvements for QuickDraw.
 - [x] **DSA practice**: Search and filter the 150 problems, solve each on its own page, and come back to your code. With earlier answers, progress by topic, days in a row, and a timer of 20, 30 or 45 minutes.
 - [ ] **Layers Panel**: Manage drawing layers for complex designs.
 - [ ] **Image Uploads**: Drag and drop images directly onto the canvas.
-- [ ] **Export Options**: Export to SVG, PNG, and high-quality PDF.
+- [ ] **Export Options**: Export to SVG. PNG and PDF already work.
 
 ## Phase 3: Team Collaboration (Upcoming 📅)
 - [x] **Video Calls**: Camera, microphone, screen sharing and recording in every room.
