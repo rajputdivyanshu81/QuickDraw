@@ -696,12 +696,16 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
         const worldPos = screenToWorld(e.offsetX, e.offsetY);
 
+        const unfinished = draftArrow !== null;
+        draftArrow = null;
+
         if (panning) {
             panning = false;
             canvas.style.cursor = restingCursor();
+            // An arrow that was being drawn when the panning began would stay on the screen
+            if (unfinished) redraw();
             return;
         }
-        draftArrow = null;
 
         if (selectedTool === "lasso-copy") {
             if (currentPath.length > 2) {

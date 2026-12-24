@@ -158,6 +158,28 @@ it('only changes shapes in its own room', async () => {
     await until(() => expect(db.chat.findFirst).toHaveBeenCalledWith({ where }));
 });
 
+it('does not bring back a deleted shape, but waits for one that is still being saved', async () => {
+    const a = await connect('owner'), b = await connect('friend');
+    await join(a, 1); await join(b, 1);
+    db.chat.findFirst.mockResolvedValue(null);
+    a.send({ type: 'update_shape', roomId: 1, shape: { id: 'gone' } });
+    await until(() => expect(db.chat.findFirst).toHaveBeenCalled());
+    await settle(a); await settle(b);
+    expect(withoutPings(b)).toEqual([]);
+    expect(db.chat.update).not.toHaveBeenCalled();
+
+    db.chat.findFirst.mockClear();
+    db.chat.findFirst.mockResolvedValue({ id: 3 });
+    let saved = () => {};
+    db.chat.create.mockReturnValueOnce(new Promise<void>(done => { saved = done; }));
+    a.send(draw(1, 'fresh'));
+    a.send({ type: 'update_shape', roomId: 1, shape: { id: 'fresh' } });
+    await settle(a);
+    expect(db.chat.findFirst).not.toHaveBeenCalled();
+    saved();
+    await until(() => expect(withoutPings(b).map((m: { type: string }) => m.type)).toEqual(['chat', 'update_shape']));
+});
+
 it('leaving stops both receiving and writing', async () => {
     const a = await connect('owner'), b = await connect('friend');
     await join(a, 1); await join(b, 1);

@@ -336,6 +336,9 @@ wss.on('connection', async function connection(ws, request) {
     }
   }
 
+  // Messages are handled side by side, so a change can arrive while its new shape is still being saved
+  const saving = new Set<Promise<unknown>>();
+
   async function processMessage(event: ClientMessage) {
     if (event.type === "join_room") {
       if (!joined.has(event.roomId)) joined.set(event.roomId, null);
@@ -386,10 +389,17 @@ wss.on('connection', async function connection(ws, request) {
     const self = users.find(u => u.ws === ws);
 
     switch (event.type) {
-      case "chat":
-        await prismaClient.chat.create({ data: { roomId, message: event.message, userId } });
+      case "chat": {
+        const create = prismaClient.chat.create({ data: { roomId, message: event.message, userId } });
+        saving.add(create);
+        try {
+          await create;
+        } finally {
+          saving.delete(create);
+        }
         broadcast(roomId, { type: "chat", message: event.message });
         return;
+      }
 
       case "delete_shape":
         await prismaClient.chat.deleteMany({
@@ -399,15 +409,16 @@ wss.on('connection', async function connection(ws, request) {
         return;
 
       case "update_shape": {
+        await Promise.allSettled(saving);
         const existing = await prismaClient.chat.findFirst({
           where: { roomId, message: { contains: `"id":"${event.shape.id}"` } }
         });
-        if (existing) {
-          await prismaClient.chat.update({
-            where: { id: existing.id },
-            data: { message: JSON.stringify({ shape: event.shape }) }
-          });
-        }
+        // Someone deleted it. Others would get a shape that is gone after a reload.
+        if (!existing) return;
+        await prismaClient.chat.update({
+          where: { id: existing.id },
+          data: { message: JSON.stringify({ shape: event.shape }) }
+        });
         broadcast(roomId, { type: "update_shape", shape: event.shape });
         return;
       }

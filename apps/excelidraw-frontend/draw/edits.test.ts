@@ -112,6 +112,23 @@ describe('arrows that are joined to shapes', () => {
         expect(shapes).toEqual([box('A'), moved]);
     });
 
+    it('keep what someone else changed on them while the shape was gone', () => {
+        const { shapes, history, commit } = start(box('C', 800), arrow('label', 'A', 'B'), arrow('moved', 'A', 'B'), arrow('other', 'A', 'B'), arrow('gone', 'A', 'B'));
+        commit(deletionOf(shapes, ['B']));
+        at(shapes, 'label').label = 'HTTP';
+        Object.assign(at(shapes, 'moved'), { endX: 77, endY: 88 });
+        at(shapes, 'other').toId = 'C';
+        shapes.splice(shapes.findIndex(s => s.id === 'gone'), 1);
+        const sent = history.undo(shapes);
+        expect(at(shapes, 'label')).toMatchObject({ fromId: 'A', toId: 'B', label: 'HTTP' });
+        expect(at(shapes, 'moved')).toMatchObject({ fromId: 'A', endX: 77, endY: 88 });
+        expect(at(shapes, 'moved').toId).toBeUndefined();
+        expect(at(shapes, 'other').toId).toBe('C');
+        expect(at(shapes, 'gone')).toBeUndefined();
+        // Arrows that did not change are not sent, or they would overwrite newer changes
+        expect(sent.map(m => m.type)).toEqual(['chat', 'update_shape']);
+    });
+
     it('become loose when "add box" is undone, and are joined by redo', () => {
         const { shapes, history, commit } = setup([box('A')]);
         commit([{ after: box('B', 400) }]);

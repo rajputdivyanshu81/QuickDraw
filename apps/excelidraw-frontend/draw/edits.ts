@@ -98,6 +98,27 @@ function withAttached(shapes: Shape[], edit: Edit): Edit {
     ];
 }
 
+/**
+ * Joins arrows again to the shapes that this edit brings back. Only the end that was left loose changes,
+ * and only if it is still where it was left, so a new label, move or join by someone else is kept.
+ */
+function rejoined(shapes: Shape[], edit: Edit): Edit {
+    const restored = new Set(edit.filter(c => c.after && !c.before).map(c => c.after!.id));
+    return edit.flatMap(change => {
+        const { before: loose, after: joined } = change;
+        if (loose?.type !== "arrow" || joined?.type !== "arrow") return [change];
+        const from = joined.fromId !== loose.fromId && restored.has(joined.fromId ?? "");
+        const to = joined.toId !== loose.toId && restored.has(joined.toId ?? "");
+        if (!from && !to) return [change];
+        const now = shapes.find(s => s.id === loose.id);
+        if (now?.type !== "arrow") return [];
+        const after = cloneShape(now);
+        if (from && !now.fromId && now.startX === loose.startX && now.startY === loose.startY) after.fromId = joined.fromId;
+        if (to && !now.toId && now.endX === loose.endX && now.endY === loose.endY) after.toId = joined.toId;
+        return after.fromId === now.fromId && after.toId === now.toId ? [] : [{ before: cloneShape(now), after }];
+    });
+}
+
 export class History {
     private undoStack: Edit[] = [];
     private redoStack: Edit[] = [];
@@ -125,7 +146,7 @@ export class History {
         this.openGroup = undefined;
         const edit = this.undoStack.pop();
         if (!edit) return [];
-        const backwards = withAttached(shapes, reverse(edit));
+        const backwards = withAttached(shapes, rejoined(shapes, reverse(edit)));
         this.redoStack.push(reverse(backwards));
         return applyEdit(shapes, backwards);
     }
@@ -134,7 +155,7 @@ export class History {
         this.openGroup = undefined;
         const edit = this.redoStack.pop();
         if (!edit) return [];
-        const forwards = withAttached(shapes, edit);
+        const forwards = withAttached(shapes, rejoined(shapes, edit));
         this.undoStack.push(forwards);
         return applyEdit(shapes, forwards);
     }
