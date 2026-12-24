@@ -1,7 +1,7 @@
 # Third-party notices
 
 ## CodeSync
-The 3D scene and parts of the landing page (`components/landing/` and `app/landing.css` in `apps/excelidraw-frontend`), the colours in `app/globals.css`, and parts of the video call, scheduling and recording screens (`components/call/` and `components/interview/`), are adapted from CodeSync, https://github.com/Akarshkushwaha/interview-platform, which its README licenses under MIT.
+The 3D scene and parts of the landing page (`components/landing/` and `app/landing.css` in `apps/excelidraw-frontend`), the colours in `app/globals.css`, and parts of the video call, scheduling and recording screens (`components/call/` and `components/interview/`), and the scene of the docs site (`components/home/stage/` in `apps/docs`), are adapted from CodeSync, https://github.com/Akarshkushwaha/interview-platform, which its README licenses under MIT.
 
 Copyright (c) 2026 Akarsh Kushwaha
 
