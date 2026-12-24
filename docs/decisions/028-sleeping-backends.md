@@ -22,6 +22,8 @@ So keeping both awake all day would take the site down for half of every month.
 
 **A room connects at once, as before.** Render holds the connection while the server starts. If the server has not answered after 4 seconds, the room says that it is waking up. When it answers, the room tries again at once instead of at its next turn.
 
+**Pages wait for a server that is starting.** A request gives up after 20 seconds, which is less than a start takes. That time now counts from when the server is awake (`awake` in `lib/interviews-api.ts`). Meanwhile the page says that the server is waking up. If the host refuses a request during the start, reading is tried again. A change is never sent twice.
+
 **A bot keeps both awake from 10:00 to 20:00 India time.** It is a job for each server on cron-job.org that calls `/health` every 10 minutes. Outside those hours the wake-up above is enough.
 
 **No `healthCheckPath` in `render.yaml`.** Render checks today that the port is open, which is enough. With a path it also restarts a server that answers slowly for a minute, and its docs do not say whether those requests count as traffic. If they did, both servers would stay awake and use up the free hours.

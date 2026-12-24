@@ -163,6 +163,65 @@ describe("error messages", () => {
     });
 });
 
+describe("while the server is starting", () => {
+    function sleeping(send: (url: string, init: RequestInit) => Promise<Response>) {
+        let wake!: (awake: boolean) => void;
+        const awake = new Promise<boolean>((resolve) => { wake = resolve; });
+        const api = createInterviewsApi({ baseUrl: "", getToken: async () => "t", fetch: send as unknown as typeof fetch, timeoutMs: 20, awake: () => awake });
+        return { api, wake };
+    }
+    const longerThanTheLimit = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+    it("waits, and counts the time limit from when it is awake", async () => {
+        let answer!: (response: Response) => void;
+        const { api, wake } = sleeping(() => new Promise((resolve) => { answer = resolve; }));
+        const asked = api.get(7);
+        await longerThanTheLimit();
+        answer(reply(200, { fine: true }));
+        expect(await asked).toEqual({ fine: true });
+        wake(true); // later than the answer, so nothing is left to give up
+
+        const awakeButStuck = sleeping(() => new Promise(() => {}));
+        const failed = failure(awakeButStuck.api.get(7));
+        awakeButStuck.wake(true);
+        expect(await failed).toMatchObject({ status: 0, retryable: true });
+    });
+
+    it("gives up when it never wakes", async () => {
+        const { api, wake } = sleeping(() => new Promise(() => {}));
+        const failed = failure(api.get(7));
+        wake(false);
+        expect(await failed).toMatchObject({ status: 0, retryable: true });
+    });
+
+    it.each([["does not answer", new TypeError("Failed to fetch")], ["answers for it", reply(503)]])(
+        "reads again when the host %s, but never sends a change twice", async (_, refusal) => {
+            const send = vi.fn(async () => {
+                if (send.mock.calls.length > 1) return reply(200, { fine: true });
+                if (refusal instanceof Error) throw refusal;
+                return refusal.clone();
+            });
+            const reading = sleeping(send);
+            const read = reading.api.get(7);
+            await longerThanTheLimit();
+            expect(send).toHaveBeenCalledTimes(1);
+            reading.wake(true);
+            expect(await read).toEqual({ fine: true });
+
+            send.mockClear();
+            const changing = sleeping(send);
+            expect((await failure(changing.api.again(7))).retryable).toBe(true);
+            changing.wake(true);
+            await longerThanTheLimit();
+            expect(send).toHaveBeenCalledTimes(1);
+        });
+
+    it("says no at once when the server itself said no", async () => {
+        const { api } = sleeping(async () => reply(404));
+        expect((await failure(api.get(7))).status).toBe(404);
+    });
+});
+
 describe("agreement with the server's schemas", () => {
     it("uses the same rubric items", () => {
         expect(RUBRIC.map(({ key }) => key)).toEqual(Object.keys(ScoresSchema.shape));

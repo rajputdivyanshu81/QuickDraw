@@ -209,9 +209,14 @@ interface ClientOptions {
     getToken: GetToken;
     fetch?: typeof fetch;
     timeoutMs?: number;
+    /**
+     * Whether the server woke up. The host can hold a request for a minute while the server
+     * starts, so the time limit counts from the moment it is awake.
+     */
+    awake?: () => Promise<boolean>;
 }
 
-export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs = 20_000 }: ClientOptions) {
+export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs = 20_000, awake }: ClientOptions) {
     async function attempt(method: string, path: string, body: unknown, skipCache: boolean, signal: AbortSignal) {
         // Asked for every time, because Clerk tokens last about a minute.
         const token = await getToken(skipCache ? { skipCache } : undefined);
@@ -233,12 +238,20 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
         let stop = () => {};
+        let done = false;
+        let starting = Boolean(awake);
         // Raced as well as aborted, because getToken has no way to be aborted.
         const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
+            const giveUp = () => {
                 reject(new InterviewApiError(0, NETWORK_MESSAGE));
                 controller.abort();
-            }, limitMs);
+            };
+            const startTimer = () => { timer = setTimeout(giveUp, limitMs); };
+            if (!awake) startTimer();
+            else void awake().then((isAwake) => {
+                starting = !isAwake;
+                if (!done) (isAwake ? startTimer : giveUp)();
+            });
             stop = () => {
                 reject(signal!.reason);
                 controller.abort();
@@ -250,9 +263,13 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             try {
                 return await attempt(method, path, body, false, controller.signal);
             } catch (e) {
+                if (controller.signal.aborted) throw e;
                 // A refused login never reached the route, so sending it again is safe.
-                if (!(e instanceof InterviewApiError && e.session) || controller.signal.aborted) throw e;
-                return attempt(method, path, body, true, controller.signal);
+                if (e instanceof InterviewApiError && e.session) return attempt(method, path, body, true, controller.signal);
+                // The host may refuse while the server starts. Only for reading, which can always be done twice.
+                const answered = e instanceof InterviewApiError && e.status < 500;
+                if (answered || method !== "GET" || !starting || !(await awake!())) throw e;
+                return attempt(method, path, body, false, controller.signal);
             }
         };
         try {
@@ -261,6 +278,7 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             if (signal?.aborted) throw signal.reason;
             throw e instanceof InterviewApiError ? e : new InterviewApiError(0, NETWORK_MESSAGE);
         } finally {
+            done = true;
             clearTimeout(timer);
             signal?.removeEventListener("abort", stop);
         }

@@ -7,6 +7,7 @@ import { LogoMark } from "./landing/Logo";
 import { Notice } from "./Notice";
 import { useInterviewsApi, useInterviewStatus } from "@/hooks/useInterviews";
 import { useRoomSocket } from "@/hooks/useRoomSocket";
+import { WAKING_TEXT } from "@/lib/wake-backends";
 
 /** Instead of the room, while it loads or when it cannot open. */
 function Message({ children, busy = false }: { children: ReactNode; busy?: boolean }) {
@@ -36,7 +37,7 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
     }
     if (!socket || !token || !everLive) {
         return <Message busy><p role="status" className="max-w-md">{server === "waking"
-            ? "The server was asleep and is waking up. This can take a minute."
+            ? WAKING_TEXT
             : server === "unreachable" || status === "reconnecting" ? "Can't reach the drawing server. Still trying..." : "Opening the room..."}</p></Message>;
     }
     // RoomSocket has everything the board, chat and call use from a WebSocket

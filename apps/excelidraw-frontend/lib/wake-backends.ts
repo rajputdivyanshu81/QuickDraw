@@ -2,6 +2,7 @@ import { HTTP_BACKEND, WS_URL } from "@/config";
 
 /** An awake server answers sooner than this. */
 export const ASLEEP_AFTER_MS = 4_000;
+export const WAKING_TEXT = "The server was asleep and is waking up. This can take a minute.";
 const RETRY_MS = 3_000;
 const GIVE_UP_MS = 90_000;
 /** They fall asleep after 15 minutes, so an older answer says nothing. */

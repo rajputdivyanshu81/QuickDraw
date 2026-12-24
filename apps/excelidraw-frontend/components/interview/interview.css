@@ -124,6 +124,7 @@
 .iv-booked .qd-icon-btn[aria-expanded="true"] { background: var(--iv-text); color: var(--board); }
 .iv-list :is(.iv-switch-text, .iv-new-link) strong { display: inline; }
 .iv-confirm { margin-top: 20px; padding: 12px 14px; border-left: 4px solid var(--marigold); background: var(--iv-field); font-size: 15px; }
+.iv-waking { margin: 0 0 28px; }
 .iv-plan { margin-top: 10px; font-size: 18px; font-weight: 600; }
 .iv-again { margin-top: 24px; }
 .iv h2[tabindex] { scroll-margin-top: 110px; }
