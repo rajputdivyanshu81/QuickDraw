@@ -21,7 +21,7 @@ Each app has an example file called `.env.example`. Copy it to `.env` and fill i
 | `NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL` | No | Where people go after they log in |
 | `NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL` | No | Where people go after they sign up |
 | `NEXT_PUBLIC_HTTP_BACKEND` | In production | Address of the HTTP server. Without it: `http://localhost:3001` |
-| `NEXT_PUBLIC_WS_URL` | In production | Address of the WebSocket server. Without it: `ws://localhost:8080` |
+| `NEXT_PUBLIC_WS_URL` | In production | Address of the WebSocket server. Without it: `ws://localhost:8080`. The older name `NEXT_PUBLIC_WS_BACKEND` still works |
 | `NEXT_PUBLIC_DOCS_URL` | No | Address of your own docs. Without it, links go to the public docs. |
 
 These values are read when the site is built. Build again after you change one.

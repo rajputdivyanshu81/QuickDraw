@@ -18,7 +18,7 @@ export const AI_AT: V3 = [12.4, 0, 3];
 const Y = 0.22;
 
 /** How far from the middle of each part a parcel goes in or comes out. */
-const enum Edge { Browser = 1.2, Socket = 1.25, Http = 1.2, Data = 1.55, Outside = 1.2 }
+const EDGE = { browser: 1.2, socket: 1.25, http: 1.2, data: 1.55, outside: 1.2 };
 
 export class Path {
     readonly lengths: number[];
@@ -49,17 +49,17 @@ export class Path {
 }
 
 /** Both browsers keep one line to the WebSocket server, and ask the HTTP server over another one. */
-const TO_SOCKET = BROWSERS_AT.map((at) => new Path([at, [SOCKET_AT[0], 0, at[2]], SOCKET_AT], Edge.Browser, Edge.Socket));
-const TO_HTTP = BROWSERS_AT.map((at) => new Path([at, [-4.5, 0, at[2]], [-4.5, 0, 5.3], [HTTP_AT[0], 0, 5.3], HTTP_AT], Edge.Browser, Edge.Http));
+const TO_SOCKET = BROWSERS_AT.map((at) => new Path([at, [SOCKET_AT[0], 0, at[2]], SOCKET_AT], EDGE.browser, EDGE.socket));
+const TO_HTTP = BROWSERS_AT.map((at) => new Path([at, [-4.5, 0, at[2]], [-4.5, 0, 5.3], [HTTP_AT[0], 0, 5.3], HTTP_AT], EDGE.browser, EDGE.http));
 /** Video goes past the servers. */
 const TO_VIDEO = [
-    new Path([BROWSERS_AT[0]!, [BROWSERS_AT[0]![0], 0, -5], [VIDEO_AT[0], 0, -5], VIDEO_AT], 0.6, Edge.Outside),
-    new Path([BROWSERS_AT[1]!, [-9.2, 0, 2.6], [-9.2, 0, -5], [VIDEO_AT[0], 0, -5], VIDEO_AT], Edge.Browser, Edge.Outside),
+    new Path([BROWSERS_AT[0]!, [BROWSERS_AT[0]![0], 0, -5], [VIDEO_AT[0], 0, -5], VIDEO_AT], 0.6, EDGE.outside),
+    new Path([BROWSERS_AT[1]!, [-9.2, 0, 2.6], [-9.2, 0, -5], [VIDEO_AT[0], 0, -5], VIDEO_AT], EDGE.browser, EDGE.outside),
 ];
-const SOCKET_DATA = new Path([SOCKET_AT, DATA_AT], Edge.Socket, Edge.Data);
-const HTTP_DATA = new Path([HTTP_AT, [DATA_AT[0], 0, HTTP_AT[2]], DATA_AT], Edge.Http, Edge.Data);
-const HTTP_RUNNER = new Path([HTTP_AT, [8.6, 0, HTTP_AT[2]], [8.6, 0, 0], RUNNER_AT], Edge.Http, Edge.Outside);
-const HTTP_AI = new Path([HTTP_AT, AI_AT], Edge.Http, Edge.Outside);
+const SOCKET_DATA = new Path([SOCKET_AT, DATA_AT], EDGE.socket, EDGE.data);
+const HTTP_DATA = new Path([HTTP_AT, [DATA_AT[0], 0, HTTP_AT[2]], DATA_AT], EDGE.http, EDGE.data);
+const HTTP_RUNNER = new Path([HTTP_AT, [8.6, 0, HTTP_AT[2]], [8.6, 0, 0], RUNNER_AT], EDGE.http, EDGE.outside);
+const HTTP_AI = new Path([HTTP_AT, AI_AT], EDGE.http, EDGE.outside);
 export const PATHS = [...TO_SOCKET, ...TO_HTTP, ...TO_VIDEO, SOCKET_DATA, HTTP_DATA, HTTP_RUNNER, HTTP_AI];
 
 /** 0 is sent by a browser, 1 is an answer, 2 is video and sound. */

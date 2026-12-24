@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# QuickDraw docs
 
-## Getting Started
-
-First, run the development server:
+The website with the guides and the pages for developers: https://quick-draw-docs.vercel.app
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm --filter docs dev     # http://localhost:3006
+pnpm --filter docs test    # the Markdown reader and the search
+pnpm --filter docs build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+It needs no settings, no database and no other app.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Change a page
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The text is in `content/`. The address of `content/board/icons.md` is `/docs/board/icons`. Each file starts with a title and a description:
 
-## Learn More
+```md
+---
+title: Icons
+description: Find an icon and put it on the board.
+---
+```
 
-To learn more about Next.js, take a look at the following resources:
+To add a page, make the file and add its name to `lib/nav.ts`. This list is also the order of the menu and of the links to the next page.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Take every statement from the code. If a button, a limit or a route changes, change its page in the same pull request.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## What a page can hold
 
-## Deploy on Vercel
+`lib/markdown.ts` reads these parts of Markdown and nothing else. Anything it does not know stops the build, and so does a link to a page or a heading that does not exist.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- `##` and `###` headings, paragraphs, tables
+- Lists. A numbered list starts with `1.`. Indent what belongs to an item.
+- `**bold**`, `` `code` ``, `[links](/docs/board#move-around)`, `<kbd>Ctrl</kbd>`
+- Code between lines of ` ``` `. Words after the language become the title.
+- Pictures from `public/` on a line of their own: `![What it shows](/images/room-call.png "A caption")`
+- Notes that start with `> [!NOTE]`, `> [!TIP]` or `> [!WARNING]`
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Style
+
+The colours, the fonts and the 3D scene are copied from the main site in `apps/excelidraw-frontend`, so change both together. `app/globals.css` has the colours, `app/site.css` what all pages share, `app/docs/docs.css` the articles and `app/home.css` the home page. Only the home page loads three.js.
+
+The reasons are in [ADR 026](../../docs/decisions/026-docs-site.md).

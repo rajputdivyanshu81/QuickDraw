@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { cache } from "react";
 import { isDrawing } from "./drawings.ts";
 import { docsPath } from "./links.ts";
 import { linksOf, parseDocument, plainText, textOf, type Block, type Document } from "./markdown.ts";
@@ -54,15 +55,12 @@ function check(pages: Page[]) {
     if (mistakes.length) throw new Error(mistakes.join("\n"));
 }
 
-let loaded: Page[] | undefined;
-
-export function getPages(): Page[] {
-    // While writing, a reload of the page has to show the new text
-    if (loaded && process.env.NODE_ENV === "production") return loaded;
+/** All pages, in the order of the menu. Read once for each page that is made. */
+export const getPages = cache((): Page[] => {
     const pages = GROUPS.flatMap((group) => group.pages.map((slug) => load(slug, group.title)));
     check(pages);
-    return (loaded = pages);
-}
+    return pages;
+});
 
 export function getMenu(): MenuGroup[] {
     const pages = getPages();
