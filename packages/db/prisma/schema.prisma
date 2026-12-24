@@ -227,7 +227,7 @@ model DsaProgress {
   solvedAt  DateTime?
   /// Of the last Submit
   language  String?
-  /// Their own board for this problem. Deleting the board keeps the row.
+  /// The private room with their code for this problem. Deleting the board keeps the row.
   roomId    Int?
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   room      Room?     @relation(fields: [roomId], references: [id], onDelete: SetNull)

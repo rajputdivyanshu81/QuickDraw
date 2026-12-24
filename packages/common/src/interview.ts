@@ -47,10 +47,12 @@ export const OWN_QUESTION_ID = 'own-question';
 
 const YEAR_MS = 366 * 24 * 60 * 60_000;
 const emptyToNull = (text: string | null) => text || null;
+/** A title stands in our emails, where lines of its own would look like ours. */
+const oneLine = (text: string) => text.replace(/\s+/g, ' ');
 
 /** What the candidate is told before the interview, so the title must not name the problem. */
 export const ScheduleSchema = z.object({
-    title: z.string().trim().min(1).max(120),
+    title: z.string().trim().min(1).max(120).transform(oneLine),
     /** null for an interview without a fixed time */
     startsAt: z.string().datetime({ offset: true }).nullable()
         .refine((at) => at === null || Date.parse(at) < Date.now() + YEAR_MS),

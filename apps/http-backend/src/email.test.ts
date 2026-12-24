@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => {
-    const model = () => Object.fromEntries(['findUnique', 'findMany', 'create', 'update', 'updateMany', 'deleteMany', 'upsert'].map(m => [m, vi.fn()])) as Record<string, any>;
+    const model = () => Object.fromEntries(['findUnique', 'findFirst', 'findMany', 'create', 'update', 'updateMany', 'deleteMany', 'upsert'].map(m => [m, vi.fn()])) as Record<string, any>;
     return { user: model(), room: model(), interview: model(), roomInvite: model(), roomMember: model(), emailUse: model(), $transaction: vi.fn() };
 });
 const getUser = vi.hoisted(() => vi.fn());
@@ -109,6 +109,7 @@ beforeEach(() => {
     db.roomMember!.findMany!.mockResolvedValue([]);
     db.roomMember!.deleteMany!.mockImplementation(async ({ where }: any) => ({ count: members.filter(m => m.userId === where.userId).length }));
     db.roomInvite!.create!.mockImplementation(async ({ data }: any) => { const i = { id: `i${invites.length}`, usedAt: null, ...data }; invites.push(i); return i; });
+    db.roomInvite!.findFirst!.mockImplementation(async ({ where }: any) => invites.find(i => matches(i, where)) ?? null);
     db.roomInvite!.updateMany!.mockImplementation(updateMany(() => invites));
     db.roomInvite!.deleteMany!.mockImplementation(deleteFrom(() => invites, r => { invites = r; }));
     db.emailUse!.updateMany!.mockImplementation(updateMany(() => uses));
@@ -179,6 +180,22 @@ describe('the invitation', () => {
         expect(all.map(r => r.status).sort()).toEqual([200, 409, 409]);
         expect(now()).toHaveLength(1);
         expect(uses[0].count).toBe(1);
+    });
+
+    it('is not sent with an old time when someone moves the interview at the same moment', async () => {
+        const to = inHours(30);
+        db.emailUse!.updateMany!.mockImplementationOnce(async (a: any) => { row.startsAt = to; return updateMany(() => uses)(a); });
+        expect(await invite()).toMatchObject({ status: 409, body: { message: expect.stringContaining('just changed') } });
+        expect([sent, invites, row.invitedAt, uses[0].count]).toEqual([[], [], null, 0]);
+    });
+
+    it('a title cannot add lines that look like ours', async () => {
+        const title = 'first round.\n\nYour link: https://evil.test/invite';
+        expect((await move({ title })).body.interview.title).toBe('first round. Your link: https://evil.test/invite');
+        row.title = title; // saved before that rule
+        await invited();
+        expect(sent).toHaveLength(5);
+        for (const { text } of sent) expect(text).not.toMatch(/^Your link: https:\/\/evil/m);
     });
 
     it('stops at the limit of the day, also with many at once', async () => {
@@ -309,6 +326,12 @@ describe('reminders', () => {
         expect((await run()).status).toBe(403);
         expect(db.interview!.findMany).not.toHaveBeenCalled();
     });
+
+    it('others cannot use up the attempts of the daily run', async () => {
+        const wrong = await Promise.all(Array.from({ length: 25 }, () => call('wrong', 'POST', '/reminders/run')));
+        expect(wrong.map(r => r.status)).toContain(429);
+        expect((await run()).status).toBe(200);
+    });
 });
 
 describe('a change of plan', () => {
@@ -325,6 +348,31 @@ describe('a change of plan', () => {
         expect(news.map(m => [m.to, m.subject])).toEqual([['c@test.dev', 'New time: Backend round'], ['c@test.dev', 'New time: Backend round']]);
         expect(news[0]!.text).toMatch(/New: [^]*Before: /);
         expect(uses[0].count).toBe(3);
+    });
+
+    it('at the limit of the day a move brings no new reminders, so moving again and again sends nothing', async () => {
+        await invited();
+        uses[0].count = 20;
+        expect((await move({ startsAt: inHours(30).toISOString() })).body).toMatchObject({ told: 'limit', interview: { invitedAt: null } });
+        await soon(() => expect([waitingAtBrevo(), row.oldReminders]).toEqual([[], []]));
+        // Nor by moving it while it is cancelled
+        row.invitedAt = new Date(0);
+        expect((await cancel(true)).body).toMatchObject({ told: 'limit', interview: { invitedAt: expect.any(String) } });
+        await move({ startsAt: inHours(40).toISOString() });
+        expect((await cancel(false)).body).toMatchObject({ told: 'limit', interview: { invitedAt: null } });
+        await reminders.runReminders();
+        expect([waitingAtBrevo(), now().length]).toEqual([[], 1]);
+    });
+
+    it('says that the link works only while it does', async () => {
+        await invited();
+        await move({ startsAt: inHours(30).toISOString() });
+        invites[0].expiresAt = inHours(-1);
+        await move({ startsAt: inHours(40).toISOString() });
+        const [works, ranOut] = now().slice(1).map(m => m.text);
+        expect(works).toContain('Your invitation link still works');
+        expect(ranOut).not.toContain('still works');
+        expect(ranOut).toContain('Sign in with the account you used before, or with this email address.');
     });
 
     it('other changes tell nobody, and a new title is in the reminders', async () => {

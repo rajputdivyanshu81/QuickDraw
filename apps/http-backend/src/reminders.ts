@@ -5,9 +5,9 @@
  * `Interview.reminderBatch` is what Brevo has now. `Interview.oldReminders` is what it must not send any more.
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { REMINDERS, REMINDER_GAP_MS, fullWhen, remindersLeft } from '@repo/common/invitation';
+import { REMINDERS, REMINDER_GAP_MS, calledIn, fullWhen, remindersLeft } from '@repo/common/invitation';
 import { prismaClient } from '@repo/db/client';
 import { cancelBatch, forgetOldEmailCounts, isEmailReady, sendEmail, siteUrl, type Email } from './email.js';
 import { HttpError, handle } from './http.js';
@@ -26,7 +26,7 @@ const waiting = { startedAt: null, endedAt: null, cancelledAt: null } as const;
 function reminderTexts(name: string, { title, startsAt, timeZone, candidateEmail }: {
     title: string | null; startsAt: Date; timeZone: string | null; candidateEmail: string;
 }) {
-    const called = title || 'interview on QuickDraw';
+    const called = calledIn(title);
     const when = `When: ${fullWhen(startsAt.toISOString(), timeZone ?? 'UTC')}`;
     const subject = `Reminder: ${called}, in ${name}`;
     const page = `${siteUrl()}/interviews`;
@@ -160,16 +160,20 @@ export async function runReminders(): Promise<{ checked: number; failed: number;
 
 const digest = (text: string) => createHash('sha256').update(text).digest();
 
+function knowsSecret(req: Request): boolean {
+    const secret = process.env.REMINDER_SECRET?.trim();
+    const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+    // Compared as digests, which have one length, in a time that tells nothing about the secret
+    return !!secret && timingSafeEqual(digest(given), digest(secret));
+}
+
 /** Only for the daily job on GitHub. It sends no address and learns none. */
 export function createRemindersRouter(): Router {
     const router = Router();
-    // One count for everybody: only one job uses this
-    router.use(rateLimit({ windowMs: 60_000, limit: 20, keyGenerator: () => 'all', standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many attempts' } }));
+    // One count for everybody without the secret. The job itself is never counted, so nobody can lock it out.
+    router.use(rateLimit({ windowMs: 60_000, limit: 20, skip: knowsSecret, keyGenerator: () => 'all', standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many attempts' } }));
     router.post('/run', handle(async (req, res) => {
-        const secret = process.env.REMINDER_SECRET?.trim();
-        const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
-        // Compared as digests, which have one length, in a time that tells nothing about the secret
-        if (!secret || !timingSafeEqual(digest(given), digest(secret))) throw new HttpError(403, 'Not allowed');
+        if (!knowsSecret(req)) throw new HttpError(403, 'Not allowed');
         if (!isEmailReady()) throw new HttpError(501, 'Email is not set up on this server');
         const result = await runReminders();
         // So that the job tries again

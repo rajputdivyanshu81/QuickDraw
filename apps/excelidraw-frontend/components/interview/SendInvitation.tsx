@@ -65,5 +65,5 @@ export function SendInvitation({ interview, onSent }: { interview: Interview; on
 /** What to tell the interviewer when the email about a change did not go out. */
 export const notTold = (told: Told | undefined) =>
     told === "failed" ? "The email to the candidate could not be sent. Tell them yourself."
-        : told === "limit" ? "You reached today's limit for emails, so the candidate was not told. Tell them yourself."
+        : told === "limit" ? "You reached today's limit for emails, so the candidate was not told and gets no more reminders. Tell them yourself."
             : null;

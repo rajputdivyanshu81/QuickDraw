@@ -21,6 +21,8 @@ An interviewer had to copy the invitation and send it from their own mail app. N
 
 **A change is saved first and told afterwards.** The candidate gets an email about a new time, a cancellation, or an interview that is on again. If that email fails, or the limit is reached, the page asks the interviewer to tell them.
 
+**At the daily limit a move also ends the reminders.** Every change of time that we email is counted. Without this rule, someone at the limit could move an interview again and again and get new reminders each time. The invitation then has to be sent again.
+
 **A new address stops the links that we emailed** (`RoomInvite.emailed`), because the old one may have been mistyped. So does removing the person who was booked. Links that were copied by hand keep working.
 
 **We say "on its way", never "delivered".** Brevo's answer only means that it accepted the email.

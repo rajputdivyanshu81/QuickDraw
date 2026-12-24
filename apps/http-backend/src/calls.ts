@@ -2,13 +2,13 @@ import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, REJOIN_MINUTES, RECORDING_DAYS, RecordCallSchema, RecordingKeySchema,
+    EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, RECORDING_DAYS, RecordCallSchema, RecordingKeySchema,
     ShareRecordingSchema,
     type CallInfo, type CallTicket, type Recording, type RecordingList
 } from '@repo/common/call';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, type RoomAccessRole } from '@repo/db/access';
-import { canControlInterview, interviewMode } from '@repo/db/interview-access';
+import { candidatePhase, canControlInterview, interviewMode, interviewTimes } from '@repo/db/interview-access';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { boardName } from './room-name.js';
@@ -69,14 +69,14 @@ async function openCall(roomId: number) {
 async function entryRules(roomId: number, host: boolean, open: { createdAt: Date } | null, isInside = false): Promise<{ opensAt: Date | null; closed: string | null }> {
     const interview = await prismaClient.interview.findUnique({
         where: { roomId },
-        select: { startsAt: true, startedAt: true, endedAt: true, cancelledAt: true, room: { select: { visibility: true } } }
+        select: { ...interviewTimes, startsAt: true, cancelledAt: true, room: { select: { visibility: true } } }
     });
     if (!interview || interviewMode(interview.room.visibility) !== 'company') return { opensAt: null, closed: null };
     const { startsAt, startedAt, endedAt, cancelledAt } = interview;
     if (cancelledAt) return { opensAt: null, closed: 'This interview was cancelled' };
     if (host) return { opensAt: null, closed: null };
     // A call can stay open without anyone in it, or go on with only the interviewers
-    const isTooLate = endedAt && !isInside && (!open || endedAt.getTime() + REJOIN_MINUTES * 60_000 < Date.now());
+    const isTooLate = !isInside && (candidatePhase('CANDIDATE', interview) === 'closed' || (endedAt && !open));
     // The interviewers opened this one for themselves. The candidate was never in it.
     const isAnotherCall = endedAt && open && open.createdAt > endedAt;
     if (isTooLate || isAnotherCall) return { opensAt: null, closed: 'This interview has ended' };
@@ -216,10 +216,12 @@ export async function deleteRoomRecordings(roomId: number): Promise<void> {
         if (!recordedAt) continue;
         await saveNewFiles(id);
         const rows = await prismaClient.callRecording.findMany({
-            where: { callId: id }, select: { id: true, callId: true, sessionId: true, filename: true }
+            where: { callId: id }, select: { id: true, callId: true, sessionId: true, filename: true, startedAt: true, endedAt: true }
         });
-        // Its file would come later, and then nobody could delete it
-        if (rows.length < recordingsStarted && recordedAt.getTime() + FILE_READY_MS > Date.now()) {
+        // A long file is never the last one of its recording, so it does not count.
+        const finished = rows.filter(({ startedAt, endedAt }) => endedAt.getTime() - startedAt.getTime() <= LONG_FILE_MS).length;
+        // The missing file would come later, and then nobody could delete it
+        if (finished < recordingsStarted && recordedAt.getTime() + FILE_READY_MS > Date.now()) {
             throw new HttpError(409, 'A recording of this board is not finished yet. Stop it or wait until it is ready, and then delete the board.');
         }
         files.push(...rows);

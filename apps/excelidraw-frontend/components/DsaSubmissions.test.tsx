@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ getToken: async () => "jwt" }) }));
 vi.mock("@/config", () => ({ HTTP_BACKEND: "http://api" }));
+vi.mock("@/lib/wake-backends", () => ({ wakeBackends: () => ({ http: Promise.resolve(true), ws: Promise.resolve(true) }) }));
 import { DsaSubmissions } from "./DsaSubmissions";
 
 let root: Root, box: HTMLElement, answers: Record<string, unknown>, asked: string[];

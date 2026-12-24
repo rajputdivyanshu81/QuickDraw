@@ -28,7 +28,10 @@ export interface InvitationInterview {
 
 const ROUNDS = { HLD: 'high-level design ', LLD: 'low-level design ' } as const;
 
-export const invitationSubject = ({ title }: Pick<InvitationInterview, 'title'>) => `Invitation: ${title || 'interview on QuickDraw'}`;
+/** How an email names the interview. On one line, or a title could look like a line of ours. */
+export const calledIn = (title: string | null) => title?.replace(/\s+/g, ' ') || 'interview on QuickDraw';
+
+export const invitationSubject = ({ title }: Pick<InvitationInterview, 'title'>) => `Invitation: ${calledIn(title)}`;
 
 /** The message for the candidate. It must not name the problem. */
 export function invitationText({ url, interview, expiresAt, videoCall = true, timeZone }: {
@@ -46,7 +49,7 @@ export function invitationText({ url, interview, expiresAt, videoCall = true, ti
         roundMinutes ? `Length: about ${roundMinutes} minutes` : ''
     ].filter(Boolean);
     return [
-        `You are invited to ${track === 'LLD' || track === 'HLD' ? `a ${ROUNDS[track]}` : 'an '}interview on QuickDraw${title ? `: ${title}` : ''}.`,
+        `You are invited to ${track === 'LLD' || track === 'HLD' ? `a ${ROUNDS[track]}` : 'an '}interview on QuickDraw${title ? `: ${calledIn(title)}` : ''}.`,
         '',
         ...(when.length ? [...when, ''] : []),
         `Your link: ${url}`,

@@ -7,7 +7,7 @@ import {
     CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
     RevealHintSchema, ScorecardSchema, ScoresSchema, SendInvitationSchema, ShareReviewSchema, type Schedule, type Setup
 } from '@repo/common/interview';
-import { fullWhen, invitationSubject, invitationText } from '@repo/common/invitation';
+import { calledIn, fullWhen, invitationSubject, invitationText } from '@repo/common/invitation';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
@@ -441,7 +441,7 @@ const stopEmailedLinks = (tx: Transaction, roomId: number) => tx.roomInvite.dele
 /** Emails a new link to the saved address of the candidate, in our own words. */
 async function sendInvitation(viewer: Viewer, timeZone: string) {
     const { userId, roomId, role, interview } = viewer;
-    const { id, candidateEmail, invitedAt } = interview;
+    const { id, candidateEmail, invitedAt, startsAt, title } = interview;
     if (!isEmailReady()) throw new HttpError(501, 'This server cannot send email. Copy the invitation and send it yourself.');
     if (!candidateEmail) throw new HttpError(409, 'Add the email address of the candidate first');
     if (interview.startedAt || interview.cancelledAt) throw new HttpError(409, 'This interview has started or was cancelled');
@@ -455,12 +455,15 @@ async function sendInvitation(viewer: Viewer, timeZone: string) {
     }
     const now = new Date();
     const claimed = await prismaClient.interview.updateMany({
-        where: { id, candidateEmail, startedAt: null, cancelledAt: null, OR: [{ invitedAt: null }, { invitedAt: { lt: before } }] },
+        // The time and title as well, because the email says them
+        where: { id, candidateEmail, startsAt, title, startedAt: null, cancelledAt: null, OR: [{ invitedAt: null }, { invitedAt: { lt: before } }] },
         data: { invitedAt: now, timeZone }
     });
     if (claimed.count === 0) {
         await returnDailyEmail(userId);
-        throw tooSoon;
+        const now = await prismaClient.interview.findUnique({ where: { id }, select: { invitedAt: true } });
+        if (now?.invitedAt && now.invitedAt > before) throw tooSoon;
+        throw new HttpError(409, 'This interview was just changed. Look at it again before you send the invitation.');
     }
 
     let inviteId: string | undefined;
@@ -492,9 +495,15 @@ type Told = 'sent' | 'failed' | 'limit';
 async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved' | 'cancelled' | 'back'): Promise<Told | undefined> {
     const { candidateEmail, title, startsAt, timeZone } = after;
     if (!isEmailReady() || !after.invitedAt || !candidateEmail) return undefined;
-    const called = title || 'interview on QuickDraw';
+    const called = calledIn(title);
     const when = (at: Date | null) => at ? fullWhen(at.toISOString(), timeZone ?? 'UTC') : 'no fixed time';
-    const page = `Your invitation link still works. If you have used it already, find the interview at ${siteUrl()}/interviews.`;
+    // It may have run out, or been used or deleted. Signing in with the saved address always works.
+    const link = change === 'cancelled' ? null : await prismaClient.roomInvite.findFirst({
+        where: { roomId: viewer.roomId, emailed: true, usedAt: null, expiresAt: { gt: new Date() } }, select: { id: true }
+    }).catch(() => null);
+    const page = link
+        ? `Your invitation link still works. If you have used it already, find the interview at ${siteUrl()}/interviews.`
+        : `You find the interview at ${siteUrl()}/interviews. Sign in with the account you used before, or with this email address.`;
     const [subject, text] = {
         moved: [`New time: ${called}`, `Your interview has a new time: ${called}.\n\nNew: ${when(startsAt)}\nBefore: ${when(viewer.interview.startsAt)}\n\n${page}`],
         cancelled: [`Cancelled: ${called}`, `Your interview was cancelled: ${called}.\n\nIt was planned for: ${when(startsAt)}\n\nYou do not need to do anything.`],
@@ -510,6 +519,12 @@ async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved
         return 'failed';
     }
 }
+
+/**
+ * Every emailed plan is counted, and brings new reminders with it. Without this, someone at the limit
+ * could move the interview again and again, and each time the reminders would go out once more.
+ */
+const forgetInvitation = (id: number) => prismaClient.interview.updateMany({ where: { id, invitedAt: { not: null } }, data: { invitedAt: null } });
 
 /**
  * The editor for shared notes puts the brief of a system design problem in the notes, and leaves
@@ -528,6 +543,16 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         limit: 10,
         keyGenerator: userIdOf,
         message: { message: 'Too many attempts, please try again in a minute' },
+        standardHeaders: 'draft-7',
+        legacyHeaders: false
+    });
+
+    // Each change can mean several requests to the email service
+    const planLimiter = rateLimit({
+        windowMs: 60 * 1000,
+        limit: 30,
+        keyGenerator: userIdOf,
+        message: { message: 'Too many changes, please try again in a minute' },
         standardHeaders: 'draft-7',
         legacyHeaders: false
     });
@@ -671,7 +696,7 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         return { shown: all.slice(0, count), total: all.length };
     }));
 
-    router.put('/:roomId/schedule', handle(async req => {
+    router.put('/:roomId/schedule', planLimiter, handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
         const { roundMinutes, ...schedule } = parse(EditScheduleSchema, req.body);
         const fields = scheduleData(schedule);
@@ -692,8 +717,9 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
             });
         }, isNew || moved || fields.title !== old.title);
         const told = moved && !isNew && !old.cancelledAt ? await tellCandidate(viewer, { ...old, ...fields }, 'moved') : undefined;
+        if (told === 'limit') await forgetInvitation(old.id);
         syncRemindersLater(old.id);
-        return { ...saved, told };
+        return { interview: { ...saved.interview, ...(told === 'limit' && { invitedAt: null }) }, told };
     }));
 
     router.put('/:roomId/question', handle(async req => {
@@ -712,7 +738,7 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         });
     }));
 
-    router.put('/:roomId/cancelled', handle(async req => {
+    router.put('/:roomId/cancelled', planLimiter, handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
         const { cancelled } = parse(CancelInterviewSchema, req.body);
         const cancelledAt = cancelled ? viewer.interview.cancelledAt ?? new Date() : null;
@@ -726,8 +752,11 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         // Pressed twice, or in two windows, is still one change
         const changed = cancelled !== !!viewer.interview.cancelledAt;
         const told = changed && !interview.startedAt ? await tellCandidate(viewer, interview, cancelled ? 'cancelled' : 'back') : undefined;
-        syncRemindersLater(interview.id, cancelled);
-        return { interview: publicView(interview, viewer.role), told };
+        // After a cancellation there is nothing to remind of, and undoing it has to tell them again
+        const isOver = !cancelled && told === 'limit';
+        if (isOver) await forgetInvitation(interview.id);
+        syncRemindersLater(interview.id, cancelled || isOver);
+        return { interview: publicView({ ...interview, ...(isOver && { invitedAt: null }) }, viewer.role), told };
     }));
 
     // Afterwards the caller sends `member_removed` over the socket, which closes the room for that person.

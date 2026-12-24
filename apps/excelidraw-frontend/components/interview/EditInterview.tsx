@@ -27,6 +27,8 @@ export function EditInterview({ interview, onClose, onSaved }: {
     const [error, setError] = useState<unknown>(null);
     /** Everything is saved, but the candidate does not know */
     const [untold, setUntold] = useState<string | null>(null);
+    /** Kept, because saving again after a failure changes no time and so says nothing about it. */
+    const told = useRef<Parameters<typeof notTold>[0]>(undefined);
     const emails = !!interview.canEmail && !!interview.invitedAt;
     const newAddress = emails && form.email.trim().toLowerCase() !== (interview.candidateEmail ?? "");
 
@@ -46,11 +48,12 @@ export function EditInterview({ interview, onClose, onSaved }: {
         setBusy(true);
         let planSaved = false;
         try {
-            const { told } = await api.saveSchedule(interview.roomId, { ...read.schedule, roundMinutes: form.minutes });
+            const saved = await api.saveSchedule(interview.roomId, { ...read.schedule, roundMinutes: form.minutes });
             planSaved = true;
+            told.current = saved.told ?? told.current;
             if (picker.choice) await api.chooseQuestion(interview.roomId, picker.choice);
             await onSaved();
-            const warning = notTold(told);
+            const warning = notTold(told.current);
             if (!warning) return onClose();
             setUntold(warning);
             setBusy(false);
@@ -58,7 +61,7 @@ export function EditInterview({ interview, onClose, onSaved }: {
             setError(e);
             setBusy(false);
             if (planSaved) {
-                setProblem("The question was not saved. Everything else was.");
+                setProblem(["The question was not saved. Everything else was.", notTold(told.current)].filter(Boolean).join(" "));
                 void onSaved();
             }
         }

@@ -95,7 +95,7 @@ it.each(['/rooms/7', '/rooms/8', '/rooms/abc', '/rooms/0', '/rooms/99999999999']
 
 it('deletes the call and its recordings before the board', async () => {
     db.roomCall.findMany.mockResolvedValue([{ id: 'c1', openRoomId: 7, recordingsStarted: 2, recordedAt: ago(HOUR) }, { id: 'c0', openRoomId: null, recordingsStarted: 0, recordedAt: null }]);
-    db.callRecording.findMany.mockResolvedValue([1, 2].map(id => ({ id, callId: 'c1', sessionId: 's', filename: `f${id}` })));
+    db.callRecording.findMany.mockResolvedValue([1, 2].map(id => ({ id, callId: 'c1', sessionId: 's', filename: `f${id}`, startedAt: ago(HOUR), endedAt: ago(HOUR / 2) })));
     expect((await call('me', '/rooms/7', 'DELETE')).status).toBe(200);
     expect(order).toEqual(['call', 'file', 'file', 'rows']);
 });
@@ -106,6 +106,13 @@ it('waits for a recording that is not finished, and changes nothing', async () =
     expect(order).toEqual([]);
 });
 
+it('waits for the last file of a recording longer than two hours', async () => {
+    db.roomCall.findMany.mockResolvedValue([{ id: 'c1', openRoomId: 7, recordingsStarted: 1, recordedAt: ago(2.4 * HOUR) }]);
+    db.callRecording.findMany.mockResolvedValue([{ id: 1, callId: 'c1', sessionId: 's', filename: 'f', startedAt: ago(2.4 * HOUR), endedAt: ago(0.4 * HOUR) }]);
+    expect((await call('me', '/rooms/7', 'DELETE')).status).toBe(409);
+    expect(db.callRecording.deleteMany).not.toHaveBeenCalled();
+});
+
 it('does not wait for a file that never came', async () => {
     db.roomCall.findMany.mockResolvedValue([{ id: 'c1', openRoomId: null, recordingsStarted: 1, recordedAt: ago(6 * HOUR) }]);
     expect((await call('me', '/rooms/7', 'DELETE')).status).toBe(200);
@@ -114,7 +121,7 @@ it('does not wait for a file that never came', async () => {
 
 it('keeps the board when a file could not be deleted', async () => {
     db.roomCall.findMany.mockResolvedValue([{ id: 'c1', openRoomId: null, recordingsStarted: 1, recordedAt: ago(HOUR) }]);
-    db.callRecording.findMany.mockResolvedValue([{ id: 1, callId: 'c1', sessionId: 's', filename: 'f' }]);
+    db.callRecording.findMany.mockResolvedValue([{ id: 1, callId: 'c1', sessionId: 's', filename: 'f', startedAt: ago(HOUR), endedAt: ago(HOUR / 2) }]);
     video.deleteFile.mockRejectedValue(new Error('down'));
     expect((await call('me', '/rooms/7', 'DELETE')).status).toBe(500);
     expect(order).toEqual([]);
