@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
 import { Menu, X } from "lucide-react";
@@ -10,13 +9,9 @@ import { useCreateRoom } from "@/hooks/useCreateRoom";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Logo } from "./Logo";
 
-// Holds every problem, so it only loads when someone opens it.
-const PracticeModal = dynamic(() => import("./PracticeModal"), { ssr: false });
-
 /** `grade` is the colour of the section behind the bar. */
 export default function Navbar({ grade = "theme" }: { grade?: string }) {
     const [menuOpen, setMenuOpen] = useState(false);
-    const [practiceOpen, setPracticeOpen] = useState(false);
     const { createRoom, isCreating, error } = useCreateRoom();
     const closeMenu = () => setMenuOpen(false);
 
@@ -33,8 +28,7 @@ export default function Navbar({ grade = "theme" }: { grade?: string }) {
                     <Link href="/signin" onClick={closeMenu}>Log in</Link>
                 </SignedOut>
                 <SignedIn>
-                    <button type="button" onClick={() => { closeMenu(); setPracticeOpen(true); }}>Practice</button>
-                    <Link href="/problems" onClick={closeMenu}>DSA</Link>
+                    <Link href="/problems" onClick={closeMenu}>Practice</Link>
                     <Link href="/boards" onClick={closeMenu}>My boards</Link>
                     <Link href="/interviews" onClick={closeMenu}>My interviews</Link>
                     <Link href="/settings" onClick={closeMenu}>AI settings</Link>
@@ -65,7 +59,6 @@ export default function Navbar({ grade = "theme" }: { grade?: string }) {
             </div>
 
             {error && <p role="alert" className="qd-error qd-nav-error">{error}</p>}
-            {practiceOpen && <PracticeModal onClose={() => setPracticeOpen(false)} />}
         </header>
     );
 }

@@ -1,4 +1,4 @@
-import "../landing.css";
+import "../../landing.css";
 import { InterviewsHeader } from "@/components/interview/InterviewsHeader";
 
 export default function ProblemsLayout({ children }: { children: React.ReactNode }) {

@@ -445,3 +445,57 @@ it("a failed save leaves the result alone and says so", async () => {
     expect(panel()!.textContent).toContain("could not be saved");
     expect(button("Submit")!.disabled).toBe(false);
 });
+
+const PRACTICE = { run: { problemId: "two-sum", isPractice: true } };
+const languageMenu = () => box.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
+const chooseLanguage = (language: CodeLanguage) => act(async () => {
+    languageMenu().value = language;
+    languageMenu().dispatchEvent(new Event("change", { bubbles: true }));
+});
+
+it("practice has one file for each language, and remembers the language", async () => {
+    localStorage.clear();
+    addFile(mocks.doc, "java");
+    await show(PRACTICE);
+    expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
+    expect([...languageMenu().options].map((o) => o.value)).toEqual(["java", "python", "cpp", "typescript"]);
+    expect(box.querySelector('select[aria-label="New file"]')).toBeNull();
+    expect([button("Rename file"), button("Delete file"), button("two-sum.java")]).toEqual([undefined, undefined, undefined]);
+    expect(box.querySelector("#run-input")).not.toBeNull();
+    expect(box.textContent).not.toMatch(/room|Only you see|Only the open file/);
+
+    await act(async () => listFiles(mocks.doc)[0]!.text.insert(0, "mine "));
+    await chooseLanguage("python");
+    expect(files().map((f) => f[2])).toEqual(["mine starter two-sum java", "starter two-sum python"]);
+    await act(async () => listFiles(mocks.doc)[1]!.text.insert(0, "also mine "));
+    await chooseLanguage("java");
+    expect(files().map((f) => f[2])).toEqual(["mine starter two-sum java", "also mine starter two-sum python"]);
+
+    await chooseLanguage("python");
+    await act(async () => root.render(null));
+    await show(PRACTICE);
+    expect(languageMenu().value).toBe("python");
+    expect(files()).toHaveLength(2);
+});
+
+it("practice opens the code from an older board, whatever the file is called", async () => {
+    localStorage.clear();
+    await add("cpp", "my work.cpp", "old");
+    await show(PRACTICE);
+    expect(files()).toEqual([["my work.cpp", "cpp", "old"]]);
+    expect(languageMenu().value).toBe("cpp");
+});
+
+it("Start again asks first, then every language is fresh", async () => {
+    localStorage.clear();
+    await add("java", "two-sum.java", "old");
+    await add("python", "two-sum.python", "old too");
+    await show(PRACTICE);
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await press("Start again");
+    expect(files().map((f) => f[2])).toEqual(["old", "old too"]);
+    await press("Start again");
+    expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
+    expect(ask).toHaveBeenCalledTimes(2);
+    ask.mockRestore();
+});

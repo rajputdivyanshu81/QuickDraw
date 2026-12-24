@@ -337,6 +337,8 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
 
         // Which DSA problems this person solved
         dsaProgress: () => call<{ progress: DsaProgress[] }>("GET", "/dsa/progress"),
+        /** Where the code of the practice page is kept. The first visit makes it. */
+        openPractice: (problemId: string) => call<{ roomId: number }>("POST", `/dsa/practice/${encodeURIComponent(problemId)}`),
         saveDsaProgress: (problemId: string, body: SaveDsaProgress) =>
             call<{ progress: DsaProgress }>("PUT", `/dsa/progress/${encodeURIComponent(problemId)}`, body),
 

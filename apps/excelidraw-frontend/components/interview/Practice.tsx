@@ -19,8 +19,8 @@ export function Practice() {
     const list = useLoad<Page<Interview>>(api.list);
     return (
         <>
-            <h1>Practice</h1>
-            <p className="iv-lead">Pick a problem and work through it alone, with hints when you are stuck. Score yourself, then read a model answer.</p>
+            <h1>HLD and LLD</h1>
+            <p className="iv-lead">Practise a design round. Pick a problem and work through it alone, with hints when you are stuck. Score yourself, then read a model answer.</p>
             <div className="iv-columns iv-columns-even">
                 <PracticeForm />
                 <EarlierList title="Your practice so far" list={list} only="solo" empty="No practice yet. Pick a question and start." />

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FilePlus2, ListChecks, Play, Square, X } from "lucide-react";
+import { FilePlus2, ListChecks, Play, RotateCcw, Square, X } from "lucide-react";
 import { MAX_RUN_INPUT_CHARS, MAX_RUN_OUTPUT_CHARS, SERVER_RUN_LANGUAGES, type RunOutcome, type RunResult } from "@repo/common/run";
 import { inputsOf } from "@/config/dsa-cases";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
@@ -19,6 +19,8 @@ export interface RunSettings {
     problemId: string | null;
     /** Saves what Submit said. Leave out where nothing is kept. */
     onSubmitted?: SaveResult;
+    /** Alone with one problem: the test cases are in view, and there is one file for each language. */
+    isPractice?: boolean;
 }
 
 /** Every test passed. */
@@ -89,7 +91,7 @@ export function useCodeRunner(file: CodeFile | null, on: RunSettings | undefined
     const [input, setInput] = useState("");
     /** Test cases that this person changed, by problem. */
     const [changed, setChanged] = useState<Record<string, string>>({});
-    const [part, setPart] = useState<"input" | "result" | null>(null);
+    const [part, setPart] = useState<"input" | "result" | null>(on?.isPractice ? "input" : null);
     const [shown, setShown] = useState<Shown | null>(null);
     const runner = useRef<Runner | null>(null);
     /** Of the run in progress. An answer that comes for another one is too late. */
@@ -160,7 +162,7 @@ export function useCodeRunner(file: CodeFile | null, on: RunSettings | undefined
         runner.current = null;
     }, []);
 
-    return { input, setInput, cases, setCases, isChanged: cases !== examples, part, setPart, shown, problemId, start, stop, busy: shown?.state.type === "busy" ? shown.kind : null };
+    return { isPractice: !!on?.isPractice, input, setInput, cases, setCases, isChanged: cases !== examples, part, setPart, shown, problemId, start, stop, busy: shown?.state.type === "busy" ? shown.kind : null };
 }
 
 type CodeRunner = ReturnType<typeof useCodeRunner>;
@@ -176,13 +178,13 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
     canAdd: boolean;
     onStarter: () => void;
 }) {
-    const { busy, shown, part, setPart, problemId, start, stop } = runner;
+    const { isPractice, busy, shown, part, setPart, problemId, start, stop } = runner;
     const testable = hasTests(problemId);
     const runnable = !!file && file.language !== "text";
 
     const notes = [
         file?.language === "text" && "Pseudocode cannot be run. Open a file in another language, or change the language of this one.",
-        runnable && fileCount > 1 && "Only the open file runs.",
+        runnable && fileCount > 1 && !isPractice && "Only the open file runs.",
         runnable && (SERVER_RUN_LANGUAGES as readonly string[]).includes(file.language)
             && "Java and C++ code is sent to an outside service, Compiler Explorer or Wandbox, to run it."
     ].filter(Boolean).join(" ");
@@ -213,8 +215,8 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
                 {button("run", "Run", `${testable ? "Try your code with the test cases below" : "Run the open file"} (Ctrl+Enter, or Cmd+Enter on a Mac)`, <Play aria-hidden="true" />, "rm-btn-main min-w-[84px]")}
                 {(testable || busy === "test") && button("test", "Submit", "Check your code with all tests of the problem", <ListChecks aria-hidden="true" />, "min-w-[100px]")}
                 {testable && (
-                    <button type="button" disabled={!canAdd} onClick={onStarter} title="Add a new file with the function to write for this problem" className="rm-btn">
-                        <FilePlus2 aria-hidden="true" /> Starter code
+                    <button type="button" disabled={!canAdd} onClick={onStarter} title={isPractice ? "Delete your code for this problem and begin with fresh code" : "Add a new file with the function to write for this problem"} className="rm-btn">
+                        {isPractice ? <><RotateCcw aria-hidden="true" /> Start again</> : <><FilePlus2 aria-hidden="true" /> Starter code</>}
                     </button>
                 )}
                 <button
@@ -284,14 +286,14 @@ export function RunPanel({ runner }: { runner: CodeRunner }) {
                 </div>
             ) : (
                 <div data-paper-text className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-sm">
-                    {shown ? <Result shown={shown} /> : <p className="text-muted">Nothing has run yet.</p>}
+                    {shown ? <Result shown={shown} isPractice={runner.isPractice} /> : <p className="text-muted">Nothing has run yet.</p>}
                 </div>
             )}
         </section>
     );
 }
 
-function Result({ shown }: { shown: Shown }) {
+function Result({ shown, isPractice }: { shown: Shown; isPractice: boolean }) {
     const { state, name } = shown;
     const ended = state.type === "result" || state.type === "report";
     return (
@@ -299,7 +301,7 @@ function Result({ shown }: { shown: Shown }) {
             <header>
                 <h3 className="text-[17px] font-bold">{summary(shown)}</h3>
                 <p className="text-[13px] text-muted">
-                    {shown.kind === "test" ? "All tests with" : "Run of"} <span className="font-mono [overflow-wrap:anywhere]">{name}</span>.{ended && " Only you see this result."}
+                    {shown.kind === "test" ? "All tests with" : "Run of"} <span className="font-mono [overflow-wrap:anywhere]">{name}</span>.{ended && !isPractice && " Only you see this result."}
                 </p>
             </header>
             {shown.unsaved && <p role="status" className="text-marigold">This result could not be saved to your problems. Press Submit again to save it.</p>}

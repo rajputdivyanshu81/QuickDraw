@@ -2,8 +2,7 @@ import { expect, it } from "vitest";
 import { DSA_PROBLEM_IDS, type DsaProgress } from "@repo/common/dsa";
 import { DSA_TOPICS, topicOf } from "@/config/dsa/topics";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
-import { NO_FILTER, dsaRoomPath, filterProblems, statusOf, type DsaFilter } from "./dsa-progress";
-import { readScreen } from "./room-screen";
+import { NO_FILTER, filterProblems, statusOf, type DsaFilter } from "./dsa-progress";
 
 const ids = DSA_PROBLEMS.map((p) => p.id).sort();
 
@@ -29,8 +28,4 @@ it("the filters work together", () => {
     expect(find({ topic: "Two pointers", status: "tried" }).map((p) => p.id)).toEqual(["three-sum"]);
     expect(find({ topic: "Two pointers", difficulty: "Hard" }).map((p) => p.id)).toEqual(["trapped-rain-water"]);
     expect(find({ search: "nothing like this" })).toEqual([]);
-});
-
-it("the link opens the DSA screen with the problem", () => {
-    expect(readScreen(new URL(dsaRoomPath(7, "two-sum"), "http://x").searchParams)).toEqual({ screen: "dsa", problemId: "two-sum" });
 });

@@ -7,7 +7,7 @@ import { INKS, inkOn } from "@/draw/ink";
 
 export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "lasso-copy" | "class" | "connector" | "sequence";
 
-const TOOLS = [
+export const TOOLS = [
     { tool: "select", title: "Select (V)", Icon: MousePointer2 },
     { tool: "pan", title: "Move the Board (H, or hold Space)", Icon: Hand },
     { tool: "pencil", title: "Pencil (P)", Icon: Pencil },

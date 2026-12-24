@@ -24,4 +24,4 @@ export function filterProblems<T extends { id: string; title: string; difficulty
         && (!filter.status || status(p.id) === filter.status));
 }
 
-export const dsaRoomPath = (roomId: number, problemId: string) => `/canvas/${roomId}?screen=dsa&problemId=${encodeURIComponent(problemId)}`;
+export const practicePath = (problemId: string) => `/problems/${encodeURIComponent(problemId)}`;

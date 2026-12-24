@@ -33,7 +33,7 @@ On the **DSA** screen, choose one of the 150 problems and open **Code**. The fun
 - **Run** tries your code with the examples. To use your own test cases, change them in **Test cases and result**, one in each line.
 - **Submit** checks your code with all tests of the problem and says whether it is accepted. The tests check that the answers are right, not how fast the code is.
 
-**DSA problems** in the menu lists all of them, with a search and filters for topic, difficulty and what you solved. **Start** opens a board for the problem, and **Continue** brings you back to it. A problem is solved when **Submit** passes all tests. Later mistakes do not take the mark away, and deleting the board does not either. Only you see your marks. Nothing is marked in an interview room.
+To practise these problems alone, see [Practise alone](#practise-alone).
 
 With **Our own problem** there are no tests. Then Run starts the open file as a normal program, and you can give it some input.
 
@@ -85,7 +85,22 @@ After you press **Send invitation**, the candidate and the person who booked the
 
 ## Practise alone
 
-Open **My interviews**, then **Practice**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
+### DSA problems
+
+Open **Practice** in the menu. It lists the 150 problems, with a search and filters for topic, difficulty and what you solved. Each problem has its own page, with the problem on the left and your code and the tests on the right.
+
+- Your code saves by itself, separately for each language. **Continue** in the list brings you back to it.
+- **Run** tries the examples or your own test cases. **Submit** checks all tests.
+- **Scratchpad** opens a small drawing board, for example to sketch a tree or a graph.
+- **Start again** deletes your code for the problem, in every language, and gives you fresh code. It asks first. Your drawing and your mark stay.
+
+A problem is solved when **Submit** passes all tests, here or in an ordinary room. Later mistakes do not take the mark away. Only you see your marks. Nothing is marked in an interview room.
+
+If you used a board for a problem before, its code is on the practice page too. The board itself stays in **My boards**.
+
+### HLD and LLD
+
+Open **Practice**, then **HLD and LLD**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
 
 The built-in LLD problems have more help: **I'm stuck** gives one small hint at a time, and after you finish you can read a model answer.
 
