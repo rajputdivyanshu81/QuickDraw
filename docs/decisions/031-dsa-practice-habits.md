@@ -19,6 +19,8 @@ People who practise asked for three things: to see their earlier answers, to see
 
 **A day counts when someone pressed Submit at least once, right or wrong.** Practising is what counts, not succeeding. The browser sends its own date, so a day ends at the person's midnight and a later journey does not change old days. The server accepts only dates that are today somewhere on earth. Days have a table of their own (`DsaDay`), because answers are deleted and a streak must not shrink with them. Until midnight the page still counts the streak up to yesterday. There are no messages, colours or emails about a streak that ended.
 
+**A graph shows the last 12 months**, with one square for each day, in weeks from Sunday to Saturday. A square is filled or empty, without shades, because `DsaDay` says only that someone practised and not how much. It uses the dates that `GET /dsa/progress` already sends. On a phone it scrolls by itself, with the newest days in view.
+
 **Topic progress is a list of buttons** on `/problems`. Each one filters the problems below. On a phone the list starts closed.
 
 **The timer is a moment, not a countdown.** The browser keeps the time at which it ends, so a reload, a hidden tab or a sleeping computer cannot make it wrong. It is off until someone starts it. All windows of a browser share it. At the end there is a sound and a message, and the code is left alone. Screen readers hear it at 5 minutes, at 1 minute and at the end. The room keeps its own timer, which has other lengths and is not kept.

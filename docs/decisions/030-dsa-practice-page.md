@@ -19,6 +19,8 @@ A DSA problem opened in an interview-style room, with a drawing board, a call, a
 
 **One file for each language.** Changing the language opens the code in that language, or its starter code. The page remembers the last language. Code copied from a board can belong to several problems, so the page opens only this problem's files. **Start again** asks first, then deletes the code in every language. The drawing and the mark stay.
 
+**Code typed without a connection is kept in the browser**, and joined with the saved code the next time the problem is opened. Yjs joins the two, so newer code is not replaced. This also works for the back button and a closed tab, where a question before leaving would not be sure. Only practice does this, because its room belongs to one person.
+
 **The scratchpad is the same drawing code with fewer tools.** It loads only when someone opens it, and its drawing is saved in the same room.
 
 **The menu has two groups.** Practice holds the DSA problems and the HLD and LLD practice. Interviews holds the interviews, the schedule, the questions and the recordings. The pages of the open group are in a second line of plain links, so nothing has to pop up.

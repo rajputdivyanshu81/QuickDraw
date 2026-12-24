@@ -40,6 +40,34 @@ export function streakOf(days: readonly string[], today: string): Streak {
     return { current: until(last), longest, today: last >= today };
 }
 
+export interface PracticeYear {
+    /** Columns from Sunday to Saturday. null is a day outside the year. */
+    weeks: ({ day: string; practised: boolean } | null)[][];
+    /** The column where each month begins. */
+    months: { week: number; day: string }[];
+    /** How many of these days have practice. */
+    count: number;
+}
+
+/** The last 12 months until today, as weeks. */
+export function practiceYear(days: readonly string[], today: string): PracticeYear {
+    const all = new Set(days);
+    const [y, m, d] = today.split("-").map(Number) as [number, number, number];
+    // In UTC every day has 24 hours, and these are only dates
+    const weeks: PracticeYear["weeks"] = [], months: PracticeYear["months"] = [];
+    let count = 0;
+    for (let time = Date.UTC(y - 1, m - 1, d + 1); time <= Date.UTC(y, m - 1, d); time += 24 * 60 * 60_000) {
+        const date = new Date(time), day = date.toISOString().slice(0, 10), weekday = date.getUTCDay();
+        if (!weeks.length || weekday === 0) weeks.push(Array.from({ length: weekday }, () => null));
+        weeks.at(-1)!.push({ day, practised: all.has(day) });
+        if (all.has(day)) count++;
+        if (date.getUTCDate() === 1) months.push({ week: weeks.length - 1, day });
+    }
+    // The month that has already begun gets its name too, if there is room before the next one
+    if (months[0]!.week > 2) months.unshift({ week: 0, day: weeks[0]!.find(Boolean)!.day });
+    return { weeks, months, count };
+}
+
 export interface DsaFilter {
     search: string;
     /** "" for all of them, also below. */

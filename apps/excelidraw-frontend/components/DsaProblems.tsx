@@ -5,7 +5,7 @@ import Link from "next/link";
 import { DSA_TOPICS, topicOf } from "@/config/dsa/topics";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
 import { useInterviewsApi, useLoad, useNow, useRefresh } from "@/hooks/useInterviews";
-import { NO_FILTER, STATUS_TEXT, filterProblems, localDay, practicePath, statusOf, streakOf, topicCounts, type DsaFilter } from "@/lib/dsa-progress";
+import { NO_FILTER, STATUS_TEXT, filterProblems, localDay, practicePath, practiceYear, statusOf, streakOf, topicCounts, type DsaFilter } from "@/lib/dsa-progress";
 import { ErrorNote } from "./interview/ErrorNote";
 
 /** Every DSA problem, with what this person solved. */
@@ -51,6 +51,7 @@ export function DsaProblems() {
                 </div>
             </div>
             {error !== null && <ErrorNote error={error} onRetry={reload} returnTo="/problems" />}
+            {data && <PracticeGraph days={data.days} />}
             {data && <Topics counts={topicCounts(status)} chosen={filter.topic} onChoose={chooseTopic} />}
             <section aria-label="Problems">
                 <div ref={filters} className="iv-filters">
@@ -93,6 +94,34 @@ function StreakLine({ days }: { days: string[] }) {
             <p>{current > 0 ? <><strong>{inDays(current)}</strong> in a row</> : "No streak at the moment"}{longest > current && `, longest ${inDays(longest)}`}</p>
             <small>{current > 0 && !today ? "You can still add today, until midnight." : "A day counts when you press Submit, right or wrong."}</small>
         </div>
+    );
+}
+
+const dateText = (day: string, format: Intl.DateTimeFormatOptions) => new Date(day).toLocaleDateString(undefined, { ...format, timeZone: "UTC" });
+const fullDate = (day: string) => dateText(day, { day: "numeric", month: "short", year: "numeric" });
+
+/** One square for each day of the last 12 months. We know whether somebody practised, not how much. */
+function PracticeGraph({ days }: { days: string[] }) {
+    const now = useNow();
+    const today = now === null ? null : localDay(new Date(now));
+    const year = useMemo(() => today && practiceYear(days, today), [days, today]);
+    if (!year) return null;
+    const { weeks, months, count } = year;
+    return (
+        <section aria-labelledby="practice-days" className="iv-year">
+            <h2 id="practice-days">Practice days</h2>
+            <p>{count ? `You practised on ${inDays(count)} in the last 12 months.` : "Press Submit on a problem, and today is filled in."}</p>
+            {/* The sentence above says it for screen readers. The keyboard can scroll it. */}
+            <div className="iv-year-scroll" role="img" aria-label="A square for each day of the last 12 months" tabIndex={0}>
+                <div className="iv-year-grid" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(10px, 1fr))` }}>
+                    {months.map(({ week, day }) => <span key={day} style={{ gridColumn: week + 1 }}>{dateText(day, { month: "short" })}</span>)}
+                    {weeks.map((week, column) => week.map((d, row) => d && (
+                        <i key={d.day} title={`${fullDate(d.day)}${d.day === today ? ", today" : ""}: ${d.practised ? "practised" : "no practice"}`}
+                            className={`${d.practised ? "is-done" : ""} ${d.day === today ? "is-today" : ""}`} style={{ gridColumn: column + 1, gridRow: row + 2 }} />
+                    )))}
+                </div>
+            </div>
+        </section>
     );
 }
 

@@ -160,6 +160,16 @@
 .iv-streak { margin-top: 14px; }
 .iv-streak strong { font-size: 18px; }
 .iv-streak small { display: block; max-width: 34ch; color: var(--iv-muted); font-size: 14px; }
+.iv-year { margin-top: 28px; }
+.iv .iv-year h2 { font-size: 18px; }
+.iv-year p { color: var(--iv-muted); font-size: 15px; }
+/* Right to left, so that a phone shows the newest days first */
+.iv-year-scroll { margin-top: 10px; padding: 3px 3px 8px; overflow-x: auto; direction: rtl; }
+.iv-year-grid { display: grid; gap: 3px; min-width: max-content; direction: ltr; }
+.iv-year-grid span { grid-row: 1; width: 0; color: var(--iv-muted); font-size: 13px; line-height: 20px; white-space: nowrap; }
+.iv-year-grid i { aspect-ratio: 1; background: var(--iv-field); }
+.iv-year-grid i.is-done { background: var(--iv-accent); }
+.iv-year-grid i.is-today { outline: 2px solid var(--iv-text); outline-offset: 1px; }
 .iv-topics { margin: 28px 0; }
 .iv-topics summary { width: fit-content; padding: 6px 0; font-weight: 600; cursor: pointer; }
 .iv-topics ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 0 24px; margin-top: 8px; }

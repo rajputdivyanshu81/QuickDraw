@@ -89,7 +89,7 @@ After you press **Send invitation**, the candidate and the person who booked the
 
 Open **Practice** in the menu. It lists the 150 problems, with a search and filters for topic, difficulty and what you solved. Each problem has its own page, with the problem on the left and your code and the tests on the right.
 
-- Your code saves by itself, separately for each language. **Continue** in the list brings you back to it.
+- Your code saves by itself, separately for each language. What you type without a connection is kept in this browser and saved when you open the problem again. **Continue** in the list brings you back to it.
 - **Run** tries the examples or your own test cases. **Submit** checks all tests.
 - **Scratchpad** opens a small drawing board, for example to sketch a tree or a graph.
 - **Submissions**, beside the problem, keeps the last 20 answers you handed in, and always your last accepted one. Open one to read it. **Use this code** puts it back into the editor. It asks first, and undo (Ctrl+Z) brings back what was there. Your code in other languages stays.
@@ -97,6 +97,8 @@ Open **Practice** in the menu. It lists the 150 problems, with a search and filt
 - **Start again** deletes your code for the problem, in every language, and gives you fresh code. It asks first. Your drawing and your mark stay.
 
 A problem is solved when **Submit** passes all tests, here or in an ordinary room. Later mistakes do not take the mark away. Only you see your marks and your submissions. Nothing is marked or kept in an interview room.
+
+**Practice days** on the list of problems has a square for each day of the last 12 months. The days on which you pressed **Submit** are filled. Point at a square to see its date.
 
 **Your progress by topic** shows where you are strong or weak. Click a topic to see only its problems. Above it you see how many days in a row you practised. A day counts when you press **Submit**, right or wrong.
 
