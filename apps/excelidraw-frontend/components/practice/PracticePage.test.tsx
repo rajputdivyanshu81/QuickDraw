@@ -22,6 +22,7 @@ vi.mock("@/hooks/useInterviews", async () => {
 vi.mock("@/hooks/useRoomSocket", () => ({ useRoomSocket }));
 vi.mock("../ThemeToggle", () => ({ ThemeToggle: () => null }));
 
+import ProblemPage, { generateMetadata } from "@/app/problems/[problemId]/page";
 import { PracticePage } from "./PracticePage";
 
 let root: Root, box: HTMLElement;
@@ -57,6 +58,12 @@ it("shows the problem without its topic, and the ones before and after it in the
     expect([link("Previous"), !!link("Next")]).toEqual([undefined, true]);
     await open(DSA_PROBLEMS.at(-1)!.id);
     expect([!!link("Previous"), link("Next")]).toEqual([true, undefined]);
+});
+
+it("an unknown problem is a page that does not exist", async () => {
+    const props = (problemId: string) => ({ params: Promise.resolve({ problemId }) });
+    expect(await generateMetadata(props("two-sum"))).toEqual({ title: "Two Sum | QuickDraw" });
+    for (const page of [ProblemPage, generateMetadata]) await expect(page(props("toString"))).rejects.toMatchObject({ digest: expect.stringContaining("404") });
 });
 
 it("the scratchpad comes when somebody asks for it", async () => {

@@ -14,11 +14,12 @@ import type { TestReport } from "@/lib/run/types";
 const mocks = vi.hoisted(() => ({
     doc: null as unknown as Y.Doc,
     run: vi.fn(), test: vi.fn(), dispose: vi.fn(), createRunner: vi.fn(),
+    starterName: (id: string, language: string) => `${id}.${language}`,
     starterFile: vi.fn((id: string, language: string) => ({ name: `${id}.${language}`, text: `starter ${id} ${language}` }))
 }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ getToken: async () => "jwt" }) }));
 vi.mock("@/config", () => ({ HTTP_BACKEND: "http://api" }));
-vi.mock("@/lib/run/runner", () => ({ createRunner: mocks.createRunner, starterFile: mocks.starterFile }));
+vi.mock("@/lib/run/runner", () => ({ createRunner: mocks.createRunner, starterFile: mocks.starterFile, starterName: mocks.starterName }));
 vi.mock("@/lib/code-sync", () => ({
     CodeSync: class {
         doc = mocks.doc;
@@ -484,6 +485,21 @@ it("practice opens the code from an older board, whatever the file is called", a
     await show(PRACTICE);
     expect(files()).toEqual([["my work.cpp", "cpp", "old"]]);
     expect(languageMenu().value).toBe("cpp");
+});
+
+it("practice never opens the code of another problem from an older board", async () => {
+    localStorage.clear();
+    await add("java", "coin-change.java", "coins");
+    await add("java", "two-sum.java", "sum");
+    await add("python", "three-sum.python", "three");
+    await show(PRACTICE);
+    const open = () => EditorView.findFromDOM(box.querySelector<HTMLElement>(".cm-editor")!)!.state.doc.toString();
+    expect(open()).toBe("sum");
+    await chooseLanguage("python");
+    expect(open()).toBe("starter two-sum python");
+    await chooseLanguage("java");
+    expect(open()).toBe("sum");
+    expect(files().map((f) => f[2])).toEqual(expect.arrayContaining(["coins", "sum", "three"]));
 });
 
 it("Start again asks first, then every language is fresh", async () => {

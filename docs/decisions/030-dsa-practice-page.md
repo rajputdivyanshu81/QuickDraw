@@ -17,7 +17,7 @@ A DSA problem opened in an interview-style room, with a drawing board, a call, a
 
 **Submit never moves the code.** ADR 027 remembered the board of the last Submit. Now a Submit in any other room saves only the mark, and Continue always opens the practice page.
 
-**One file for each language.** Changing the language opens the code in that language, or its starter code. The page remembers the last language. **Start again** asks first, then deletes the code in every language. The drawing and the mark stay.
+**One file for each language.** Changing the language opens the code in that language, or its starter code. The page remembers the last language. Code copied from a board can belong to several problems, so the page opens only this problem's files. **Start again** asks first, then deletes the code in every language. The drawing and the mark stay.
 
 **The scratchpad is the same drawing code with fewer tools.** It loads only when someone opens it, and its drawing is saved in the same room.
 

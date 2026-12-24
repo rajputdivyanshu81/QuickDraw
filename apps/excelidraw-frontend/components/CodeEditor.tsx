@@ -19,6 +19,7 @@ import { Check, Copy, Download, Pencil, Shapes, Trash2 } from "lucide-react";
 import {
     CODE_LANGUAGES, CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
 } from "@repo/common/code";
+import { DSA_PROBLEM_IDS } from "@repo/common/dsa";
 import { addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
 import type { RunLanguage } from "@/lib/run/types";
@@ -255,16 +256,22 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         addingStarter.current = true;
         const language = newLanguage ?? (isPractice ? readPracticeLanguage() : active && active.language !== "text" ? active.language : "java");
         try {
-            const { starterFile } = await import("@/lib/run/runner");
+            const { starterFile, starterName } = await import("@/lib/run/runner");
             const file = starterFile(problemId, language);
             if (!isAsked) {
                 const all = listFiles(sync.doc);
                 const own = all.find((f) => f.id === ownStarter.current?.id);
-                if (!newLanguage) {
+                if (isPractice) {
+                    // Code from an older board can have any name, and can belong to other problems as well
+                    const others = new Set(DSA_PROBLEM_IDS.filter((id) => id !== problemId).flatMap((id) => RUN_LANGUAGES.map((l) => starterName(id, l))));
+                    const languages = newLanguage ? [newLanguage] : [language, ...RUN_LANGUAGES];
+                    const firstOf = (fits: (file: CodeFile, language: RunLanguage) => boolean) =>
+                        languages.map((l) => all.find((f) => f.language === l && fits(f, l))).find(Boolean);
+                    const written = firstOf((f, l) => f.name === starterName(problemId, l)) ?? firstOf((f) => !others.has(f.name) && !isPlainStarter(f));
+                    if (written) return setActiveId(written.id);
+                } else if (!newLanguage) {
                     const names = RUN_LANGUAGES.map((l) => starterFile(problemId, l).name);
-                    const existing = all.find((f) => isPractice && f.name === file.name) ?? all.find((f) => names.includes(f.name))
-                        // From an older board, where files could have any name
-                        ?? all.find((f) => isPractice && f.language !== "text" && !isPlainStarter(f));
+                    const existing = all.find((f) => names.includes(f.name));
                     if (existing) return setActiveId(existing.id);
                 }
                 if (own && own.text.toString() === ownStarter.current!.text) deleteFile(sync.doc, own.id);
@@ -307,9 +314,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         if (isPractice && next !== "text") {
             // Each language keeps its own answer
             savePracticeLanguage(next);
-            const written = files.find((f) => f.language === next);
-            if (written) setActiveId(written.id);
-            else void addStarter(false, next);
+            void addStarter(false, next);
             return;
         }
         const isUntouched = problemId && active.id === ownStarter.current?.id && active.text.toString() === ownStarter.current.text;
