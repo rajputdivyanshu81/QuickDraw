@@ -9,6 +9,7 @@
     "./board": "./src/board.ts",
     "./call": "./src/call.ts",
     "./dsa": "./src/dsa.ts",
+    "./invitation": "./src/invitation.ts",
     "./run": "./src/run.ts"
   },
   "main": "index.js",

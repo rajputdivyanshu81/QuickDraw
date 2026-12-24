@@ -43,6 +43,10 @@ export interface Interview {
     cancelledAt: string | null;
     /** Only for interviewers. */
     candidateEmail?: string | null;
+    /** When QuickDraw emailed the invitation to that address */
+    invitedAt?: string | null;
+    /** Whether this server can send email. Without it, nothing about email is shown. */
+    canEmail?: boolean;
     /** Who joined as the candidate, or null. Only in lists, for interviewers. */
     candidateName?: string | null;
     /** The average score someone gave themselves. Only in lists. */
@@ -93,7 +97,7 @@ export interface SavedQuestion { id: number; updatedAt: string; question: Questi
 export interface Clues { shown: string[]; total: number }
 
 export interface Note { authorId: string; authorName: string | null; body: string; updatedAt: string }
-export interface Invite { id: string; role: InviteRole; expiresAt: string; usedAt: string | null; createdAt: string }
+export interface Invite { id: string; role: InviteRole; expiresAt: string; usedAt: string | null; createdAt: string; emailed?: boolean }
 /** The only response that holds the token. The server keeps just a hash of it. */
 export interface NewInvite { id: string; role: InviteRole; expiresAt: string; token: string }
 
@@ -118,6 +122,9 @@ export interface Report {
     /** The code files, as a Yjs update in base64. null when the code was never opened. */
     code: string | null;
 }
+
+/** What became of the email to the candidate about a change. Left out when there was nobody to tell. */
+export type Told = "sent" | "failed" | "limit";
 
 /** One of the two ids. */
 export interface QuestionChoice { track: Track; problemId?: string; questionId?: number }
@@ -272,11 +279,14 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         create: (input: NewInterview) => request<{ interview: LiveInterview }>("POST", "", input),
         /** Only before the start, like chooseQuestion. */
         saveSchedule: (roomId: number | string, input: Schedule & { roundMinutes: RoundMinutes }) =>
-            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/schedule`, input),
+            request<{ interview: LiveInterview; told?: Told }>("PUT", `${room(roomId)}/schedule`, input),
+        /** Emails a new link to the saved address. Resolves when it was accepted, which does not mean that it arrived. */
+        sendInvitation: (roomId: number | string, timeZone: string) =>
+            request<{ interview: LiveInterview }>("POST", `${room(roomId)}/invitation`, { timeZone }),
         chooseQuestion: (roomId: number | string, input: QuestionChoice) =>
             request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/question`, input),
         setCancelled: (roomId: number | string, cancelled: boolean) =>
-            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/cancelled`, { cancelled }),
+            request<{ interview: LiveInterview; told?: Told }>("PUT", `${room(roomId)}/cancelled`, { cancelled }),
         /** A new empty room with the same problem and rules. */
         again: (roomId: number | string) => request<{ interview: LiveInterview }>("POST", `${room(roomId)}/again`),
         removeMember: (roomId: number | string, userId: string) =>

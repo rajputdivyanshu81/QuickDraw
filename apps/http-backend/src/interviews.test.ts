@@ -78,7 +78,7 @@ const fullInterview = (i: any, userId?: string) =>
 let server: Server, toggleServer: Server, base: string, toggleBase: string;
 const onAiDisabled = vi.fn();
 beforeAll(async () => {
-    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '' });
+    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '', BREVO_API_KEY: '', EMAIL_FROM: '' });
     const { app } = await import('./index.ts');
     const { createInterviewsRouter } = await import('./interviews.ts');
     const toggleApp = express().use(express.json()).use('/interviews', createInterviewsRouter({ onAiDisabled }));
@@ -102,7 +102,8 @@ beforeEach(() => {
     interviews = rooms.map(r => ({
         id: r.id * 10, roomId: r.id, stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null,
         aiEnabled: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null,
-        title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null, candidateAddedAt: null
+        title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null, candidateAddedAt: null,
+        invitedAt: null, timeZone: 'PRIVATE-zone', reminderBatch: null, oldReminders: ['PRIVATE-batch']
     }));
     getUser.mockResolvedValue({ emailAddresses: [] });
     const review = (id: number, interviewId: number, author: string, authorId: string | null, shared: boolean, s: any, summary: string) =>
@@ -226,6 +227,7 @@ const routes: [string, string, unknown, number, number, number, number, number, 
     ['GET', '', undefined, 200, 200, 200, 403, 200, 200],
     ['GET', '/report', undefined, 200, 200, 403, 403, 200, 403],
     ['POST', '/invites', { role: 'CANDIDATE' }, 201, 201, 403, 403, 409, 403],
+    ['POST', '/invitation', { timeZone: 'UTC' }, 501, 501, 403, 403, 409, 403],
     ['GET', '/guide', undefined, 200, 200, 403, 403, 409, 403],
     ['GET', '/invites', undefined, 200, 200, 403, 403, 409, 403],
     ['DELETE', '/invites/good', undefined, 200, 200, 403, 403, 409, 403],

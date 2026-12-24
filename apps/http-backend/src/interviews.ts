@@ -5,17 +5,21 @@ import { rateLimit } from 'express-rate-limit';
 import {
     AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
     CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
-    RevealHintSchema, ScorecardSchema, ScoresSchema, ShareReviewSchema, type Schedule, type Setup
+    RevealHintSchema, ScorecardSchema, ScoresSchema, SendInvitationSchema, ShareReviewSchema, type Schedule, type Setup
 } from '@repo/common/interview';
+import { fullWhen, invitationSubject, invitationText } from '@repo/common/invitation';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { endRoomCall, removeFromCall } from './calls.js';
+import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { cluesFor, problemOf, readCluesUsed, readSetup } from './problem.js';
 import { loadReadyQuestion } from './questions.js';
+import { FOOTER, syncRemindersLater } from './reminders.js';
+import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
 
 interface InterviewsRouterOptions {
@@ -26,6 +30,10 @@ interface InterviewsRouterOptions {
 const PAGE_SIZE = 50;
 const MAX_UPCOMING = 100;
 const HOUR_MS = 60 * 60_000;
+/** Between two invitations for one interview, against double clicks */
+const INVITE_AGAIN_MS = 10 * 60_000;
+/** The longest an ordinary link lasts. For a planned interview it is made to last until the day after. */
+const EMAILED_LINK_HOURS = 168;
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const errorCode = (e: unknown) => (e as { code?: unknown } | null)?.code;
@@ -34,6 +42,7 @@ const interviewFields = {
     id: true, roomId: true, stage: true, stageEndsAt: true, startedAt: true, endedAt: true,
     aiEnabled: true, revealedHints: true, createdAt: true, pausedSeconds: true, setup: true, cluesUsed: true,
     title: true, startsAt: true, candidateEmail: true, candidateNotes: true, cancelledAt: true,
+    invitedAt: true, timeZone: true, reminderBatch: true,
     room: { select: { track: true, problemId: true, visibility: true } }
 } as const;
 
@@ -127,7 +136,12 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
         startsAt: interview.startsAt,
         candidateNotes: interview.candidateNotes,
         cancelledAt: interview.cancelledAt,
-        ...(canControlInterview(role) && { candidateEmail: interview.candidateEmail })
+        ...(canControlInterview(role) && {
+            candidateEmail: interview.candidateEmail,
+            invitedAt: interview.invitedAt,
+            // Whether this server can send email at all
+            canEmail: mode === 'company' && isEmailReady()
+        })
     };
 }
 
@@ -382,17 +396,24 @@ type Transaction = Parameters<Parameters<typeof prismaClient.$transaction>[0]>[0
  */
 async function changePlan(
     viewer: Viewer,
-    fields: (ReturnType<typeof scheduleData> & { candidateAddedAt?: null }) | { revealedHints: number },
+    fields: (ReturnType<typeof scheduleData> & { candidateAddedAt?: null; invitedAt?: null }) | { revealedHints: number },
     newSetup: (current: Setup) => Setup,
-    alsoChange: (tx: Transaction) => Promise<unknown>
+    alsoChange: (tx: Transaction) => Promise<unknown>,
+    /** The reminders say something else now */
+    newReminders = false
 ) {
     const { interview: { id }, roomId, role } = viewer;
     await prismaClient.$transaction(async tx => {
         // Checked by the update itself, so a start at the same moment wins
         const { count } = await tx.interview.updateMany({ where: { id, startedAt: null }, data: fields });
         if (count === 0) throw new HttpError(409, 'This interview has already started');
-        const current = await tx.interview.findUnique({ where: { id }, select: { setup: true } });
-        await tx.interview.update({ where: { id }, data: { setup: newSetup(readSetup(current?.setup)) }, select: { id: true } });
+        const current = await tx.interview.findUnique({ where: { id }, select: { setup: true, reminderBatch: true } });
+        const old = newReminders && current?.reminderBatch;
+        await tx.interview.update({
+            where: { id },
+            data: { setup: newSetup(readSetup(current?.setup)), ...(old && { reminderBatch: null, oldReminders: { push: old } }) },
+            select: { id: true }
+        });
         await alsoChange(tx);
     });
     return { interview: publicView((await findInterview(roomId))!, role) };
@@ -401,6 +422,93 @@ async function changePlan(
 /** An invite for a planned interview has to work on the day itself, and for someone who is late. */
 function inviteNeededUntil(startsAt: Date | null, roundMinutes: number): Date | null {
     return startsAt && new Date(startsAt.getTime() + roundMinutes * 60_000 + 24 * HOUR_MS);
+}
+
+async function createInvite({ roomId, userId, interview }: Viewer, role: 'INTERVIEWER' | 'CANDIDATE', hours: number, emailed = false) {
+    const token = randomBytes(32).toString('base64url');
+    const asked = new Date(Date.now() + hours * HOUR_MS);
+    const needed = inviteNeededUntil(interview.startsAt, readSetup(interview.setup).roundMinutes);
+    const invite = await prismaClient.roomInvite.create({
+        data: { roomId, role, tokenHash: hashToken(token), expiresAt: needed && needed > asked ? needed : asked, createdById: userId, emailed },
+        select: { id: true, role: true, expiresAt: true }
+    });
+    return { id: invite.id, role: invite.role, expiresAt: invite.expiresAt, token };
+}
+
+/** For when the emailed links must not let that person in any more. Links that were copied by hand stay good. */
+const stopEmailedLinks = (tx: Transaction, roomId: number) => tx.roomInvite.deleteMany({ where: { roomId, emailed: true, usedAt: null } });
+
+/** Emails a new link to the saved address of the candidate, in our own words. */
+async function sendInvitation(viewer: Viewer, timeZone: string) {
+    const { userId, roomId, role, interview } = viewer;
+    const { id, candidateEmail, invitedAt } = interview;
+    if (!isEmailReady()) throw new HttpError(501, 'This server cannot send email. Copy the invitation and send it yourself.');
+    if (!candidateEmail) throw new HttpError(409, 'Add the email address of the candidate first');
+    if (interview.startedAt || interview.cancelledAt) throw new HttpError(409, 'This interview has started or was cancelled');
+    const before = new Date(Date.now() - INVITE_AGAIN_MS);
+    const tooSoon = new HttpError(409, 'This invitation was sent a few minutes ago. Wait 10 minutes before you send it again.');
+    if (invitedAt && invitedAt > before) throw tooSoon;
+
+    // Counted first, so that many requests at once cannot get past the limit
+    if (!await countDailyEmail(userId)) {
+        throw new HttpError(429, `You have sent ${DAILY_EMAILS} emails today, which is the limit. Copy the invitation and send it yourself, or try again tomorrow.`);
+    }
+    const now = new Date();
+    const claimed = await prismaClient.interview.updateMany({
+        where: { id, candidateEmail, startedAt: null, cancelledAt: null, OR: [{ invitedAt: null }, { invitedAt: { lt: before } }] },
+        data: { invitedAt: now, timeZone }
+    });
+    if (claimed.count === 0) {
+        await returnDailyEmail(userId);
+        throw tooSoon;
+    }
+
+    let inviteId: string | undefined;
+    try {
+        const invite = await createInvite(viewer, 'CANDIDATE', EMAILED_LINK_HOURS, true);
+        inviteId = invite.id;
+        const text = invitationText({
+            url: `${siteUrl()}/invite#${invite.token}`, expiresAt: invite.expiresAt.toISOString(), videoCall: isVideoReady(), timeZone,
+            interview: { ...interview, track: interview.room.track, roundMinutes: readSetup(interview.setup).roundMinutes, startsAt: interview.startsAt && interview.startsAt.toISOString() }
+        });
+        await sendEmail({ to: candidateEmail, subject: invitationSubject(interview), text: text + FOOTER });
+    } catch (e) {
+        await prismaClient.interview.updateMany({ where: { id, invitedAt: now }, data: { invitedAt } });
+        if (!(e instanceof EmailError)) throw e;
+        console.error('Could not send an invitation:', e.message);
+        // It may have arrived, so its link stays good
+        if (e.maybeSent) throw new HttpError(502, 'The email service did not answer, so the invitation may not have been sent. Ask the candidate, or copy the invitation and send it yourself.');
+        await Promise.all([returnDailyEmail(userId), prismaClient.roomInvite.deleteMany({ where: { id: inviteId, usedAt: null } })]);
+        throw new HttpError(502, 'The invitation could not be sent. Try again later, or copy it and send it yourself.');
+    }
+    // With the reminders for the plan as it is now. An earlier invitation may have set some up already.
+    syncRemindersLater(id);
+    return { interview: publicView((await findInterview(roomId))!, role) };
+}
+
+type Told = 'sent' | 'failed' | 'limit';
+
+/** Tells a candidate who was invited by email about a change. undefined when there is nobody to tell. */
+async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved' | 'cancelled' | 'back'): Promise<Told | undefined> {
+    const { candidateEmail, title, startsAt, timeZone } = after;
+    if (!isEmailReady() || !after.invitedAt || !candidateEmail) return undefined;
+    const called = title || 'interview on QuickDraw';
+    const when = (at: Date | null) => at ? fullWhen(at.toISOString(), timeZone ?? 'UTC') : 'no fixed time';
+    const page = `Your invitation link still works. If you have used it already, find the interview at ${siteUrl()}/interviews.`;
+    const [subject, text] = {
+        moved: [`New time: ${called}`, `Your interview has a new time: ${called}.\n\nNew: ${when(startsAt)}\nBefore: ${when(viewer.interview.startsAt)}\n\n${page}`],
+        cancelled: [`Cancelled: ${called}`, `Your interview was cancelled: ${called}.\n\nIt was planned for: ${when(startsAt)}\n\nYou do not need to do anything.`],
+        back: [`Not cancelled any more: ${called}`, `Your interview takes place after all: ${called}.\n\nWhen: ${when(startsAt)}\n\n${page}`]
+    }[change] as [string, string];
+    try {
+        if (!await countDailyEmail(viewer.userId)) return 'limit';
+        await sendEmail({ to: candidateEmail, subject, text: text + FOOTER });
+        return 'sent';
+    } catch (e) {
+        // The change itself is saved, so the interviewer hears about this and nothing is undone
+        console.error('Could not tell a candidate about a change:', e instanceof Error ? e.message : e);
+        return 'failed';
+    }
 }
 
 /**
@@ -497,6 +605,9 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.get('/:roomId', handle(async req => {
         const viewer = await enter(req);
         const interview = publicView(viewer.interview, viewer.role);
+        // It started early, so a reminder an hour before would only confuse
+        const { id, startedAt, startsAt, reminderBatch } = viewer.interview;
+        if (reminderBatch && startedAt && startsAt && startsAt.getTime() - HOUR_MS > Date.now()) syncRemindersLater(id, true);
         // A room opens with just this, and loads the rest afterwards.
         if (req.query.only === 'interview') return { interview };
         const scoreFirst = await mustScoreFirst(viewer);
@@ -526,21 +637,14 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.post('/:roomId/invites', handle(async (req, res) => {
         const viewer = await enterAsCompanyInterviewer(req);
         const input = parse(CreateInviteSchema, req.body);
-        const token = randomBytes(32).toString('base64url');
-        const asked = new Date(Date.now() + input.expiresInHours * HOUR_MS);
-        const needed = inviteNeededUntil(viewer.interview.startsAt, readSetup(viewer.interview.setup).roundMinutes);
-        const invite = await prismaClient.roomInvite.create({
-            data: {
-                roomId: viewer.roomId,
-                role: input.role,
-                tokenHash: hashToken(token),
-                expiresAt: needed && needed > asked ? needed : asked,
-                createdById: viewer.userId
-            },
-            select: { id: true, role: true, expiresAt: true }
-        });
+        const invite = await createInvite(viewer, input.role, input.expiresInHours);
         res.status(201);
-        return { id: invite.id, role: invite.role, expiresAt: invite.expiresAt, token };
+        return invite;
+    }));
+
+    router.post('/:roomId/invitation', handle(async req => {
+        const viewer = await enterAsCompanyInterviewer(req);
+        return sendInvitation(viewer, parse(SendInvitationSchema, req.body).timeZone);
     }));
 
     // The answer key. Someone practising alone gets it once they have finished.
@@ -571,9 +675,14 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const viewer = await enterAsCompanyInterviewer(req);
         const { roundMinutes, ...schedule } = parse(EditScheduleSchema, req.body);
         const fields = scheduleData(schedule);
-        // A new address is for someone else, who has not had their place yet
-        const isNew = fields.candidateEmail !== viewer.interview.candidateEmail;
-        return changePlan(viewer, { ...fields, ...(isNew && { candidateAddedAt: null }) }, current => ({ ...current, roundMinutes }), async tx => {
+        const old = viewer.interview;
+        // A new address is for someone else, who has not had their place or their invitation yet
+        const isNew = fields.candidateEmail !== old.candidateEmail;
+        const moved = fields.startsAt?.getTime() !== old.startsAt?.getTime();
+        const change = { ...fields, ...(isNew && { candidateAddedAt: null, invitedAt: null }) };
+        const saved = await changePlan(viewer, change, current => ({ ...current, roundMinutes }), async tx => {
+            // The old address may have been mistyped
+            if (isNew) await stopEmailedLinks(tx, viewer.roomId);
             // Links that were already sent have to last until the new time
             const needed = inviteNeededUntil(fields.startsAt, roundMinutes);
             if (!needed) return;
@@ -581,7 +690,10 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
                 where: { roomId: viewer.roomId, usedAt: null, expiresAt: { gt: new Date(), lt: needed } },
                 data: { expiresAt: needed }
             });
-        });
+        }, isNew || moved || fields.title !== old.title);
+        const told = moved && !isNew && !old.cancelledAt ? await tellCandidate(viewer, { ...old, ...fields }, 'moved') : undefined;
+        syncRemindersLater(old.id);
+        return { ...saved, told };
     }));
 
     router.put('/:roomId/question', handle(async req => {
@@ -610,7 +722,12 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         });
         if (count === 0) throw new HttpError(409, 'This interview has already started');
         if (cancelled) void endRoomCall(viewer.roomId);
-        return { interview: publicView({ ...viewer.interview, cancelledAt }, viewer.role) };
+        const interview = { ...viewer.interview, cancelledAt };
+        // Pressed twice, or in two windows, is still one change
+        const changed = cancelled !== !!viewer.interview.cancelledAt;
+        const told = changed && !interview.startedAt ? await tellCandidate(viewer, interview, cancelled ? 'cancelled' : 'back') : undefined;
+        syncRemindersLater(interview.id, cancelled);
+        return { interview: publicView(interview, viewer.role), told };
     }));
 
     // Afterwards the caller sends `member_removed` over the socket, which closes the room for that person.
@@ -626,8 +743,14 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
                 where: { roomId: viewer.roomId, userId, role: viewer.role === 'OWNER' ? { not: 'OWNER' } : 'CANDIDATE' }
             });
             if (count === 0) throw new HttpError(404, 'You cannot remove this person');
-            if (isBooked) await tx.interview.updateMany({ where: { id, candidateAddedAt: null }, data: { candidateAddedAt: new Date() } });
+            if (isBooked) {
+                await tx.interview.updateMany({ where: { id, candidateAddedAt: null }, data: { candidateAddedAt: new Date() } });
+                // Nothing more by email for someone who was removed, unless they are invited again
+                await tx.interview.updateMany({ where: { id, invitedAt: { not: null } }, data: { invitedAt: null } });
+                await stopEmailedLinks(tx, viewer.roomId);
+            }
         });
+        if (isBooked) syncRemindersLater(id, true);
         // Not waited for: the caller still has to close the room for them, however slow the video service is
         void removeFromCall(viewer.roomId, userId);
         return { success: true };
@@ -638,11 +761,11 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const rows = await prismaClient.roomInvite.findMany({
             where: { roomId: viewer.roomId },
             orderBy: { createdAt: 'desc' },
-            select: { id: true, role: true, expiresAt: true, usedAt: true, createdAt: true }
+            select: { id: true, role: true, expiresAt: true, usedAt: true, createdAt: true, emailed: true }
         });
         return {
             invites: rows.map(row => ({
-                id: row.id, role: row.role, expiresAt: row.expiresAt, usedAt: row.usedAt, createdAt: row.createdAt
+                id: row.id, role: row.role, expiresAt: row.expiresAt, usedAt: row.usedAt, createdAt: row.createdAt, emailed: row.emailed
             }))
         };
     }));

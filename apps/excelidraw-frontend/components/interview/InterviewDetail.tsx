@@ -16,6 +16,7 @@ import { InviteManager } from "./InviteManager";
 import { People } from "./People";
 import { RoomRecordings } from "./RecordingList";
 import { ReviewCard } from "./ReviewCard";
+import { SendInvitation } from "./SendInvitation";
 import { WorkReport } from "./WorkReport";
 
 type Loaded = InterviewDetails & { report?: Report };
@@ -120,6 +121,14 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
             {inCharge && (
                 <div className="iv-columns">
                     <div>
+                        {canPlan && !interview.cancelledAt && interview.canEmail && (
+                            <section aria-labelledby="iv-invitation-title">
+                                <h2 id="iv-invitation-title">Invitation</h2>
+                                {interview.candidateEmail
+                                    ? <SendInvitation interview={interview} onSent={reload} />
+                                    : <p className="iv-lead">To send the invitation from here, press Edit and add the candidate&apos;s email.</p>}
+                            </section>
+                        )}
                         {isCompany && !interview.cancelledAt && <InviteManager roomId={roomId} interview={interview} />}
                         <RoomRecordings roomId={roomId} always={isCompany && !!interview.startedAt} />
 

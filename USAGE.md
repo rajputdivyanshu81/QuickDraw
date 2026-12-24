@@ -61,8 +61,9 @@ A few minutes after you stop, the video is under **My interviews**, then **Recor
 ![Interviews planned for the week](docs/images/interviews.png)
 
 1. Open **My interviews**. Press **Start a room now**, or **Schedule** to book a time.
-2. Send the candidate an invite link. QuickDraw does not send emails.
-   - After **Schedule** and **Book interview**, press **Copy link**.
+2. Invite the candidate.
+   - If you entered their email when booking, press **Send invitation** after **Book interview**. They get the time, your notes and a link.
+   - Or press **Copy link** and send it yourself.
    - For a room you started at once, open the interview in **My interviews** and press **Create link**.
    - **Share** in the room does not let a candidate in.
    - If you entered the candidate's email when booking, they also see the interview under **My interviews** after they sign in with that email. They must have confirmed it.
@@ -72,6 +73,15 @@ A few minutes after you stop, the video is under **My interviews**, then **Recor
 6. Press **Finish**, which appears in the last stage, **Extend**. To stop early, click **Extend** first. After you press **Finish**, the candidate can no longer change their work, and the report is ready to print. After 15 more minutes they cannot open the room again. What you share with them stays on the interview's page. To let them back in, choose a stage again.
 
 If you use Meet or Zoom instead, choose **Open the room without video**.
+
+### Emails to the candidate
+
+After you press **Send invitation**, you both get a reminder one day and one hour before the start. If you change the time or cancel, the candidate gets an email about it. Tell them about other changes yourself.
+
+- QuickDraw cannot see whether an email arrived. If the candidate has nothing, ask them to look in spam, or send them a link yourself.
+- If you change the candidate's email, the link we emailed stops working. Press **Send invitation** again.
+- You can send 20 emails a day. Reminders do not count.
+- If you do not see **Send invitation**, enter the candidate's email first. If it is still not there, email is not set up on this server.
 
 ## Practise alone
 

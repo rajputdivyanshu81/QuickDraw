@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invitationSubject, invitationText } from "./invitation";
+import { REMINDERS, invitationSubject, invitationText, remindersLeft } from "@repo/common/invitation";
 
 const url = "https://site.test/invite#token";
 const planned = { track: null, roundMinutes: 45 as const, title: "Backend, round 1", startsAt: "2027-01-10T10:00:00Z", candidateNotes: "Bring water & a pen." };
@@ -21,6 +21,13 @@ describe("the invitation", () => {
         expect(text).toContain("invited to a low-level design interview on QuickDraw.");
         expect(text).not.toMatch(/When:|undefined|null|From your interviewer|15 minutes/);
         expect(invitationSubject({ title: null })).toBe("Invitation: interview on QuickDraw");
+    });
+
+    it("reminds one day and one hour before, but not right after the invitation", () => {
+        const HOUR = 3_600_000, now = Date.parse("2027-01-01T00:00:00Z");
+        const left = (hours: number | null) => remindersLeft(hours === null ? null : new Date(now + hours * HOUR), now).map((r) => r.name);
+        expect(REMINDERS.map((r) => r.before / HOUR)).toEqual([24, 1]);
+        expect([left(48), left(24.4), left(2), left(1.4), left(-1), left(null)]).toEqual([["one day", "one hour"], ["one hour"], ["one hour"], [], [], []]);
     });
 
     it("does not promise a call this server cannot make", () => {

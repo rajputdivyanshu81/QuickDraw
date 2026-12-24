@@ -3,7 +3,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import { ROLE_LABELS, formatDate, interviewRoomPath, interviewTitle } from "@/lib/interview-labels";
-import { invitationSubject, invitationText } from "@/lib/invitation";
+import { invitationSubject, invitationText } from "@repo/common/invitation";
 import type { Interview, InviteRole, NewInvite } from "@/lib/interviews-api";
 import { inviteUrl } from "@/lib/invite-token";
 import { calendarUrl, mailtoUrl } from "@/lib/schedule";

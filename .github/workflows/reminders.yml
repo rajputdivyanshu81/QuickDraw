@@ -1,0 +1,32 @@
+# Our server may be asleep, so it cannot remind anyone by itself. Once a day this asks it to hand the
+# reminders of the next three days to the email service. Missing one day does no harm.
+name: Interview reminders
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: reminders
+
+jobs:
+  hand-over:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Ask the server
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+          REMINDER_SECRET: ${{ secrets.REMINDER_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$REMINDER_SECRET" ]; then
+            echo "::notice::Reminders are off. Set the variable BACKEND_URL and the secret REMINDER_SECRET to turn them on."
+            exit 0
+          fi
+          # A sleeping server needs about a minute for its first answer. Asking twice is safe.
+          curl --silent --show-error --fail-with-body --max-time 300 \
+            --retry 5 --retry-delay 30 --retry-all-errors \
+            -X POST -H "Authorization: Bearer $REMINDER_SECRET" "${BACKEND_URL%/}/reminders/run"

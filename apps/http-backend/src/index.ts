@@ -13,6 +13,7 @@ import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
 import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
+import { createRemindersRouter } from './reminders.js';
 import { createRoomsRouter } from './rooms.js';
 import { createQuestionsRouter } from './questions.js';
 import { createAiRouter } from './ai-routes.js';
@@ -212,6 +213,7 @@ app.use("/questions", createQuestionsRouter());
 app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
 app.use("/rooms", createRoomsRouter());
+app.use("/reminders", createRemindersRouter());
 app.use("/dsa", createDsaRouter());
 app.use(createCallsRouter());
 app.use(createAiRouter());

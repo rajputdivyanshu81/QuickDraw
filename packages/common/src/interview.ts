@@ -54,7 +54,7 @@ export const ScheduleSchema = z.object({
     /** null for an interview without a fixed time */
     startsAt: z.string().datetime({ offset: true }).nullable()
         .refine((at) => at === null || Date.parse(at) < Date.now() + YEAR_MS),
-    /** Only fills in the invitation. It gives nobody access. */
+    /** Whoever signs in with it becomes the candidate. The invitation can be emailed to it. */
     candidateEmail: z.union([z.literal(''), z.string().trim().toLowerCase().email().max(254)]).nullable().default(null).transform(emptyToNull),
     candidateNotes: z.string().trim().max(2000).nullable().default(null).transform(emptyToNull)
 });
@@ -77,6 +77,17 @@ const ownIsLld = (p: Problem) => p.questionId === undefined || p.track === 'LLD'
 
 /** The question of an interview that has not started yet. */
 export const ChooseQuestionSchema = z.object(problem).refine(hasOneProblem).refine(ownIsLld);
+
+/** The time zone is for the dates in the emails, because the server does not know it. */
+export const SendInvitationSchema = z.object({
+    timeZone: z.string().max(64).refine((timeZone) => {
+        try {
+            return !!new Intl.DateTimeFormat('en', { timeZone });
+        } catch {
+            return false;
+        }
+    })
+});
 
 export const CancelInterviewSchema = z.object({ cancelled: z.boolean() });
 

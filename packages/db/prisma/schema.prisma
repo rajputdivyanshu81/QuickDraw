@@ -24,6 +24,7 @@ model User {
   interviewNotes      InterviewNote[]
   interviewQuestions  InterviewQuestion[]
   dsaProgress         DsaProgress[]
+  emailUse            EmailUse[]
 }
 
 model Payment {
@@ -114,6 +115,8 @@ model RoomInvite {
   usedAt      DateTime?
   createdById String
   createdAt   DateTime  @default(now())
+  /// We emailed this link to the candidate. It stops when that address changes, and a copied one does not.
+  emailed     Boolean   @default(false)
   room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
   createdBy   User      @relation(fields: [createdById], references: [id])
 
@@ -145,12 +148,30 @@ model Interview {
   candidateAddedAt DateTime?
   candidateNotes String?
   cancelledAt    DateTime?
+  /// When our invitation was emailed to candidateEmail. Empty again when that address changes.
+  invitedAt      DateTime?
+  /// For the dates in our emails: where the person who sent the invitation is.
+  timeZone       String?
+  /// The reminders that Brevo is keeping for us
+  reminderBatch  String?
+  /// Batches that Brevo still has to forget, because the plan changed
+  oldReminders   String[]        @default([])
   createdAt     DateTime        @default(now())
   room          Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
   notes         InterviewNote[]
   reviews       InterviewReview[]
 
   @@index([candidateEmail])
+}
+
+/// How many emails to candidates someone sent on one day (UTC). Older rows are deleted.
+model EmailUse {
+  userId String
+  day    DateTime @db.Date
+  count  Int
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
 }
 
 /// A question someone wrote for their own interviews. Private to them, and may be an unfinished draft.
