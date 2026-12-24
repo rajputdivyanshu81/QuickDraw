@@ -20,7 +20,7 @@ import {
     CODE_LANGUAGES, CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
 } from "@repo/common/code";
 import { DSA_PROBLEM_IDS } from "@repo/common/dsa";
-import { addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
+import { REPLACED, addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, replaceCode, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
 import type { RunLanguage } from "@/lib/run/types";
 import { RunBar, RunPanel, useCodeRunner, type RunSettings } from "./CodeRunner";
@@ -38,6 +38,18 @@ function readPracticeLanguage(): RunLanguage {
     }
 }
 const savePracticeLanguage = (language: CodeLanguage) => { try { localStorage.setItem(PRACTICE_LANGUAGE_KEY, language); } catch { /* see above */ } };
+
+/** The file that holds the code for a problem, in the first of these languages that has one. */
+function practiceFile(all: CodeFile[], problemId: string, languages: RunLanguage[], starterName: (problemId: string, language: RunLanguage) => string) {
+    // Code from an older board can have any name, and can belong to other problems as well
+    const others = new Set(DSA_PROBLEM_IDS.filter((id) => id !== problemId).flatMap((id) => RUN_LANGUAGES.map((l) => starterName(id, l))));
+    const firstOf = (fits: (file: CodeFile, language: RunLanguage) => boolean) =>
+        languages.map((l) => all.find((f) => f.language === l && fits(f, l))).find(Boolean);
+    return firstOf((f, l) => f.name === starterName(problemId, l)) ?? firstOf((f) => !others.has(f.name) && !isPlainStarter(f));
+}
+
+/** Puts an earlier answer into the editor. Gives back what went wrong, or null. */
+export type PutAnswer = (answer: { language: RunLanguage; code: string }) => Promise<string | null>;
 
 /** Wait this long after a keystroke before telling the parent about it. */
 const REPORT_DELAY_MS = 300;
@@ -62,6 +74,8 @@ interface CodeEditorProps {
     outline?: (language: CodeLanguage) => string;
     /** Lets people run the open file and test it against this problem. Leave out to hide the buttons. */
     run?: RunSettings;
+    /** For practice. Called with a way to put an earlier answer in, or with null while nobody can edit. */
+    onCanPut?: (put: PutAnswer | null) => void;
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
     /** Called with every file as one text when any of them changes, by anyone. */
@@ -116,7 +130,7 @@ const STATUS_TEXT: Record<CodeSyncStatus, string> = {
 };
 
 /** Shared code files for a room. */
-export function CodeEditor({ roomId, socket, userName, readOnly = false, textSize, outline, run, onFileChange, onCodeChange }: CodeEditorProps) {
+export function CodeEditor({ roomId, socket, userName, readOnly = false, textSize, outline, run, onCanPut, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -262,12 +276,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                 const all = listFiles(sync.doc);
                 const own = all.find((f) => f.id === ownStarter.current?.id);
                 if (isPractice) {
-                    // Code from an older board can have any name, and can belong to other problems as well
-                    const others = new Set(DSA_PROBLEM_IDS.filter((id) => id !== problemId).flatMap((id) => RUN_LANGUAGES.map((l) => starterName(id, l))));
-                    const languages = newLanguage ? [newLanguage] : [language, ...RUN_LANGUAGES];
-                    const firstOf = (fits: (file: CodeFile, language: RunLanguage) => boolean) =>
-                        languages.map((l) => all.find((f) => f.language === l && fits(f, l))).find(Boolean);
-                    const written = firstOf((f, l) => f.name === starterName(problemId, l)) ?? firstOf((f) => !others.has(f.name) && !isPlainStarter(f));
+                    const written = practiceFile(all, problemId, newLanguage ? [newLanguage] : [language, ...RUN_LANGUAGES], starterName);
                     if (written) return setActiveId(written.id);
                 } else if (!newLanguage) {
                     const names = RUN_LANGUAGES.map((l) => starterFile(problemId, l).name);
@@ -302,6 +311,39 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
     useEffect(() => {
         if (problemId && editable) void addStarterRef.current(false);
     }, [problemId, editable]);
+
+    const putAnswer: PutAnswer = async ({ language, code }) => {
+        const notNow = "Your code could not be opened. Try again in a moment.";
+        if (!sync || !problemId || !editable || addingStarter.current) return notNow;
+        addingStarter.current = true;
+        try {
+            const { starterFile, starterName } = await import("@/lib/run/runner");
+            // Only the code in its own language makes room for it
+            const old = practiceFile(listFiles(sync.doc), problemId, [language], starterName);
+            if (totalChars(sync.doc) - (old?.text.length ?? 0) + code.length > MAX_CODE_CHARS) return tooLong;
+            if (!old && listFiles(sync.doc).length >= MAX_CODE_FILES) return tooManyFiles;
+            const id = old?.id ?? addFile(sync.doc, language, starterFile(problemId, language));
+            const undo = undoManagerFor(listFiles(sync.doc).find((f) => f.id === id)!.text);
+            // One step of its own, not joined with what was typed just before or after
+            undo.stopCapturing();
+            replaceCode(sync.doc, id, code);
+            undo.stopCapturing();
+            savePracticeLanguage(language);
+            setActiveId(id);
+            return null;
+        } catch {
+            return notNow;
+        } finally {
+            addingStarter.current = false;
+        }
+    };
+    const putAnswerRef = useRef(putAnswer);
+    putAnswerRef.current = putAnswer;
+    useEffect(() => {
+        if (!editable || !onCanPut) return;
+        onCanPut((answer) => putAnswerRef.current(answer));
+        return () => onCanPut(null);
+    }, [editable, onCanPut]);
 
     const startAgain = () => {
         if (!sync || addingStarter.current || !window.confirm("Start again with fresh code? What you wrote for this problem is deleted, in every language. Your drawing and your solved mark stay.")) return;
@@ -491,8 +533,8 @@ const undoManagers = new WeakMap<Y.Text, Y.UndoManager>();
 function undoManagerFor(text: Y.Text): Y.UndoManager {
     let manager = undoManagers.get(text);
     if (!manager) {
-        // The editor adds itself as the only tracked origin: you undo your own typing, not other people's
-        manager = new Y.UndoManager(text, { trackedOrigins: new Set() });
+        // The editor adds itself too: you undo what you typed or replaced, not what other people did
+        manager = new Y.UndoManager(text, { trackedOrigins: new Set([REPLACED]) });
         undoManagers.set(text, manager);
     }
     return manager;

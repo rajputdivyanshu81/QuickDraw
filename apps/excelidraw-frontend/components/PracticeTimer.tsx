@@ -63,7 +63,7 @@ export function PracticeTimer() {
     if (!timer || over) {
         return (
             <div ref={bar} className="shrink-0">
-                <Popover title="Timer" className="rm-btn" panelClassName="w-[264px] p-4" button={<><TimerIcon aria-hidden="true" /> Timer</>}>
+                <Popover title="Timer" className="rm-btn" panelClassName="w-[264px] p-4" button={<><TimerIcon aria-hidden="true" /><span className="hidden sm:inline">Timer</span></>}>
                     {() => (
                         <div className="grid gap-3">
                             <p className="text-sm text-muted">Practise with a limit, as in an interview. When the time is up, you can still go on.</p>
@@ -78,7 +78,7 @@ export function PracticeTimer() {
                 {timer && (
                     <Notice role="alert">
                         <Bell aria-hidden="true" className="h-5 w-5 shrink-0 text-marigold" />
-                        <span><strong>Your {timer.minutes} minutes are up.</strong> Nothing changed in your code. Go on if you like.</span>
+                        <span><strong>Your {timer.minutes} minutes are up.</strong> Go on if you like.</span>
                         <button type="button" onClick={() => change(null)} className="rm-btn">Dismiss</button>
                     </Notice>
                 )}

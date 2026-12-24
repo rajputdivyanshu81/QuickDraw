@@ -75,13 +75,13 @@ it('adds a file with given text, and pseudocode starts empty', () => {
     expect(allCode(doc)).not.toContain('pseudocode');
 });
 
-it('puts an earlier answer into a file, with its language', () => {
+it('puts an earlier answer into a file', () => {
     const doc = new Y.Doc();
-    const id = addFile(doc, 'java', { name: 'Solution.java', text: 'new work' });
+    const id = addFile(doc, 'python', { name: 'two_sum.py', text: 'new work' });
     let changes = 0;
     doc.on('update', () => { changes++; });
-    replaceCode(doc, id, 'python', 'def old(): pass');
-    replaceCode(doc, 'gone', 'python', 'x');
-    expect(listFiles(doc).map(f => [f.name, f.language, f.text.toString()])).toEqual([['Solution.py', 'python', 'def old(): pass']]);
+    replaceCode(doc, id, 'def old(): pass');
+    replaceCode(doc, 'gone', 'x');
+    expect(listFiles(doc).map(f => [f.name, f.language, f.text.toString()])).toEqual([['two_sum.py', 'python', 'def old(): pass']]);
     expect(changes).toBe(1);
 });

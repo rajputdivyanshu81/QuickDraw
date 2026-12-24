@@ -71,7 +71,7 @@ it("speaks at 5 minutes and 1 minute only, and tells the end once", async () => 
     await wait(4);
     expect(said()).toBe("1 minute left");
     await wait(1);
-    expect(box.querySelector("[role=alert]")!.textContent).toContain("Your 20 minutes are up. Nothing changed in your code.");
+    expect(box.querySelector("[role=alert]")!.textContent).toContain("Your 20 minutes are up. Go on if you like.");
     await wait(5);
     expect(playAlarm).toHaveBeenCalledTimes(1);
     act(() => root.unmount());

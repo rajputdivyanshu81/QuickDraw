@@ -31,7 +31,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); box.remove(); vi.unstubAllGlobals(); });
 
 it("lists them, shows the code as text, and asks before it replaces anything", async () => {
-    const onUse = vi.fn();
+    const onUse = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce("Your code is too long.");
     await show({ onUse });
     const rows = [...box.querySelectorAll("li")].map((li) => li.textContent);
     expect(rows[0]).toMatch(/^✓ Accepted, 7 of 7 testsPython, /);
@@ -45,9 +45,14 @@ it("lists them, shows the code as text, and asks before it replaces anything", a
     await press("Keep my code");
     expect(onUse).not.toHaveBeenCalled();
     await press("Use this code");
+    expect(box.textContent).toContain("This replaces your Python code for this problem.");
     await press("Replace it");
     expect(onUse.mock.calls).toEqual([[{ code: "<b>old</b>", language: "python" }]]);
     expect(box.textContent).toContain("It is in the editor now.");
+    await press("Use this code");
+    await press("Replace it");
+    expect(box.textContent).toContain("Your code is too long.");
+    expect(box.textContent).not.toContain("It is in the editor now.");
 });
 
 it("loads again after a Submit, and never shows the answers of another problem", async () => {

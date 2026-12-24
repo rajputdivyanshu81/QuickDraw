@@ -11,8 +11,8 @@ interface Props {
     problemId: string;
     /** Loads the list again when it changes: `saves` from useDsaProgress. */
     version?: number;
-    /** Puts the code into the editor. It is called after the question. Leave out where nobody can edit. */
-    onUse?: (submission: Pick<DsaSubmission, "language"> & { code: string }) => void;
+    /** Puts the code into the editor, after the question. Gives back what went wrong, or null. Leave out where nobody can edit. */
+    onUse?: (submission: Pick<DsaSubmission, "language"> & { code: string }) => Promise<string | null>;
 }
 
 const said = (s: DsaSubmission) => s.accepted ? "Accepted" : s.total === 0 ? "Did not run" : "Not accepted";
@@ -69,7 +69,9 @@ function List({ problemId, version = 0, onUse }: Props) {
 function Answer({ problemId, id, onUse }: { problemId: string; id: string; onUse: Props["onUse"] }) {
     const api = useInterviewsApi();
     const { data, error, reload } = useLoad(useCallback(() => api.dsaSubmission(problemId, id), [api, problemId, id]));
-    const [step, setStep] = useState<"look" | "ask" | "done">("look");
+    const [isAsking, setIsAsking] = useState(false);
+    /** What happened when they used it. */
+    const [outcome, setOutcome] = useState("");
     if (error !== null) {
         return (
             <p role="alert" className="flex flex-wrap items-center gap-3 px-1 pb-3 text-warn">
@@ -79,21 +81,25 @@ function Answer({ problemId, id, onUse }: { problemId: string; id: string; onUse
     }
     if (!data) return <p role="status" className="px-1 pb-3 text-muted">Loading the code…</p>;
     const { code, language } = data.submission;
+    const replace = async () => {
+        setIsAsking(false);
+        setOutcome(await onUse!({ code, language }) ?? "It is in the editor now. Undo there brings your old code back.");
+    };
     return (
         <div className="space-y-2.5 pb-3.5">
             <pre tabIndex={0} aria-label="Your code" className="max-h-80 overflow-auto border border-rule bg-raised px-3 py-2 font-mono text-[13px] leading-normal">{code}</pre>
-            {onUse && step !== "ask" && (
+            {onUse && !isAsking && (
                 <div className="flex flex-wrap items-center gap-3">
-                    <button type="button" onClick={() => setStep("ask")} className="rm-btn">Use this code</button>
-                    <span role="status" className="text-muted">{step === "done" && "It is in the editor now."}</span>
+                    <button type="button" onClick={() => setIsAsking(true)} className="rm-btn">Use this code</button>
+                    <span role="status" className="text-muted">{outcome}</span>
                 </div>
             )}
-            {onUse && step === "ask" && (
+            {onUse && isAsking && (
                 <div role="group" aria-label="Use this code" className="space-y-2.5 border-l-4 border-marigold bg-raised px-3 py-2.5">
-                    <p>This replaces the code that is in the editor now.</p>
+                    <p>This replaces your {CODE_LANGUAGE_INFO[language].label} code for this problem.</p>
                     <div className="flex flex-wrap gap-2">
-                        <button type="button" autoFocus onClick={() => setStep("look")} className="rm-btn">Keep my code</button>
-                        <button type="button" onClick={() => { onUse({ code, language }); setStep("done"); }} className="rm-btn">Replace it</button>
+                        <button type="button" autoFocus onClick={() => setIsAsking(false)} className="rm-btn">Keep my code</button>
+                        <button type="button" onClick={() => void replace()} className="rm-btn">Replace it</button>
                     </div>
                 </div>
             )}

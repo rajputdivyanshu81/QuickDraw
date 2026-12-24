@@ -11,9 +11,11 @@ People who practise asked for three things: to see their earlier answers, to see
 
 **Only the newest 20 answers of a problem are kept, and always the last accepted one.** A person has at most 1,000 in all, and an answer has at most 20,000 characters. The database is small. A longer answer still gets its mark. The list does not carry the code; it is loaded when someone opens an answer.
 
-**The same rule for rooms as for progress.** Nothing is kept in an interview. Every request looks only at the answers of the person who asks.
+**The same rule for rooms as for progress.** An answer handed in on an ordinary board is kept too, for the person who pressed Submit. Nothing is kept in an interview. Every request looks only at the answers of the person who asks.
 
-**"Use this code" asks first**, because it replaces what is in the editor.
+**"Use this code" replaces only the code in the language of that answer**, because the practice page has one file for each language. It asks first, and undo in the editor brings the old code back. An answer that would make the code too long to save is refused.
+
+**The list is beside the problem and the timer is in the top bar** of the practice page (ADR 030). On a small screen the list is one of the parts, and the timer and the way back are only icons.
 
 **A day counts when someone pressed Submit at least once, right or wrong.** Practising is what counts, not succeeding. The browser sends its own date, so a day ends at the person's midnight and a later journey does not change old days. The server accepts only dates that are today somewhere on earth. Days have a table of their own (`DsaDay`), because answers are deleted and a streak must not shrink with them. Until midnight the page still counts the streak up to yesterday. There are no messages, colours or emails about a streak that ended.
 

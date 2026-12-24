@@ -5,7 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
-import { MAX_CODE_FILES, type CodeLanguage } from "@repo/common/code";
+import { MAX_CODE_CHARS, MAX_CODE_FILES, type CodeLanguage } from "@repo/common/code";
 import { MAX_RUN_OUTPUT_CHARS, type RunResult } from "@repo/common/run";
 import { addFile, listFiles, setLanguage } from "@/lib/code-files";
 import type { CodeToRun, RunOptions } from "@/lib/run/runner";
@@ -34,7 +34,7 @@ vi.mock("@/lib/code-sync", () => ({
     }
 }));
 
-import { CodeEditor } from "./CodeEditor";
+import { CodeEditor, type PutAnswer } from "./CodeEditor";
 import { createInterviewsApi, InterviewApiError } from "@/lib/interviews-api";
 
 let root: Root, box: HTMLElement;
@@ -411,7 +411,7 @@ it("runCode sends the code, and an abort is not reported as a lost connection", 
     await expect(api.runCode(body, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
 });
 
-it("saves what Submit said, and nothing else", async () => {
+it("saves what Submit said with the code, and nothing after Run", async () => {
     await add("python", "a.py", "code");
     const onSubmitted = vi.fn(async () => true);
     await show({ run: { problemId: "two-sum", onSubmitted } });
@@ -425,7 +425,8 @@ it("saves what Submit said, and nothing else", async () => {
     await give("Submit", { run: result(), cases: [passed, wrong] });
     await give("Submit", { run: result({ outcome: "compile_error" }), cases: [] });
     await give("Submit", { run: result(), cases: [passed, passed] });
-    expect(onSubmitted.mock.calls).toEqual([false, false, true].map((solved) => ["two-sum", { solved, language: "python" }]));
+    expect(onSubmitted.mock.calls).toEqual([[1, 2], [0, 0], [2, 2]].map(([passed, total], i) =>
+        ["two-sum", { solved: i === 2, language: "python", submission: { code: "starter two-sum python", passed, total } }]));
     expect(panel()!.textContent).not.toContain("could not be saved");
 
     // The service was down, or they stopped it: that says nothing about the answer
@@ -479,6 +480,57 @@ it("practice has one file for each language, and remembers the language", async 
     await show(PRACTICE);
     expect(languageMenu().value).toBe("python");
     expect(files()).toHaveLength(2);
+});
+
+const shownCode = () => EditorView.findFromDOM(box.querySelector<HTMLElement>(".cm-editor")!)!;
+/** Shows the practice editor, and gives the way to put an answer in. */
+async function practise() {
+    localStorage.clear();
+    const onCanPut = vi.fn<(put: PutAnswer | null) => void>();
+    await show({ ...PRACTICE, onCanPut });
+    return {
+        onCanPut,
+        async put(language: Parameters<PutAnswer>[0]["language"], code: string) {
+            let problem: string | null = "";
+            await act(async () => { problem = await onCanPut.mock.lastCall![0]!({ language, code }); });
+            return problem;
+        }
+    };
+}
+
+it("an earlier answer replaces only the code in its own language, and undo brings that back", async () => {
+    const { put } = await practise();
+    await chooseLanguage("python");
+    await act(async () => shownCode().dispatch({ changes: { from: 0, insert: "mine " }, userEvent: "input.type" }));
+    expect(await put("java", "old java")).toBeNull();
+    expect([shownCode().state.doc.toString(), languageMenu().value]).toEqual(["old java", "java"]);
+    expect(texts()).toEqual(["mine starter two-sum python", "old java"]);
+
+    expect(await put("python", "old python")).toBeNull();
+    expect(texts()).toEqual(["old java", "old python"]);
+    const undo = () => act(async () => { shownCode().contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true })); });
+    await undo();
+    // Only the replacement, although the typing was just before it
+    expect(shownCode().state.doc.toString()).toBe("mine starter two-sum python");
+    await undo();
+    expect(texts()).toEqual(["old java", "starter two-sum python"]);
+});
+
+it("an earlier answer that does not fit changes nothing and says why", async () => {
+    await add("python", "two-sum.python", "x".repeat(MAX_CODE_CHARS - 30));
+    const { put } = await practise();
+    expect(await put("java", "y".repeat(40))).toContain("too long");
+    expect(files()).toEqual([["two-sum.python", "python", "x".repeat(MAX_CODE_CHARS - 30)]]);
+    // The code that goes away makes room
+    expect(await put("python", "y".repeat(40))).toBeNull();
+    expect(files()).toEqual([["two-sum.python", "python", "y".repeat(40)]]);
+});
+
+it("no answer can be put in while nobody can edit", async () => {
+    const { onCanPut } = await practise();
+    expect(onCanPut).toHaveBeenLastCalledWith(expect.any(Function));
+    await show({ ...PRACTICE, onCanPut, readOnly: true });
+    expect(onCanPut).toHaveBeenLastCalledWith(null);
 });
 
 it("practice opens the code from an older board, whatever the file is called", async () => {

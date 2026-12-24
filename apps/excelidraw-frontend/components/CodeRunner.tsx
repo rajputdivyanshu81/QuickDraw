@@ -147,7 +147,11 @@ export function useCodeRunner(file: CodeFile | null, on: RunSettings | undefined
         report(end);
         if (kind !== "test" || end.type !== "report" || !save) return;
         // After the result is on screen, so a slow or failed save cannot touch it
-        const saved = await save(problemId!, { solved: isAccepted(end.report), language: toRun.language });
+        const { cases: checked } = end.report;
+        const saved = await save(problemId!, {
+            solved: isAccepted(end.report), language: toRun.language,
+            submission: { code: toRun.code, passed: checked.filter((c) => c.state === "passed").length, total: checked.length }
+        });
         if (!saved) setShown((now) => now && now.state === end ? { ...now, unsaved: true } : now);
     };
 

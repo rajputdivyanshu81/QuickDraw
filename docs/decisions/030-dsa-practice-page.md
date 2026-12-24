@@ -15,7 +15,7 @@ A DSA problem opened in an interview-style room, with a drawing board, a call, a
 
 **A board from before stays a board.** If the problem belonged to an ordinary board, the first visit copies its code into the practice room. The board stays in My boards with its drawing, and old links open it. A board can hold several problems or other work, so it is not turned into a practice room.
 
-**Submit never moves the code.** ADR 027 remembered the board of the last Submit. Now a Submit in any other room saves only the mark, and Continue always opens the practice page.
+**Submit never moves the code.** ADR 027 remembered the board of the last Submit. Now a Submit in any other room saves the mark and the answer (ADR 031), and Continue always opens the practice page.
 
 **One file for each language.** Changing the language opens the code in that language, or its starter code. The page remembers the last language. Code copied from a board can belong to several problems, so the page opens only this problem's files. **Start again** asks first, then deletes the code in every language. The drawing and the mark stay.
 

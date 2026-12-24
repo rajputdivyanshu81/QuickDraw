@@ -35,12 +35,6 @@ On the **DSA** screen, choose one of the 150 problems and open **Code**. The fun
 
 To practise these problems alone, see [Practise alone](#practise-alone).
 
-**Your progress by topic** shows where you are strong or weak. Click a topic to see only its problems. Above it you see how many days in a row you practised. A day counts when you press **Submit**, right or wrong.
-
-**Submissions** keeps the last 20 answers you handed in for a problem, and always your last accepted one. Open one to read it, or press **Use this code** to put it back into the editor.
-
-**Timer** gives you 20, 30 or 45 minutes. When the time is up you get a message, and you can still go on.
-
 With **Our own problem** there are no tests. Then Run starts the open file as a normal program, and you can give it some input.
 
 Only the open file runs, and only you see the result.
@@ -98,9 +92,13 @@ Open **Practice** in the menu. It lists the 150 problems, with a search and filt
 - Your code saves by itself, separately for each language. **Continue** in the list brings you back to it.
 - **Run** tries the examples or your own test cases. **Submit** checks all tests.
 - **Scratchpad** opens a small drawing board, for example to sketch a tree or a graph.
+- **Submissions**, beside the problem, keeps the last 20 answers you handed in, and always your last accepted one. Open one to read it. **Use this code** puts it back into the editor. It asks first, and undo (Ctrl+Z) brings back what was there. Your code in other languages stays.
+- **Timer** gives you 20, 30 or 45 minutes. When the time is up you get a message, and you can still go on.
 - **Start again** deletes your code for the problem, in every language, and gives you fresh code. It asks first. Your drawing and your mark stay.
 
-A problem is solved when **Submit** passes all tests, here or in an ordinary room. Later mistakes do not take the mark away. Only you see your marks. Nothing is marked in an interview room.
+A problem is solved when **Submit** passes all tests, here or in an ordinary room. Later mistakes do not take the mark away. Only you see your marks and your submissions. Nothing is marked or kept in an interview room.
+
+**Your progress by topic** shows where you are strong or weak. Click a topic to see only its problems. Above it you see how many days in a row you practised. A day counts when you press **Submit**, right or wrong.
 
 If you used a board for a problem before, its code is on the practice page too. The board itself stays in **My boards**.
 
