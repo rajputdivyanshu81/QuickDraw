@@ -76,6 +76,12 @@ export async function syncReminders(id: number): Promise<boolean> {
     const left = remindersLeft(startsAt, now);
     if (row.reminderBatch || !startsAt || !candidateEmail || !left.length || startsAt.getTime() > now + HAND_OVER_MS) return cleaned;
 
+    // Before the claim. Handing over only the candidate's reminders would be final, so without an answer we try again later.
+    const { adminId } = row.room;
+    const hostEmails = await verifiedEmails(adminId) ?? await verifiedEmails(adminId);
+    if (!hostEmails) return false;
+    const host = hostEmails[0];
+
     // First come, first served: a second run or a change of plan at the same moment finds nothing to do
     const batch = randomUUID();
     const { count } = await prismaClient.interview.updateMany({
@@ -84,7 +90,6 @@ export async function syncReminders(id: number): Promise<boolean> {
     });
     if (count === 0) return cleaned;
 
-    const host = (await verifiedEmails(row.room.adminId))?.[0];
     const emails = left.flatMap(({ name, before }): Email[] => {
         const texts = reminderTexts(name, { title, startsAt, timeZone, candidateEmail });
         const scheduled = { at: new Date(startsAt.getTime() - before), batch };

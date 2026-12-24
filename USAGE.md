@@ -76,7 +76,7 @@ If you use Meet or Zoom instead, choose **Open the room without video**.
 
 ### Emails to the candidate
 
-After you press **Send invitation**, you both get a reminder one day and one hour before the start. If you change the time or cancel, the candidate gets an email about it. Tell them about other changes yourself.
+After you press **Send invitation**, the candidate and the person who booked the interview get a reminder one day and one hour before the start. If you change the time or cancel, the candidate gets an email about it. Tell them about other changes yourself.
 
 - QuickDraw cannot see whether an email arrived. If the candidate has nothing, ask them to look in spam, or send them a link yourself.
 - If you change the candidate's email, the link we emailed stops working. Press **Send invitation** again.

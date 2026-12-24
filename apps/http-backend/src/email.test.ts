@@ -132,6 +132,7 @@ const invite = (who = 'owner') => call(who, 'POST', '/interviews/2/invitation', 
 const plan = (data = {}) => ({ title: row.title, startsAt: row.startsAt?.toISOString() ?? null, candidateEmail: row.candidateEmail, candidateNotes: row.candidateNotes, roundMinutes: 45, ...data });
 const move = (data: object, who = 'owner') => call(who, 'PUT', '/interviews/2/schedule', plan(data));
 const cancel = (cancelled: boolean) => call('owner', 'PUT', '/interviews/2/cancelled', { cancelled });
+// At most 20 a minute, also here. Where the answer does not matter, tests call runReminders themselves.
 const run = () => call('long-secret', 'POST', '/reminders/run');
 const soon = (check: () => void) => vi.waitFor(check, { timeout: 6000, interval: 10 });
 /** Invites, and waits until Brevo has the reminders */
@@ -246,9 +247,9 @@ describe('reminders', () => {
     });
 
     it('nobody is reminded without an emailed invitation, or without a time', async () => {
-        await run();
+        await reminders.runReminders();
         Object.assign(row, { invitedAt: new Date(0), startsAt: null });
-        await run();
+        await reminders.runReminders();
         expect(sent).toEqual([]);
     });
 
@@ -274,16 +275,29 @@ describe('reminders', () => {
         expect(waitingAtBrevo()).toHaveLength(4);
     });
 
+    it('when Clerk does not know who the interviewer is, nobody is claimed and the next run reminds both', async () => {
+        const full = db.interview!.findUnique!.getMockImplementation()!;
+        // Another owner, because addresses are remembered for a while
+        db.interview!.findUnique!.mockImplementation(async (a: any) => { const i = await full(a); return i && { ...i, room: { ...i.room, adminId: 'owner2' } }; });
+        row.invitedAt = new Date(0);
+        getUser.mockRejectedValue(new Error('down'));
+        expect(await run()).toMatchObject({ status: 502, body: { failed: 1 } });
+        expect([row.reminderBatch, sent]).toEqual([null, []]);
+        getUser.mockResolvedValue({ primaryEmailAddressId: '1', emailAddresses: [{ id: '1', emailAddress: 'owner2@test.dev', verification: { status: 'verified' } }] });
+        expect((await run()).status).toBe(200);
+        expect(waitingAtBrevo().map(m => m.to).sort()).toEqual(['c@test.dev', 'c@test.dev', 'owner2@test.dev', 'owner2@test.dev']);
+    });
+
     it('starting early takes them back when the page is next opened, or in the daily run', async () => {
         await invited();
         row.startedAt = new Date();
         await call('owner', 'GET', '/interviews/2');
         await soon(() => expect(waitingAtBrevo()).toEqual([]));
         Object.assign(row, { startedAt: null });
-        await run();
+        await reminders.runReminders();
         expect(waitingAtBrevo()).toHaveLength(4);
         Object.assign(row, { startedAt: new Date(), endedAt: new Date() });
-        await run();
+        await reminders.runReminders();
         expect([waitingAtBrevo(), row.reminderBatch]).toEqual([[], null]);
     });
 
@@ -356,7 +370,7 @@ describe('a change of plan', () => {
             await move({ startsAt: to.toISOString() });
             await new Promise(r => setTimeout(r, 150));
         };
-        await run();
+        await reminders.runReminders();
         await soon(() => { expect(waitingAtBrevo()).toHaveLength(4); expect(row.oldReminders).toEqual([]); });
         const allowed = [24, 1].map(h => new Date(to.getTime() - h * HOUR).toISOString());
         waitingAtBrevo().forEach(m => { expect(m.batch).toBe(row.reminderBatch); expect(allowed).toContain(m.at); });
@@ -382,7 +396,7 @@ describe('a change of plan', () => {
         expect(res.body.told).toBeUndefined();
         expect(invites.map(i => i.id)).toEqual(['host', 'used', 'copied']);
         await soon(() => expect(waitingAtBrevo()).toEqual([]));
-        await run();
+        await reminders.runReminders();
         expect(sent.filter(m => m.to === 'other@test.dev')).toEqual([]);
         expect((await invite()).status).toBe(200);
         await soon(() => expect(sent.filter(m => m.to === 'other@test.dev')).toHaveLength(3));

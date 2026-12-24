@@ -15,7 +15,7 @@ export const canSend = ({ canEmail, candidateEmail, startedAt, cancelledAt }: In
 /** Emails the invitation to the saved address, in our own words and with a new link. */
 export function SendInvitation({ interview, onSent }: { interview: Interview; onSent: () => unknown }) {
     const api = useInterviewsApi();
-    const { roomId, candidateEmail, invitedAt, startsAt } = interview;
+    const { roomId, role, candidateEmail, invitedAt, startsAt } = interview;
     const [busy, setBusy] = useState(false);
     /** The address of the email sent from here. Another address needs its own. */
     const [sentTo, setSentTo] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export function SendInvitation({ interview, onSent }: { interview: Interview; on
             </div>
             <p className="iv-hint">
                 {!justSent && "They get our standard text with your notes and a new link. To change the text, copy the invitation and send it yourself. "}
-                {reminders && `You both get a reminder ${reminders} before the start.`}
+                {reminders && `${role === "OWNER" ? "You both" : "The candidate and the owner of this interview"} get a reminder ${reminders} before the start.`}
             </p>
             {!justSent && (
                 <div className="iv-row iv-send">
