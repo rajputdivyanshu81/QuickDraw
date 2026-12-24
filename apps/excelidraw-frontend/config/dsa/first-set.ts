@@ -18,7 +18,7 @@ export const FIRST_SET: DsaProblem[] = [
     },
     {
         id: "valid-brackets",
-        title: "Valid Brackets",
+        title: "Valid Parentheses",
         difficulty: "Easy",
         description: "A text holds only the brackets ( ) [ ] { }. Decide whether they are balanced: every opening bracket is closed by one of the same kind, and pairs are closed in the right order.",
         examples: [
@@ -32,7 +32,7 @@ export const FIRST_SET: DsaProblem[] = [
     },
     {
         id: "reverse-linked-list",
-        title: "Reverse a Linked List",
+        title: "Reverse Linked List",
         difficulty: "Easy",
         description: "You get the first node of a singly linked list. Turn the list around, so that it runs from the last node to the first, and return the new first node. The examples show each list as its values in order.",
         examples: [
@@ -46,7 +46,7 @@ export const FIRST_SET: DsaProblem[] = [
     },
     {
         id: "longest-unique-substring",
-        title: "Longest Substring Without Repeats",
+        title: "Longest Substring Without Repeating Characters",
         difficulty: "Medium",
         description: "Find the longest run of neighbouring characters in a text in which no character appears twice. Return its length.",
         examples: [
@@ -75,7 +75,7 @@ export const FIRST_SET: DsaProblem[] = [
     },
     {
         id: "search-rotated-array",
-        title: "Search a Rotated Array",
+        title: "Search in Rotated Sorted Array",
         difficulty: "Medium",
         description: "A list of different numbers was sorted from low to high. Then some numbers from its start, maybe none, were moved to its end without changing their order. Return the position of a target in this list, counting from 0, or -1 if it is not there.",
         examples: [
@@ -89,7 +89,7 @@ export const FIRST_SET: DsaProblem[] = [
     },
     {
         id: "tree-level-order",
-        title: "Binary Tree Level by Level",
+        title: "Binary Tree Level Order Traversal",
         difficulty: "Medium",
         description: "Return the values of a binary tree one level at a time, starting at the root. Inside a level, go from left to right. The examples write a tree the same way, level by level, with null where a node has no child on that side.",
         examples: [
@@ -145,7 +145,7 @@ export const FIRST_SET: DsaProblem[] = [
     },
     {
         id: "merge-sorted-lists",
-        title: "Merge Many Sorted Lists",
+        title: "Merge K Sorted Lists",
         difficulty: "Hard",
         description: "You get several linked lists, each sorted from low to high. Join them into one sorted linked list and return its first node. The examples show each list as its values in order.",
         examples: [
@@ -159,7 +159,7 @@ export const FIRST_SET: DsaProblem[] = [
     },
     {
         id: "trapped-rain-water",
-        title: "Trapped Rain Water",
+        title: "Trapping Rain Water",
         difficulty: "Hard",
         description: "A row of walls stands side by side. Each number is the height of one wall, and each wall is 1 wide. After heavy rain, water stays wherever there is a higher wall on both sides. Return how much water stays.",
         examples: [

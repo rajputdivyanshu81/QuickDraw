@@ -143,4 +143,34 @@ export const JAVA_ANSWERS: Record<string, string> = {
             else water += rightWall - heights[right--];
         }
         return water;`,
+    "linked-list-cycle": `
+        for (ListNode fast = head; fast != null && fast.next != null;) {
+            head = head.next;
+            fast = fast.next.next;
+            if (head == fast) return true;
+        }
+        return false;`,
+    "copy-list-with-random-pointer": `
+        Map<Node, Node> copies = new HashMap<>();
+        for (Node node = head; node != null; node = node.next) copies.put(node, new Node(node.val));
+        for (Node node = head; node != null; node = node.next) {
+            copies.get(node).next = copies.get(node.next);
+            copies.get(node).random = copies.get(node.random);
+        }
+        return copies.get(head);`,
+    "clone-graph": `
+        if (node == null) return null;
+        Map<Node, Node> copies = new HashMap<>(Map.of(node, new Node(node.val)));
+        Deque<Node> waiting = new ArrayDeque<>(List.of(node));
+        while (!waiting.isEmpty()) {
+            Node one = waiting.remove();
+            for (Node other : one.neighbors) {
+                if (!copies.containsKey(other)) {
+                    copies.put(other, new Node(other.val));
+                    waiting.add(other);
+                }
+                copies.get(one).neighbors.add(copies.get(other));
+            }
+        }
+        return copies.get(node);`,
 };

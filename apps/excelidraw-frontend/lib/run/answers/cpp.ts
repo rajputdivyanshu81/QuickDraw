@@ -137,4 +137,28 @@ export const CPP_ANSWERS: Record<string, string> = {
             else water += rightWall - heights[right--];
         }
         return water;`,
+    "linked-list-cycle": `
+        for (ListNode* fast = head; fast && fast->next;) {
+            head = head->next;
+            fast = fast->next->next;
+            if (head == fast) return true;
+        }
+        return false;`,
+    "copy-list-with-random-pointer": `
+        unordered_map<Node*, Node*> copies{{nullptr, nullptr}};
+        for (Node* node = head; node; node = node->next) copies[node] = new Node(node->val);
+        for (Node* node = head; node; node = node->next) {
+            copies[node]->next = copies[node->next];
+            copies[node]->random = copies[node->random];
+        }
+        return copies[head];`,
+    "clone-graph": `
+        unordered_map<Node*, Node*> copies{{nullptr, nullptr}};
+        function<Node*(Node*)> copy = [&](Node* one) {
+            if (copies.count(one)) return copies[one];
+            Node* made = copies[one] = new Node(one->val);
+            for (Node* other : one->neighbors) made->neighbors.push_back(copy(other));
+            return made;
+        };
+        return copy(node);`,
 };

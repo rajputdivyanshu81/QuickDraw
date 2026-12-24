@@ -28,12 +28,12 @@ Every ordinary room has these four screens. Each person picks their own, while t
 | --- | --- |
 | HLD | 45 high-level design problems with requirements and scale numbers |
 | LLD | 33 low-level design problems, UML class boxes and a shared code editor |
-| DSA | 12 coding problems with examples and tests, and buttons to run your code |
+| DSA | The NeetCode 150: 150 coding problems with examples and tests. You write only the function or class |
 
 The code editor supports Java, Python, C++ and TypeScript, and can write class outlines from a class diagram.
 
 ### Run your code
-On the DSA screen, press **Run** to run the open file with some input, or **Run tests** to check it against the chosen problem.
+Choose a problem on the DSA screen and the function or class to fill in appears in **Code**. You do not write a `main` part. **Run** tries your code with the examples or your own test cases, and **Submit** checks it with all tests.
 
 - It works for Java, Python, C++ and TypeScript. Only the open file runs, and only you see the result.
 - The tests check that the answers are right, not how fast the code is.
@@ -144,6 +144,7 @@ Bug reports, ideas and pull requests are welcome. Start with the [contributing g
 ## Credits
 
 - The choice of LLD and HLD problems follows two lists by Ashish Pratap Singh: [awesome-low-level-design](https://github.com/ashishps1/awesome-low-level-design) and [awesome-system-design-resources](https://github.com/ashishps1/awesome-system-design-resources). The briefs and interviewer notes here are our own.
+- The choice of DSA problems follows the [NeetCode 150](https://neetcode.io/practice). The texts, examples, tests and solutions here are our own, and NeetCode is not connected with this project.
 - Parts of the landing page and the call and schedule screens are adapted from [CodeSync](https://github.com/Akarshkushwaha/interview-platform) by Akarsh Kushwaha. See [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## License

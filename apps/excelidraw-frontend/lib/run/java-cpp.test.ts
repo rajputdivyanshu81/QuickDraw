@@ -7,7 +7,9 @@ import { MAX_RUN_CODE_CHARS } from "@repo/common/run";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { caseOf } from "@/config/dsa-cases";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
+import { classTests } from "@/config/dsa-tests/types";
 import { DSA_TESTS, type ProblemTests, type TestCase, type Value, type ValueType } from "@/config/dsa-tests";
+import { isChosen } from "@/config/dsa-tests/only";
 import { CPP_ANSWERS } from "./answers/cpp";
 import { JAVA_ANSWERS } from "./answers/java";
 import { cppTests } from "./cpp";
@@ -24,10 +26,7 @@ const PROBLEMS = DSA_PROBLEMS.map((problem) => {
 
 /** With a solution in these languages. The others are solved in Python and TypeScript, and here only start and run. */
 const SOLVED = PROBLEMS.filter(({ id }) => id in JAVA_ANSWERS);
-/** RUN_ONLY="trees" compiles only the problems of config/dsa/trees.ts, because all of them take long. */
-const GROUP = process.env.RUN_ONLY;
-const COMPILED = GROUP ? Object.keys((await import(`@/config/dsa-tests/${GROUP}.ts`))[GROUP.toUpperCase().replaceAll("-", "_")]) : null;
-const TO_COMPILE = PROBLEMS.filter(({ id }) => !COMPILED || COMPILED.includes(id));
+const TO_COMPILE = PROBLEMS.filter(isChosen);
 
 const ODD_TEXTS = ["", "a\"b\\c", "line\nend\r\t\0" + "1", "é ß 漢 😀", "\\u0041 \\n %d %s", "what??/ ??)", "\u0085\u2028\u007f", "null"];
 const TYPE_VALUES: Record<ValueType, Value[]> = {
@@ -138,10 +137,10 @@ describe("programs", () => {
 describe("starters", () => {
     it.each(PROBLEMS)("have one place for the answer: $id", ({ id, tests, examples }) => {
         for (const [, writer] of WRITERS) {
-            const starter = writer.starter(tests, examples[0]);
-            expect(starter.split("// Write your answer here")).toHaveLength(2);
+            const starter = writer.starter(tests);
+            expect(starter.split(/\/\/ Write your (?:answer|code) here/)).toHaveLength(2);
             expect(starter).not.toMatch(/\n\n\n|undefined|[ \t]\n/);
-            expect(starter.endsWith("}\n")).toBe(true);
+            expect(starter).toMatch(/\n};?\n$/);
         }
         expect(id in CPP_ANSWERS).toBe(id in JAVA_ANSWERS);
     });
@@ -154,7 +153,13 @@ describe("starters", () => {
 vi.setConfig({ maxConcurrency: 40 });
 describe.skipIf(!process.env.RUN_COMPILERS)("with real compilers", { timeout: 300_000 }, () => {
     const folder = process.env.RUN_COMPILERS ? mkdtempSync(join(tmpdir(), "run-")) : "";
-    afterAll(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+    afterAll(() => {
+        try {
+            rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+        } catch {
+            // Windows can still hold a file of WSL. It is in the temporary folder.
+        }
+    });
 
     const cppShell = (process.env.CPP_SHELL ?? "").split(" ").filter(Boolean);
     const hasWatchdog = process.platform !== "win32" || cppShell.length > 0;
@@ -226,49 +231,113 @@ describe.skipIf(!process.env.RUN_COMPILERS)("with real compilers", { timeout: 30
         };
     }
     const right = (cases: TestCase[]) => cases.map(({ expected }, i) => ({ case: i, value: expected }));
-    const starterOf = (language: "Java" | "C++", tests: ProblemTests, example: TestCase) =>
-        (language === "Java" ? javaTests : cppTests).starter(tests, example);
-    const readPrinted = (text: string, type: ValueType) => {
-        const quoted = type.startsWith("string") ? text.replace(/[a-z]+/g, '"$&"') : text;
-        return JSON.parse(quoted);
-    };
+    const starterOf = (language: "Java" | "C++", tests: ProblemTests) =>
+        (language === "Java" ? javaTests : cppTests).starter(tests);
 
     describe.each(["Java", "C++"] as const)("%s", (language) => {
         const answers = language === "Java" ? JAVA_ANSWERS : CPP_ANSWERS;
         const two = PROBLEMS.find((p) => p.id === "two-sum")!;
-        const twoSum = (body: string) => withAnswer(starterOf(language, two.tests, two.examples[0]), `\n${body}`);
+        const twoSum = (body: string) => withAnswer(starterOf(language, two.tests), `\n${body}`);
         const list = PROBLEMS.find((p) => p.id === "reverse-linked-list")!;
 
         it.concurrent.each(SOLVED)("answers $id", async ({ id, tests, examples, cases }) => {
-            const code = withAnswer(starterOf(language, tests, examples[0]), answers[id]);
-            const [tested, plain] = await Promise.all([check(language, code, tests, cases), run[language](code)]);
+            const tested = await check(language, withAnswer(starterOf(language, tests), answers[id]), tests, cases);
             expect(tested.compiler + tested.errors).toBe("");
             expect(tested.results).toEqual(right(cases));
             expect(tested.printed).toBe("");
-            expect(plain.compiler + plain.errors).toBe("");
-            expect(readPrinted(plain.output, tests.returns)).toEqual(examples[0].expected);
         });
 
-        it.concurrent.each(TO_COMPILE)("starts with a file that runs: $id", async ({ tests, examples, cases }) => {
-            const code = starterOf(language, tests, examples[0]);
-            const [plain, tested] = await Promise.all([run[language](code), check(language, code, tests, cases)]);
-            expect(plain).toMatchObject({ compiler: "", errors: "", code: 0 });
-            expect(plain.output).toMatch(/^(0|0\.0|\[\]|false|)\n$/);
-            expect(tested.compiler).toBe("");
+        it.concurrent.each(TO_COMPILE)("starts with a file that runs: $id", async ({ tests, cases }) => {
+            const tested = await check(language, starterOf(language, tests), tests, cases);
+            expect(tested).toMatchObject({ compiler: "", errors: "", code: 0, printed: "" });
             expect(tested.results.map((r) => "value" in r)).toEqual(cases.map(() => true));
         });
 
         it.concurrent.each(TYPES)("takes and gives back %s", async (type) => {
             const cases = echoCases(type);
-            const example = type === "string" ? { args: ["what??/ \\ \""], expected: "" }
-                : type.startsWith("string") ? cases[2] : cases[cases.length - 1];
-            const code = withAnswer(starterOf(language, echo(type), example), "\n        return value;");
-            const [tested, plain] = await Promise.all([check(language, code, echo(type), cases), run[language](code)]);
+            const tested = await check(language, withAnswer(starterOf(language, echo(type)), "\n        return value;"), echo(type), cases);
             expect(tested.compiler).toBe("");
             expect(tested.results).toEqual(right(cases));
-            expect(plain.compiler).toBe("");
-            if (type === "string") expect(plain.output).toBe("what??/ \\ \"\n");
-            else expect(readPrinted(plain.output, type)).toEqual(example.args[0]);
+        });
+
+        it.concurrent("calls the methods of a class", async () => {
+            const cases = [
+                { args: [["Shelf", "put", "find", "names", "half"], [[2], ["a", [1, 2]], ["a"], [], [5]]], expected: [null, null, [1, 2], ["a"], 2.5] },
+                { args: [["Shelf", "size", "half"], [[7], [], [-3]]], expected: [null, 7, -1.5] },
+            ];
+            const tests = classTests("Shelf", [{ name: "size", type: "int" }], [
+                { name: "put", params: [{ name: "key", type: "string" }, { name: "values", type: "int[]" }], returns: null },
+                { name: "find", params: [{ name: "key", type: "string" }], returns: "int[]" },
+                { name: "names", params: [], returns: "string[]" },
+                { name: "size", params: [], returns: "int" },
+                { name: "half", params: [{ name: "value", type: "float" }], returns: "float" },
+            ], cases);
+            const empty = await check(language, starterOf(language, tests), tests, cases);
+            expect(empty).toMatchObject({ compiler: "", errors: "", results: [{ value: [null, null, [], [], 0] }, { value: [null, 0, 0] }] });
+            const solved = await check(language, language === "Java" ? `import java.util.*;
+class Shelf {
+    private final Map<String, int[]> all = new TreeMap<>();
+    private final int size;
+    public Shelf(int size) { this.size = size; }
+    public void put(String key, int[] values) { all.put(key, values); }
+    public int[] find(String key) { return all.get(key); }
+    public List<String> names() { return new ArrayList<>(all.keySet()); }
+    public int size() { return size; }
+    public double half(double value) { return value / 2; }
+}` : `#include <bits/stdc++.h>
+using namespace std;
+class Shelf {
+    map<string, vector<int>> all;
+    int count;
+public:
+    Shelf(int size) : count(size) {}
+    void put(string key, vector<int>& values) { all[key] = values; }
+    vector<int> find(string& key) { return all[key]; }
+    vector<string> names() { vector<string> keys; for (auto& [key, _] : all) keys.push_back(key); return keys; }
+    int size() { return count; }
+    double half(double value) { return value / 2; }
+};`, tests, cases);
+            expect(solved.compiler + solved.errors).toBe("");
+            expect(solved.results).toEqual(right(cases));
+        });
+
+        it.concurrent("looks at the changed input, or at what a second function makes of the first answer", async () => {
+            const turn: ProblemTests = {
+                name: "turn", params: [{ name: "grid", type: "int[][]" }], returns: "int[][]", inPlace: true,
+                cases: [{ args: [[[1, 2], [3, 4]]], expected: [[3, 4], [1, 2]] }],
+            };
+            const code = `Solution {
+    public${language === "Java" ? "" : ":"} void turn(${language === "Java" ? "int[][] grid" : "vector<vector<int>>& grid"}) {
+        ${language === "Java" ? "int[] row = grid[0]; grid[0] = grid[1]; grid[1] = row;" : "swap(grid[0], grid[1]);"}
+    }
+}`;
+            const top = language === "Java" ? "import java.util.*;\nclass " : "#include <bits/stdc++.h>\nusing namespace std;\nclass ";
+            const pack: ProblemTests = {
+                name: "pack", params: [{ name: "word", type: "string" }], returns: "string", then: "unpack",
+                cases: [{ args: ["a b"], expected: "a b<>" }],
+            };
+            const [turned, packed, empty] = await Promise.all([
+                check(language, `${top}${code};`, turn, turn.cases),
+                check(language, `${top}Solution { ${language === "Java" ? `
+                    public String pack(String word) { return word + "<"; }
+                    public String unpack(String text) { return text + ">"; } }` : `public:
+                    string pack(string word) { return word + "<"; }
+                    string unpack(string& text) { return text + ">"; } };`}`, pack, pack.cases),
+                check(language, starterOf(language, pack), pack, pack.cases),
+            ]);
+            expect([turned, packed, empty].map((r) => r.compiler + r.errors)).toEqual(["", "", ""]);
+            expect(turned.results).toEqual(right(turn.cases));
+            expect(packed.results).toEqual(right(pack.cases));
+            expect(empty.results).toEqual([{ case: 0, value: "" }]);
+        });
+
+        it.concurrent("notices a copy that is not a copy", async () => {
+            for (const id of ["clone-graph", "copy-list-with-random-pointer"]) {
+                const { tests, cases } = PROBLEMS.find((p) => p.id === id)!;
+                const same = withAnswer(starterOf(language, tests), `\n        return ${tests.params[0].name === "graph" ? "node" : "head"};`);
+                const { results } = await check(language, same, tests, [cases[0], { args: [[]], expected: [] }]);
+                expect(results).toEqual([{ case: 0, error: expect.stringContaining("The copy uses a node of the original.") }, { case: 1, value: [] }]);
+            }
         });
 
         it.concurrent("shows wrong answers, errors and what the code printed", async () => {
@@ -290,7 +359,7 @@ describe.skipIf(!process.env.RUN_COMPILERS)("with real compilers", { timeout: 30
         });
 
         it.concurrent("ends a list that goes round in a circle", async () => {
-            const code = withAnswer(starterOf(language, list.tests, list.examples[0]), language === "Java"
+            const code = withAnswer(starterOf(language, list.tests), language === "Java"
                 ? "\nif (head != null) head.next = head;\nreturn head;" : "\nif (head) head->next = head;\nreturn head;");
             const { results } = await check(language, code, list.tests, list.cases);
             expect(results).toHaveLength(list.cases.length);

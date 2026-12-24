@@ -23,10 +23,12 @@ Only your own view changes. To show others the same problem, choose it and then 
 
 ### Run your code
 
-On the **DSA** screen, open **Code** and write in Java, Python, C++ or TypeScript. **Starter code** adds a file with the function to write for the problem you chose.
+On the **DSA** screen, choose one of the 150 problems and open **Code**. The function or class to fill in is already there, in Java, Python, C++ or TypeScript. You do not write a `main` part or read any input. **Starter code** gives you a fresh copy.
 
-- **Run** runs the open file. To give it some input, open **Input and result** first.
-- **Run tests** checks the open file against the problem you chose. All 12 problems have tests. They check that the answers are right, not how fast the code is.
+- **Run** tries your code with the examples. To use your own test cases, change them in **Test cases and result**, one in each line.
+- **Submit** checks your code with all tests of the problem and says whether it is accepted. The tests check that the answers are right, not how fast the code is.
+
+With **Our own problem** there are no tests. Then Run starts the open file as a normal program, and you can give it some input.
 
 Only the open file runs, and only you see the result.
 

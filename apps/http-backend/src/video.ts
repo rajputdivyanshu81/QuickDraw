@@ -65,13 +65,16 @@ function isRefusal(e: unknown): boolean {
 }
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+/** Whoever knows the id of a call can open its recording page. */
+const CALL_IDS = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+
 /** Hides Stream's own error from the caller, and logs only what cannot hold a link or a key. */
 async function ask<T>(what: string, work: () => Promise<T>): Promise<T> {
     try {
         return await work();
     } catch (e) {
         if (e instanceof HttpError) throw e;
-        console.error(`Video service could not ${what}:`, statusOf(e) ?? 'no answer', e instanceof Error ? e.message : '');
+        console.error(`Video service could not ${what}:`, statusOf(e) ?? 'no answer', e instanceof Error ? e.message.replace(CALL_IDS, '<id>') : '');
         throw new HttpError(502, 'The video service did not answer. Try again in a moment.');
     }
 }

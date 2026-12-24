@@ -36,6 +36,7 @@ const OUTCOME_TEXT: Record<RunOutcome, string> = {
 };
 
 const CASE_TEXT: Record<CaseResult["state"], string> = {
+    answered: "Your answer",
     passed: "Passed",
     wrong: "Wrong answer",
     error: "Stopped with an error",
@@ -46,14 +47,19 @@ const CASE_TEXT: Record<CaseResult["state"], string> = {
 /** Written as in the examples of a problem. */
 const show = (value: Value): string => Array.isArray(value) ? `[${value.map(show).join(", ")}]` : JSON.stringify(value);
 
-function summary({ state }: Shown): string {
+function summary({ kind, state }: Shown): string {
     switch (state.type) {
         case "busy": return state.text;
         case "result": return OUTCOME_TEXT[state.result.outcome];
         case "report": {
             const { run, cases } = state.report;
             if (run.outcome === "compile_error" || !cases.length) return OUTCOME_TEXT[run.outcome];
-            return `${cases.filter((c) => c.state === "passed").length} of ${cases.length} tests passed`;
+            const checked = cases.filter((c) => c.case.expected !== undefined);
+            const passed = checked.filter((c) => c.state === "passed").length;
+            const count = `${passed} of ${checked.length} tests passed`;
+            if (kind === "test") return passed === cases.length ? `Accepted: ${count}` : `Not accepted: ${count}`;
+            if (checked.length) return count;
+            return cases.every((c) => c.state === "answered") ? "Finished" : OUTCOME_TEXT.crashed;
         }
         case "failed": return "Could not run";
         case "cancelled": return "You stopped it";
@@ -69,6 +75,8 @@ const reason = (e: unknown) => e instanceof InterviewApiError || (e instanceof E
 export function useCodeRunner(file: CodeFile | null, on: { problemId: string | null } | undefined) {
     const api = useInterviewsApi();
     const [input, setInput] = useState("");
+    /** Test cases that this person changed, by problem. */
+    const [changed, setChanged] = useState<Record<string, string>>({});
     const [part, setPart] = useState<"input" | "result" | null>(null);
     const [shown, setShown] = useState<Shown | null>(null);
     const runner = useRef<Runner | null>(null);
@@ -79,6 +87,10 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
 
     const enabled = !!on;
     const problemId = on?.problemId ?? null;
+    const examples = hasTests(problemId) ? DSA_PROBLEMS.find((p) => p.id === problemId)!.examples.map((e) => e.input).join("\n") : null;
+    /** null when the open file runs as a program of its own. */
+    const cases = examples === null ? null : changed[problemId!] ?? examples;
+    const setCases = (text: string | null) => setChanged(({ [problemId!]: _, ...others }) => (text === null ? others : { ...others, [problemId!]: text }));
 
     const stop = () => {
         if (!current.current) return;
@@ -109,8 +121,8 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
             if (own.signal.aborted) return;
             runner.current ??= createRunner(api.runCode);
             const options = { signal: own.signal, onStage };
-            end = kind === "test"
-                ? { type: "report", report: await runner.current.test(toRun, problemId!, options) }
+            end = cases !== null
+                ? { type: "report", report: await runner.current.test(toRun, problemId!, kind === "test" ? null : cases, options) }
                 : { type: "result", result: await runner.current.run(toRun, input, options) };
         } catch (e) {
             end = { type: "failed", message: reason(e) };
@@ -131,7 +143,7 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
         runner.current = null;
     }, []);
 
-    return { input, setInput, part, setPart, shown, problemId, start, stop, busy: shown?.state.type === "busy" ? shown.kind : null };
+    return { input, setInput, cases, setCases, isChanged: cases !== examples, part, setPart, shown, problemId, start, stop, busy: shown?.state.type === "busy" ? shown.kind : null };
 }
 
 type CodeRunner = ReturnType<typeof useCodeRunner>;
@@ -181,8 +193,8 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
     return (
         <div role="group" aria-label="Run the code" className="sticky top-0 z-10 shrink-0 border-b border-rule bg-board px-2 py-1.5">
             <div className="flex flex-wrap items-center gap-2">
-                {button("run", "Run", "Run the open file (Ctrl+Enter, or Cmd+Enter on a Mac)", <Play aria-hidden="true" />, "rm-btn-main min-w-[84px]")}
-                {(testable || busy === "test") && button("test", "Run tests", "Check the function from the starter code against the problem", <ListChecks aria-hidden="true" />, "min-w-[116px]")}
+                {button("run", "Run", `${testable ? "Try your code with the test cases below" : "Run the open file"} (Ctrl+Enter, or Cmd+Enter on a Mac)`, <Play aria-hidden="true" />, "rm-btn-main min-w-[84px]")}
+                {(testable || busy === "test") && button("test", "Submit", "Check your code with all tests of the problem", <ListChecks aria-hidden="true" />, "min-w-[100px]")}
                 {testable && (
                     <button type="button" disabled={!canAdd} onClick={onStarter} title="Add a new file with the function to write for this problem" className="rm-btn">
                         <FilePlus2 aria-hidden="true" /> Starter code
@@ -196,7 +208,7 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
                     onClick={() => setPart(part ? null : shown ? "result" : "input")}
                     className="rm-btn ml-auto"
                 >
-                    Input and result
+                    {testable ? "Test cases and result" : "Input and result"}
                 </button>
             </div>
             {notes && <p id="run-notes" className="mt-1.5 text-[13px] text-muted">{notes}</p>}
@@ -206,7 +218,8 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
 }
 
 export function RunPanel({ runner }: { runner: CodeRunner }) {
-    const { input, setInput, part, setPart, shown, busy } = runner;
+    const { input, setInput, cases, setCases, isChanged, part, setPart, shown, busy } = runner;
+    const title = cases === null ? "Input" : "Test cases";
     const panel = useRef<HTMLElement>(null);
     // On a phone the editor above can push it out of sight
     useEffect(() => {
@@ -215,13 +228,13 @@ export function RunPanel({ runner }: { runner: CodeRunner }) {
     if (!part) return null;
 
     return (
-        <section ref={panel} id={PANEL_ID} aria-label="Input and result" className="flex h-[40%] min-h-40 shrink-0 flex-col border-t border-line">
+        <section ref={panel} id={PANEL_ID} aria-label={`${title} and result`} className="flex h-[40%] min-h-40 shrink-0 flex-col border-t border-line">
             <div className="flex shrink-0 items-center border-b border-rule px-2 py-1">
-                <button type="button" aria-pressed={part === "input"} onClick={() => setPart("input")} className="rm-tab">Input</button>
+                <button type="button" aria-pressed={part === "input"} onClick={() => setPart("input")} className="rm-tab">{title}</button>
                 <button type="button" aria-pressed={part === "result"} onClick={() => setPart("result")} className="rm-tab">Result</button>
                 <button
                     type="button"
-                    aria-label="Close input and result"
+                    aria-label={`Close ${title.toLowerCase()} and result`}
                     title="Close"
                     onClick={() => {
                         setPart(null);
@@ -234,19 +247,23 @@ export function RunPanel({ runner }: { runner: CodeRunner }) {
             </div>
             {part === "input" ? (
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-3">
-                    <label htmlFor="run-input" className="text-sm font-bold">What your program reads</label>
+                    <div className="flex items-baseline justify-between gap-3">
+                        <label htmlFor="run-input" className="text-sm font-bold">{cases === null ? "What your program reads" : "One test case in each line"}</label>
+                        {isChanged && <button type="button" onClick={() => setCases(null)} className="rm-link text-[13px]">Put the examples back</button>}
+                    </div>
                     <textarea
                         id="run-input"
-                        value={input}
+                        value={cases ?? input}
                         maxLength={MAX_RUN_INPUT_CHARS}
-                        onChange={(e) => setInput(e.target.value)}
+                        wrap={cases === null ? undefined : "off"}
+                        onChange={(e) => (cases === null ? setInput : setCases)(e.target.value)}
                         spellCheck={false}
                         autoCapitalize="off"
                         autoCorrect="off"
                         aria-describedby="run-input-help"
                         className="rm-field min-h-16 flex-1 resize-none font-mono"
                     />
-                    <p id="run-input-help" className="text-[13px] text-muted">Run gives this text to your program. Run tests does not use it.</p>
+                    <p id="run-input-help" className="text-[13px] text-muted">{cases === null ? "Run gives this text to your program." : "Run tries these. Change them or add your own, written the same way. Submit checks all tests of the problem."}</p>
                 </div>
             ) : (
                 <div data-paper-text className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-sm">
@@ -265,7 +282,7 @@ function Result({ shown }: { shown: Shown }) {
             <header>
                 <h3 className="text-[17px] font-bold">{summary(shown)}</h3>
                 <p className="text-[13px] text-muted">
-                    {shown.kind === "test" ? "Tests of" : "Run of"} <span className="font-mono [overflow-wrap:anywhere]">{name}</span>.{ended && " Only you see this result."}
+                    {shown.kind === "test" ? "All tests with" : "Run of"} <span className="font-mono [overflow-wrap:anywhere]">{name}</span>.{ended && " Only you see this result."}
                 </p>
             </header>
             {state.type === "failed" && <p className="text-warn">{state.message}</p>}
@@ -319,14 +336,14 @@ function Case({ number, result, problemId }: { number: number; result: CaseResul
     const names = example ? inputsOf(example).map(([name]) => name) : [];
     const rows: [string, string][] = [
         ...result.case.args.map((arg, i): [string, string] => ["Input", `${names[i] ?? i + 1} = ${show(arg)}`]),
-        ["Expected", show(result.case.expected)]
     ];
-    if (state === "passed" || state === "wrong") rows.push(["Your answer", show(result.value)]);
+    if (result.case.expected !== undefined) rows.push(["Expected", show(result.case.expected)]);
+    if (state === "passed" || state === "wrong" || state === "answered") rows.push(["Your answer", show(result.value)]);
     if (state === "error") rows.push(["Error", result.message]);
     return (
         <details open={state !== "passed" && state !== "not_run"}>
             <summary className="cursor-pointer py-1.5 font-semibold">
-                Test {number}: <span className={state === "passed" || state === "not_run" ? "text-muted" : "text-warn"}>{CASE_TEXT[state]}</span>
+                Test {number}: <span className={state === "passed" || state === "not_run" || state === "answered" ? "text-muted" : "text-warn"}>{CASE_TEXT[state]}</span>
             </summary>
             <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 pb-2.5 pl-4">
                 {rows.map(([label, text], i) => (

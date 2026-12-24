@@ -572,6 +572,7 @@ export function Canvas({
                                             : <ProblemPanel
                                                 round={screen as Round}
                                                 problemId={choice.problemId}
+                                                canShare={interview?.mode !== "company"}
                                                 onProblem={(problemId) => choose({ screen, problemId })}
                                                 onNotes={() => {
                                                     setTab("Notes");

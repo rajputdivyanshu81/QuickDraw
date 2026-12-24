@@ -19,9 +19,12 @@ import { Check, Copy, Download, Pencil, Shapes, Trash2 } from "lucide-react";
 import {
     CODE_LANGUAGES, CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
 } from "@repo/common/code";
-import { addFile, allCode, deleteFile, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
+import { addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
+import type { RunLanguage } from "@/lib/run/types";
 import { RunBar, RunPanel, useCodeRunner } from "./CodeRunner";
+
+const RUN_LANGUAGES = CODE_LANGUAGES.filter((l): l is RunLanguage => l !== "text");
 
 /** Wait this long after a keystroke before telling the parent about it. */
 const REPORT_DELAY_MS = 300;
@@ -226,22 +229,59 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
 
     const runner = useCodeRunner(active, run);
     const addingStarter = useRef(false);
-    const addStarter = async () => {
-        if (!sync || !run?.problemId || addingStarter.current) return;
+    /** The last starter file that came by itself, to take it away again when nobody wrote in it. */
+    const ownStarter = useRef<{ id: string; text: string } | null>(null);
+    /** `isAsked` is false when it comes by itself, because somebody chose a problem or another language. */
+    const addStarter = async (isAsked = true, newLanguage?: RunLanguage) => {
+        const problemId = run?.problemId;
+        if (!sync || !problemId || addingStarter.current) return;
         addingStarter.current = true;
-        const language = active && active.language !== "text" ? active.language : "java";
+        const language = newLanguage ?? (active && active.language !== "text" ? active.language : "java");
         try {
             const { starterFile } = await import("@/lib/run/runner");
-            const file = starterFile(run.problemId, language);
+            const file = starterFile(problemId, language);
+            if (!isAsked) {
+                const all = listFiles(sync.doc);
+                const own = all.find((f) => f.id === ownStarter.current?.id);
+                if (!newLanguage) {
+                    const names = RUN_LANGUAGES.map((l) => starterFile(problemId, l).name);
+                    const existing = all.find((f) => names.includes(f.name));
+                    if (existing) return setActiveId(existing.id);
+                }
+                if (own && own.text.toString() === ownStarter.current!.text) deleteFile(sync.doc, own.id);
+                // The file a new room begins with has a main part, which is not needed here
+                all.filter(isPlainStarter).forEach((f) => deleteFile(sync.doc, f.id));
+            }
             // Others may have added files while this was loading
             if (listFiles(sync.doc).length >= MAX_CODE_FILES) return setNotice(`A room can have ${MAX_CODE_FILES} files.`);
             if (totalChars(sync.doc) + file.text.length > MAX_CODE_CHARS) return setNotice("This room has reached its code size limit.");
-            setActiveId(addFile(sync.doc, language, file));
+            const id = addFile(sync.doc, language, file);
+            ownStarter.current = { id, text: file.text };
+            setActiveId(id);
         } catch {
             setNotice("Could not load the starter code. Check your connection and try again.");
         } finally {
             addingStarter.current = false;
+            // Another problem was chosen while this was loading
+            if (latestProblem.current && latestProblem.current !== problemId) void addStarterRef.current(false);
         }
+    };
+
+    // As soon as somebody chooses a problem, there is a file to write in
+    const problemId = run?.problemId;
+    const latestProblem = useRef(problemId);
+    latestProblem.current = problemId;
+    const addStarterRef = useRef(addStarter);
+    addStarterRef.current = addStarter;
+    useEffect(() => {
+        if (problemId && editable) void addStarterRef.current(false);
+    }, [problemId, editable]);
+
+    const changeLanguage = (next: CodeLanguage) => {
+        if (!sync || !active) return;
+        const isUntouched = problemId && active.id === ownStarter.current?.id && active.text.toString() === ownStarter.current.text;
+        if (isUntouched && next !== "text") void addStarter(false, next);
+        else setLanguage(sync.doc, active.id, next);
     };
 
     const [copied, setCopied] = useState(false);
@@ -348,7 +388,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                                 aria-label="Language"
                                 value={active.language}
                                 disabled={!editable}
-                                onChange={e => { if (sync) setLanguage(sync.doc, active.id, e.target.value as CodeLanguage); }}
+                                onChange={e => changeLanguage(e.target.value as CodeLanguage)}
                                 className="rm-field ml-1 h-9 !py-0"
                             >
                                 {CODE_LANGUAGES.map(l => <option key={l} value={l}>{CODE_LANGUAGE_INFO[l].label}</option>)}
@@ -361,7 +401,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                 </div>
             </div>
 
-            {run && <RunBar runner={runner} file={active} fileCount={files.length} onStarter={addStarter} canAdd={editable} />}
+            {run && <RunBar runner={runner} file={active} fileCount={files.length} onStarter={() => void addStarter()} canAdd={editable} />}
 
             {loaded && status === "offline" && (
                 <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">

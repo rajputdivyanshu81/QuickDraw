@@ -5,6 +5,7 @@ import { GRAPHS } from "./python/graphs";
 import { GREEDY_AND_INTERVALS } from "./python/greedy-and-intervals";
 import { HEAP_AND_BACKTRACKING } from "./python/heap-and-backtracking";
 import { LISTS_AND_MATH } from "./python/lists-and-math";
+import { NODES } from "./python/nodes";
 import { STACK_AND_SEARCH } from "./python/stack-and-search";
 import { TREES } from "./python/trees";
 
@@ -14,6 +15,7 @@ export const PYTHON_ANSWERS: Record<string, string> = {
     ...ARRAYS,
     ...STACK_AND_SEARCH,
     ...LISTS_AND_MATH,
+    ...NODES,
     ...TREES,
     ...HEAP_AND_BACKTRACKING,
     ...GRAPHS,

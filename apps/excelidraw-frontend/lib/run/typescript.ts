@@ -1,6 +1,5 @@
-import type { ProblemTests, TestCase, ValueType } from "@/config/dsa-tests";
-import { literal } from "./python";
-import { MAX_ANSWER_VALUES, type TestWriter } from "./types";
+import type { Param, ProblemTests, ValueType } from "@/config/dsa-tests";
+import { MAX_ANSWER_VALUES, type OwnCase, type TestWriter } from "./types";
 
 const TYPES: Record<ValueType, string> = {
     int: "number",
@@ -48,38 +47,6 @@ function placeholder(type: ValueType): string {
     return type.endsWith("[]") ? "[]" : "null";
 }
 
-/** The lines that print an answer. A list or tree is easier to read as its values. */
-function printAnswer(type: ValueType, call: string): string {
-    if (type === "list") {
-        return `const values: number[] = [];
-for (let node = ${call}; node; node = node.next) {
-    values.push(node.val);
-}
-console.log(values);
-`;
-    }
-    if (type === "list[]") {
-        return `for (let node of ${call}) {
-    const values: number[] = [];
-    for (; node; node = node.next) values.push(node.val);
-    console.log(values);
-}
-`;
-    }
-    if (type === "tree") {
-        return `const nodes = [${call}];
-for (const node of nodes) {
-    if (node) nodes.push(node.left, node.right);
-}
-const values = nodes.map((node) => (node ? node.val : null));
-while (values.length && values[values.length - 1] === null) values.pop();
-console.log(values);
-`;
-    }
-    return `console.log(${call});
-`;
-}
-
 /** Text, comments and patterns come first, so that the word is only found in real code. */
 const EXPORTS = new RegExp([
     /\/\/.*|\/\*[\s\S]*?\*\//,
@@ -101,7 +68,7 @@ export function removeExports(code: string): string {
  * own JSON or String there, so the real ones come from globalThis. What it needs of their code
  * comes in as arguments, so that no name here can hide one of theirs.
  */
-const RUNNER = `async (name, answer, List, Tree, print, params, returns, cases, mark, limit) => {
+const RUNNER = `async (missing, call, List, Tree, print, params, returns, cases, mark, limit) => {
     const { ArrayBuffer, Array, JSON, Map, Number, Object, Set, String } = globalThis;
     let room = limit;
     const take = () => room-- > 0;
@@ -192,11 +159,11 @@ const RUNNER = `async (name, answer, List, Tree, print, params, returns, cases, 
     for (let i = 0; i < cases.length; i++) {
         let result;
         room = limit;
-        if (!answer) result = { error: "There is no function called " + name + "." };
+        if (missing) result = { error: "There is no " + missing + "." };
         else {
             try {
                 const args = cases[i].map((arg, at) => build(params[at], arg));
-                result = { value: show(await answer(...args)) };
+                result = { value: show(await call(...args)) };
             } catch (error) {
                 result = { error: describe(error) };
             }
@@ -205,31 +172,65 @@ const RUNNER = `async (name, answer, List, Tree, print, params, returns, cases, 
     }
 }`;
 
+const list = (params: Param[]) => params.map((p) => `${p.name}: ${TYPES[p.type]}`).join(", ");
+
+const body = (returns: ValueType | null, indent: string, comment = "") =>
+    ` {\n${comment && `${indent}    ${comment}\n`}${returns ? `${indent}    return ${placeholder(returns)};\n` : comment ? "" : "\n"}${indent}}\n`;
+
+const written = (name: string, params: Param[], returns: ValueType | null, comment?: string) =>
+    `function ${name}(${list(params)}): ${returns ? TYPES[returns] : "void"}${body(returns, "", comment)}`;
+
+/** Gives the arguments of a case to the person's code. It stands behind that code, where it can see all names. */
+function caller({ name, params, inPlace, then, methods, custom }: ProblemTests): string {
+    if (custom) return `(${params.map((p) => p.name).join(", ")}) => {\n${custom.typescript.call}\n}`;
+    if (then) return `(...args) => ${then}(${name}(...args))`;
+    if (inPlace) return `(first, ...others) => { ${name}(first, ...others); return first; }`;
+    if (!methods) return `(...args) => ${name}(...args)`;
+    return `(operations, values) => {
+        let item;
+        return operations.map((name, at) => {
+            if (name === ${JSON.stringify(name)}) {
+                item = new ${name}(...values[at]);
+                return null;
+            }
+            const answer = item[name](...values[at]);
+            if (${JSON.stringify(methods.filter((m) => !m.returns).map((m) => m.name))}.includes(name)) return null;
+            // The class could change its own array later
+            return answer instanceof globalThis.Array ? [...answer] : answer;
+        });
+    }`;
+}
+
 export const typescriptTests: TestWriter = {
-    starter(tests: ProblemTests, example: TestCase): string {
-        const words = { yes: "true", no: "false", nothing: "null", make: "new " };
-        const used = [...tests.params.map((p) => p.type), tests.returns];
-        const params = tests.params.map((p) => `${p.name}: ${TYPES[p.type]}`).join(", ");
-        const args = example.args.map((arg, i) => literal(tests.params[i].type, arg, words)).join(", ");
+    starter(tests: ProblemTests): string {
+        const { name, params, returns, inPlace, then, methods, setup = [], custom } = tests;
+        if (custom) return custom.typescript.starter;
+        if (methods) {
+            return `class ${name} {\n${[
+                `    constructor(${list(setup)})${body(null, "    ", "// Write your code here")}`,
+                ...methods.map((m) => `    ${m.name}(${list(m.params)}): ${m.returns ? TYPES[m.returns] : "void"}${body(m.returns, "    ")}`),
+            ].join("\n")}}\n`;
+        }
+        const used = [...params.map((p) => p.type), returns];
+        const comment = "// Write your answer here";
         return [
             ...(used.some((type) => type.startsWith("list")) ? [LIST_NODE] : []),
             ...(used.includes("tree") ? [TREE_NODE] : []),
-            `function ${tests.name}(${params}): ${TYPES[tests.returns]} {
-    // Write your answer here
-    return ${placeholder(tests.returns)};
-}
-`,
-            printAnswer(tests.returns, `${tests.name}(${args})`),
+            ...(then
+                ? [written(name, params, "string", comment), written(then, [{ name: "text", type: "string" }], returns)]
+                : [written(name, params, inPlace ? null : returns, comment)]),
         ].join("\n");
     },
 
-    program(code: string, tests: ProblemTests, cases: TestCase[], mark: string): string {
+    program(code: string, tests: ProblemTests, cases: OwnCase[], mark: string): string {
         const own = (name: string, other: string) => `typeof ${name} === "function" ? ${name} : ${other}`;
+        const missing = [tests.name, ...(tests.then ? [tests.then] : [])]
+            .map((name) => `typeof ${name} !== "function" ? ${JSON.stringify(`${tests.methods ? "class" : "function"} called ${name}`)} : `).join("");
         // The new line ends a comment and the semicolon a statement that the person left open
         return `${removeExports(code)}
 ;await (${RUNNER})(
-    ${JSON.stringify(tests.name)},
-    ${own(tests.name, "null")},
+    ${missing}"",
+    ${caller(tests)},
     ${own("ListNode", "class {}")},
     ${own("TreeNode", "class {}")},
     console.log.bind(console),

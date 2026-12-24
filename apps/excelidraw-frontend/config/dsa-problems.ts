@@ -6,6 +6,7 @@ import { GRAPHS } from "./dsa/graphs";
 import { GREEDY_AND_INTERVALS } from "./dsa/greedy-and-intervals";
 import { HEAP_AND_BACKTRACKING } from "./dsa/heap-and-backtracking";
 import { LISTS_AND_MATH } from "./dsa/lists-and-math";
+import { NODES } from "./dsa/nodes";
 import { STACK_AND_SEARCH } from "./dsa/stack-and-search";
 import { TREES } from "./dsa/trees";
 import type { DsaProblem } from "./dsa/types";
@@ -18,6 +19,7 @@ export const DSA_PROBLEMS: DsaProblem[] = byDifficulty([
     ...ARRAYS,
     ...STACK_AND_SEARCH,
     ...LISTS_AND_MATH,
+    ...NODES,
     ...TREES,
     ...HEAP_AND_BACKTRACKING,
     ...GRAPHS,

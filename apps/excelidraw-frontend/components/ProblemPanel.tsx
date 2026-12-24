@@ -68,17 +68,19 @@ function Problem({ round, problemId }: { round: Round; problemId: string }) {
                 </section>
             ))}
             <List title="Constraints" items={problem.constraints} />
-            <p className="text-muted">Write your answer in Code. Starter code gives you the function to fill in, and Run tests checks it against these examples and some more cases.</p>
+            <p className="text-muted">Write your answer in Code. You only fill in what is asked for: the rest of the program is ours. Run tries your code with these examples or your own test cases, and Submit checks it with all tests.</p>
         </Sheet>
     );
 }
 
 /** A problem this person picks for themselves. It is not saved, only kept in the address. */
-export function ProblemPanel({ round, problemId, onProblem, onNotes }: {
+export function ProblemPanel({ round, problemId, onProblem, onNotes, canShare }: {
     round: Round;
     /** null for a problem of their own. */
     problemId: string | null;
     onProblem: (problemId: string | null) => void;
+    /** Whether the address, which holds the choice, is what others get from Share. */
+    canShare: boolean;
     /** Opens the notes. */
     onNotes: () => void;
 }) {
@@ -89,7 +91,7 @@ export function ProblemPanel({ round, problemId, onProblem, onNotes }: {
                     <option value="">Our own problem</option>
                     <ProblemOptions problems={PROBLEMS_OF[round]} />
                 </select>
-                <p className="mt-1.5 text-[13px] text-muted">Only you see this choice. To show others the same problem, send them the link from Share.</p>
+                <p className="mt-1.5 text-[13px] text-muted">Only you see this choice.{canShare && " To show others the same problem, send them the link from Share."}</p>
             </div>
             <div className="min-h-0 flex-1">
                 {problemId ? <Problem key={problemId} round={round} problemId={problemId} /> : (

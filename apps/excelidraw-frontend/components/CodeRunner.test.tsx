@@ -14,7 +14,7 @@ import type { TestReport } from "@/lib/run/types";
 const mocks = vi.hoisted(() => ({
     doc: null as unknown as Y.Doc,
     run: vi.fn(), test: vi.fn(), dispose: vi.fn(), createRunner: vi.fn(),
-    starterFile: vi.fn((_: string, language: string) => ({ name: `Two.${language}`, text: `starter ${language}` }))
+    starterFile: vi.fn((id: string, language: string) => ({ name: `${id}.${language}`, text: `starter ${id} ${language}` }))
 }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ getToken: async () => "jwt" }) }));
 vi.mock("@/config", () => ({ HTTP_BACKEND: "http://api" }));
@@ -39,7 +39,7 @@ import { createInterviewsApi, InterviewApiError } from "@/lib/interviews-api";
 let root: Root, box: HTMLElement;
 type Props = React.ComponentProps<typeof CodeEditor>;
 const show = (props: Partial<Props> = {}) => act(async () => root.render(
-    <CodeEditor roomId="1" socket={null} userName="Me" run={{ problemId: "two-sum" }} {...props} />
+    <CodeEditor roomId="1" socket={null} userName="Me" run={{ problemId: null }} {...props} />
 ));
 const add = (language: CodeLanguage, name: string, text: string) => act(async () => { addFile(mocks.doc, language, { name, text }); });
 const button = (name: string) => [...box.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent)!.trim() === name);
@@ -138,7 +138,6 @@ it("Stop aborts, keeps the focus, and an answer that comes later is ignored", as
     run.focus();
     await press("Run");
     expect(run.textContent!.trim()).toBe("Stop");
-    expect(button("Run tests")!.disabled).toBe(true);
     const secondClick = () => act(async () => { run.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })); });
     await secondClick();
     expect(calls[0]!.options.signal.aborted).toBe(false);
@@ -173,9 +172,17 @@ it("the result keeps the name of the file it belongs to", async () => {
     expect(panel()!.textContent).toContain("Run of a.py");
 });
 
+const TWO = { run: { problemId: "two-sum" } };
+const EXAMPLES = "nums = [4, 9, 1, 6], target = 7\nnums = [5, 3, 5], target = 10";
+const type = (text: string) => act(async () => {
+    const field = box.querySelector<HTMLTextAreaElement>("#run-input")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+});
+
 it("lists the tests, with the failed ones open", async () => {
     await add("python", "a.py", "one");
-    await show();
+    await show(TWO);
     const given = { args: [[4, 9], 7], expected: [2, 3] };
     const report: TestReport = {
         run: result({ outcome: "crashed", output: "debug", errors: "Killed" }),
@@ -188,9 +195,9 @@ it("lists the tests, with the failed ones open", async () => {
         ]
     };
     mocks.test.mockResolvedValue(report);
-    await press("Run tests");
-    expect(mocks.test.mock.calls[0]!.slice(0, 2)).toEqual([{ language: "python", name: "a.py", code: "one" }, "two-sum"]);
-    expect(panel()!.querySelector("h3")!.textContent).toBe("1 of 5 tests passed");
+    await press("Submit");
+    expect(mocks.test.mock.calls[0]!.slice(0, 3)).toEqual([{ language: "python", name: "two-sum.python", code: "starter two-sum python" }, "two-sum", null]);
+    expect(panel()!.querySelector("h3")!.textContent).toBe("Not accepted: 1 of 5 tests passed");
     const tests = [...panel()!.querySelectorAll("details")];
     expect(tests.map((t) => [t.open, t.querySelector("summary")!.textContent])).toEqual([
         [false, "Test 1: Passed"],
@@ -204,17 +211,55 @@ it("lists the tests, with the failed ones open", async () => {
     expect([...panel()!.querySelectorAll("pre")].map((p) => p.textContent)).toEqual(["Killed", "debug"]);
 
     mocks.test.mockResolvedValue({ run: result({ outcome: "compile_error", errors: "line 2" }), cases: [] } satisfies TestReport);
-    await press("Run tests");
+    await press("Submit");
     expect(panel()!.querySelector("h3")!.textContent).toBe("Did not compile");
     expect(panel()!.textContent).toContain("line 2");
     expect(panel()!.textContent).not.toContain("tests passed");
+});
+
+it("Run tries the examples or the person's own test cases", async () => {
+    await show(TWO);
+    await press("Test cases and result");
+    const field = () => box.querySelector<HTMLTextAreaElement>("#run-input")!;
+    expect(field().value).toBe(EXAMPLES);
+    expect(button("Put the examples back")).toBeUndefined();
+    mocks.test.mockResolvedValueOnce({ run: result(), cases: [{ case: { args: [[1], 2], expected: [0, 1] }, state: "passed", value: [0, 1] }] } satisfies TestReport);
+    await press("Run");
+    expect(mocks.test.mock.calls[0]!.slice(1, 3)).toEqual(["two-sum", EXAMPLES]);
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(panel()!.querySelector("h3")!.textContent).toBe("1 of 1 tests passed");
+
+    await press("Test cases");
+    await type("nums = [1, 2], target = 3");
+    mocks.test.mockResolvedValueOnce({ run: result(), cases: [{ case: { args: [[1, 2], 3] }, state: "answered", value: [0, 1] }] } satisfies TestReport);
+    await press("Run");
+    expect(mocks.test.mock.calls[1]![2]).toBe("nums = [1, 2], target = 3");
+    expect(panel()!.querySelector("h3")!.textContent).toBe("Finished");
+    expect(panel()!.querySelector("details")!.textContent).toBe("Test 1: Your answerInputnums = [1, 2]Inputtarget = 3Your answer[0, 1]");
+    expect(panel()!.textContent).not.toContain("Expected");
+
+    // Another problem has its own cases, and these are still there afterwards
+    await press("Test cases");
+    await show({ run: { problemId: "coin-change" } });
+    expect(field().value).toContain("coins = ");
+    await show(TWO);
+    expect(field().value).toBe("nums = [1, 2], target = 3");
+    await press("Put the examples back");
+    expect(field().value).toBe(EXAMPLES);
+});
+
+it("says Accepted only when every test passed", async () => {
+    await show(TWO);
+    const passed = { case: { args: [[1], 2], expected: [0, 1] }, state: "passed" as const, value: [0, 1] };
+    mocks.test.mockResolvedValue({ run: result(), cases: [passed, passed] } satisfies TestReport);
+    await press("Submit");
+    expect(panel()!.querySelector("h3")!.textContent).toBe("Accepted: 2 of 2 tests passed");
 });
 
 it("cannot run pseudocode, and says why", async () => {
     await add("text", "plan.txt", "sort it");
     await show();
     expect(button("Run")!.disabled).toBe(true);
-    expect(button("Run tests")!.disabled).toBe(true);
     expect(document.getElementById(button("Run")!.getAttribute("aria-describedby")!)!.textContent).toContain("Pseudocode cannot be run");
     await act(async () => setLanguage(mocks.doc, listFiles(mocks.doc)[0]!.id, "cpp"));
     expect(button("Run")!.disabled).toBe(false);
@@ -251,26 +296,65 @@ it("does not start an empty file", async () => {
     expect(panel()!.textContent).toContain("This file is empty.");
 });
 
-it("starter code adds a file and changes no other", async () => {
-    await show();
-    await press("Starter code");
-    expect(files()).toEqual([["Two.java", "java", "starter java"]]);
-    await add("python", "a.py", "mine");
-    await press("a.py");
-    await press("Starter code");
-    expect(files()).toEqual([["Two.java", "java", "starter java"], ["a.py", "python", "mine"], ["Two.python", "python", "starter python"]]);
-    expect(button("Two.python")!.getAttribute("aria-pressed")).toBe("true");
+it("choosing a problem brings its starter code, and takes away one that nobody wrote in", async () => {
+    await show(TWO);
+    expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
+    await show({ run: { problemId: "coin-change" } });
+    expect(files()).toEqual([["coin-change.java", "java", "starter coin-change java"]]);
 
-    await show({ readOnly: true });
+    await act(async () => listFiles(mocks.doc)[0]!.text.insert(0, "mine "));
+    await show(TWO);
+    expect(files().map(([name]) => name)).toEqual(["coin-change.java", "two-sum.java"]);
+    // It is there already
+    await show({ run: { problemId: "coin-change" } });
+    expect(files().map(([name]) => name)).toEqual(["coin-change.java", "two-sum.java"]);
+    expect(button("coin-change.java")!.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("the untouched file of a new room makes place for the starter code", async () => {
+    addFile(mocks.doc, "java");
+    await show();
+    expect(files()).toHaveLength(1);
+    await show(TWO);
+    expect(files().map(([name]) => name)).toEqual(["two-sum.java"]);
+});
+
+it("another language brings the starter code of that language, but never replaces written code", async () => {
+    await show(TWO);
+    const choose = (language: CodeLanguage) => act(async () => {
+        const menu = box.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
+        menu.value = language;
+        menu.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await choose("python");
+    expect(files()).toEqual([["two-sum.python", "python", "starter two-sum python"]]);
+    await act(async () => listFiles(mocks.doc)[0]!.text.insert(0, "mine "));
+    await choose("cpp");
+    expect(files()).toHaveLength(1);
+    expect(files()[0]!.slice(1)).toEqual(["cpp", "mine starter two-sum python"]);
+});
+
+it("the Starter code button adds a file and changes no other", async () => {
+    await show(TWO);
+    await act(async () => listFiles(mocks.doc)[0]!.text.insert(0, "mine "));
+    await press("Starter code");
+    expect(files().map((f) => f[2])).toEqual(["mine starter two-sum java", "starter two-sum java"]);
+
+    await show({ ...TWO, readOnly: true });
     expect(button("Starter code")!.disabled).toBe(true);
     await show({ run: { problemId: null } });
-    expect([button("Starter code"), button("Run tests")]).toEqual([undefined, undefined]);
+    expect([button("Starter code"), button("Submit")]).toEqual([undefined, undefined]);
     expect(button("Run")).toBeDefined();
+});
+
+it("adds nothing for somebody who may only read", async () => {
+    await show({ ...TWO, readOnly: true });
+    expect(files()).toEqual([]);
 });
 
 it("starter code keeps the limit on files", async () => {
     for (let i = 0; i < MAX_CODE_FILES; i++) await add("python", `${i}.py`, "x");
-    await show();
+    await show(TWO);
     await press("Starter code");
     expect(files()).toHaveLength(MAX_CODE_FILES);
     expect(box.querySelector('[role="alert"]')!.textContent).toBe(`A room can have ${MAX_CODE_FILES} files.`);

@@ -1,4 +1,4 @@
-import type { Signature, Value, ValueType } from "@/config/dsa-tests";
+import type { Param, Signature, Value, ValueType } from "@/config/dsa-tests";
 import { MAX_ANSWER_VALUES, TEST_SECONDS, type TestWriter } from "./types";
 
 // Comments and texts come first, so that nothing inside them counts as code
@@ -52,15 +52,6 @@ function quote(text: string): { text: string; length: number } {
 
 const int = (value: Value) => (value === -2147483648 ? "(-2147483647 - 1)" : String(value));
 
-/** The value of a variable in the starter */
-function shortLiteral(value: Value, type: ValueType): string {
-    if (type === "string") return quote(String(value)).text;
-    if (!Array.isArray(value)) return int(value);
-    const inner = value.map((v) => shortLiteral(v, type === "tree" || type === "list" ? "int" : type.slice(0, -2) as ValueType)).join(", ");
-    if (type === "tree") return `toTree({${inner}})`;
-    return type === "list" ? `toList({${inner}})` : `{${inner}}`;
-}
-
 /** Names the type at every level, because short forms like {{"a", "b"}} can mean something else */
 function literal(value: Value, type: ValueType): string {
     if (type === "string") {
@@ -95,88 +86,6 @@ struct TreeNode {
     TreeNode(int x, TreeNode* left, TreeNode* right) : val(x), left(left), right(right) {}
 };
 `;
-
-const TO_LIST = `
-ListNode* toList(const vector<int>& values) {
-    ListNode start;
-    ListNode* last = &start;
-    for (int value : values) {
-        last->next = new ListNode(value);
-        last = last->next;
-    }
-    return start.next;
-}
-`;
-
-const TO_TREE = `
-// Stands for a missing child
-const int null = INT_MIN;
-
-TreeNode* toTree(const vector<int>& values) {
-    if (values.empty()) return nullptr;
-    TreeNode* root = new TreeNode(values[0]);
-    queue<TreeNode*> parents;
-    parents.push(root);
-    for (size_t i = 1; i < values.size(); i += 2) {
-        TreeNode* parent = parents.front();
-        parents.pop();
-        if (values[i] != null) {
-            parent->left = new TreeNode(values[i]);
-            parents.push(parent->left);
-        }
-        if (i + 1 < values.size() && values[i + 1] != null) {
-            parent->right = new TreeNode(values[i + 1]);
-            parents.push(parent->right);
-        }
-    }
-    return root;
-}
-`;
-
-const PRINT_VECTOR = `
-template <class T>
-void print(const vector<T>& values) {
-    cout << "[";
-    for (size_t i = 0; i < values.size(); i++) {
-        if (i > 0) cout << ", ";
-        print(values[i]);
-    }
-    cout << "]";
-}
-`;
-
-const PRINT_LIST = `
-void print(ListNode* node) {
-    cout << "[";
-    for (; node; node = node->next) cout << node->val << (node->next ? ", " : "");
-    cout << "]";
-}
-`;
-
-const PRINT_TREE = `
-void print(TreeNode* root) {
-    vector<TreeNode*> nodes = {root};
-    for (size_t i = 0; i < nodes.size(); i++) {
-        if (!nodes[i]) continue;
-        nodes.push_back(nodes[i]->left);
-        nodes.push_back(nodes[i]->right);
-    }
-    while (!nodes.empty() && !nodes.back()) nodes.pop_back();
-    cout << "[";
-    for (size_t i = 0; i < nodes.size(); i++) {
-        if (i > 0) cout << ", ";
-        if (nodes[i]) cout << nodes[i]->val;
-        else cout << "null";
-    }
-    cout << "]";
-}
-`;
-
-function printers(type: ValueType): string {
-    if (type === "tree") return PRINT_TREE;
-    const value = isList(type) ? PRINT_LIST : `\nvoid print(${type.startsWith("string") ? "const string&" : type.startsWith("float") ? "double" : "int"} value) {\n    cout << value;\n}\n`;
-    return type.endsWith("[]") ? value + PRINT_VECTOR : value;
-}
 
 /**
  * All of it stands behind the person's code, because a compiler quotes the lines of the file as it
@@ -252,6 +161,11 @@ struct Json {
     // Stops early, because a wrong list can go round in a circle
     bool is_full() const { return values <= 0 || nodes <= 0; }
 
+    void nothing() {
+        if (text.back() != '[') text += ',';
+        values--;
+        text += "null";
+    }
     void open() {
         nodes--;
         text += '[';
@@ -465,17 +379,46 @@ void run_all(void (*const cases[])(Json&), int count) {
 `;
 }
 
-function testCases({ name, params }: Signature, cases: { args: Value[] }[]): string {
+const declare = (params: Param[]) => params.map((p) => `${fullType(p.type)}& ${p.name}`).join(", ");
+
+function callBody({ name, params, inPlace, then, custom }: Signature): string {
+    const names = params.map((p) => p.name).join(", ");
+    if (custom) return custom.cpp.call;
+    if (then) return `auto text = Solution().${name}(${names});\n    return Solution().${then}(text);`;
+    if (inPlace) return `Solution().${name}(${names});\n    return ${params[0].name};`;
+    return `return Solution().${name}(${names});`;
+}
+
+/** One block for each call. The arguments are variables, because the class may ask for references. */
+function callClass({ name, setup = [], methods = [] }: Signature, [operations, values]: Value[]): string {
+    const calls = (operations as string[]).map((operation, i) => {
+        const method = methods.find((m) => m.name === operation);
+        const args = (values as Value[][])[i];
+        const variables = args.map((arg, p) => {
+            const { type } = (method?.params ?? setup)[p];
+            return `${fullType(type)} arg_${p} = ${literal(arg, type)}; `;
+        }).join("");
+        const names = args.map((_, p) => `arg_${p}`).join(", ");
+        const call = !method ? `item = new ${name}(${names}); answer.nothing();`
+            : method.returns ? `answer.item(item->${operation}(${names}));` : `item->${operation}(${names}); answer.nothing();`;
+        return `    { ${variables}${call} }\n`;
+    });
+    return `    ${name}* item = nullptr;\n    answer.open();\n${calls.join("")}    answer.text += ']';\n`;
+}
+
+function testCases(tests: Signature, cases: { args: Value[] }[]): string {
+    const { params, methods } = tests;
+    const names = params.map((p) => p.name).join(", ");
     return `
 namespace run_tests {
-
-void call(Json& answer${params.map((p) => `, ${fullType(p.type)}& ${p.name}`).join("")}) {
-    answer.put(Solution().${name}(${params.map((p) => p.name).join(", ")}));
+${methods ? "" : `
+auto call(${declare(params)}) {
+    ${callBody(tests)}
 }
-${cases.map(({ args }, i) => `
+`}${cases.map(({ args }, i) => `
 void case_${i}(Json& answer) {
-${args.map((arg, p) => `    ${fullType(params[p].type)} ${params[p].name} = ${literal(arg, params[p].type)};\n`).join("")}    call(answer${params.map((p) => `, ${p.name}`).join("")});
-}
+${methods ? callClass(tests, args) : `${args.map((arg, p) => `    ${fullType(params[p].type)} ${params[p].name} = ${literal(arg, params[p].type)};\n`).join("")}    answer.put(call(${names}));
+`}}
 `).join("")}
 struct Start {
     Start() {
@@ -489,37 +432,29 @@ struct Start {
 }
 
 export const cppTests: TestWriter = {
-    starter(tests, example) {
-        const { name, params, returns } = tests;
+    starter(tests) {
+        const { name, params, returns, inPlace, then, methods, setup = [], custom } = tests;
+        if (custom) return custom.cpp.starter;
+        const top = "#include <bits/stdc++.h>\nusing namespace std;\n";
+        const method = (type: ValueType | null | "", call: string, args: Param[], comment = "") => {
+            const list = args.map((p) => `${TYPES[p.type]}${TYPES[p.type].startsWith("vector") ? "&" : ""} ${p.name}`).join(", ");
+            const start = type === null ? "void " : type && `${TYPES[type]} `;
+            return `    ${start}${call}(${list}) {\n${comment && `        ${comment}\n`}${type ? `        return ${PLACEHOLDERS[type] ?? "{}"};\n` : comment ? "" : "\n"}    }\n`;
+        };
+        if (methods) {
+            return `${top}\nclass ${name} {\npublic:\n${[
+                method("", name, setup, "// Write your code here"), ...methods.map((m) => method(m.returns, m.name, m.params)),
+            ].join("\n")}};\n`;
+        }
         const used = usedTypes(tests);
-        const takes = params.map((p) => p.type);
-        const call = `Solution().${name}(${params.map((p) => p.name).join(", ")})`;
-        const print = returns === "bool" ? `cout << (${call} ? "true" : "false") << endl;`
-            : PLACEHOLDERS[returns] && returns !== "list" && returns !== "tree" ? `cout << ${call} << endl;`
-            : `print(${call});\n    cout << endl;`;
-        return `#include <algorithm>
-#include <climits>
-#include <iostream>
-#include <queue>
-#include <stack>
-#include <string>
-#include <unordered_map>
-#include <unordered_set>
-#include <vector>
-using namespace std;
-${used.some(isList) ? LIST_NODE : ""}${used.includes("tree") ? TREE_NODE : ""}
+        const comment = "// Write your answer here";
+        const functions = then
+            ? [method("string", name, params, comment), method(returns, then, [{ name: "text", type: "string" }])]
+            : [method(inPlace ? null : returns, name, params, comment)];
+        return `${top}${used.some(isList) ? LIST_NODE : ""}${used.includes("tree") ? TREE_NODE : ""}
 class Solution {
 public:
-    ${TYPES[returns]} ${name}(${params.map((p) => `${TYPES[p.type]}${TYPES[p.type].startsWith("vector") ? "&" : ""} ${p.name}`).join(", ")}) {
-        // Write your answer here
-        return ${PLACEHOLDERS[returns] ?? "{}"};
-    }
-};
-${takes.some(isList) ? TO_LIST : ""}${takes.includes("tree") ? TO_TREE : ""}${print.startsWith("print") ? printers(returns) : ""}
-int main() {
-${params.map((p, i) => `    ${TYPES[p.type]} ${p.name} = ${shortLiteral(example.args[i], p.type)};\n`).join("")}    ${print}
-    return 0;
-}
+${functions.join("\n")}};
 `;
     },
 

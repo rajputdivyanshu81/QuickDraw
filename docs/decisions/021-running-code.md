@@ -4,12 +4,12 @@
 Accepted. It adds to the shared code editor (ADR 011), where code could only be written.
 
 ## Context
-The DSA screen has 12 problems, but people had to go through the examples by hand to check an answer. They need to run a file with some input, and to test it against the problem.
+The DSA screen has the 150 problems of the NeetCode 150 list, but people had to go through the examples by hand to check an answer. They want to write only the function or class that is asked for, as on LeetCode, and to test it.
 
 Code in a room is shared, so someone else in the room can write the code that you run. Wherever it runs, it must not reach your account or our secrets.
 
 ## Decision
-**Python and TypeScript run in the browser of the person who presses the button.** Python uses Pyodide 0.29.5. TypeScript is turned into JavaScript with sucrase. The code runs in a worker inside a frame with an opaque origin and a strict content security policy, so it cannot use the login, storage or page of the person who runs it.
+**Python and TypeScript run in the browser of the person who presses the button.** Python uses Pyodide 0.29.5. TypeScript is turned into JavaScript with sucrase. The code runs in a worker inside a frame with an opaque origin and a strict content security policy, so it cannot use the login, storage or page of the person who runs it. One Python is kept for all runs of a person, because each new one takes memory that the browser gives back late. It is set back after each run, and replaced after Stop or an endless loop.
 
 **Java and C++ go to an outside compiler service, Wandbox, through our server.** They need a real compiler. `POST /code/run` on `http-backend` (`run-code.ts`) passes the program on.
 - It asks for a login and allows 15 runs a minute for each person. All users share our server's address at Wandbox, so at most 4 programs run there at once and 12 more wait.
@@ -22,7 +22,11 @@ Code in a room is shared, so someone else in the room can write the code that yo
 
 **All test cases run in one program.** One run is one request, and the program is compiled once. It prints a line for each case that starts with a random mark, which separates the results from what the person's own code prints. After 8 seconds it stops by itself and reports the case that took too long.
 
-**The tests are in `config/dsa-tests.ts` on the site.** Candidates can read them there, so the file must not hold solutions or hints.
+**The person writes no main part.** From the signature of a problem, `lib/run/` makes the starter code in four languages and the code that calls it. A signature can be a function, a function that changes its input, a pair such as encode and decode, or a class with methods. Three problems with their own kind of node have hand-written code in `config/dsa-tests/nodes.ts`. **Run** uses the examples or the person's own test cases. **Submit** uses all tests.
+
+**The tests are in `config/dsa-tests/` on the site**, in files of about 20 problems. They load when somebody runs code. Candidates can read them there, so the files must not hold solutions or hints. The texts in `config/dsa/` are our own, and only the choice of problems follows the list.
+
+**Every expected value is checked with a solution in Python and one in TypeScript.** In Java and C++ the 15 problems with a solution are checked the same way, and for all others the starter code has to compile and run with the tests.
 
 ## Alternatives
 - **Judge0 or Piston.** They need a server of our own, or are closed to the public now.
@@ -31,6 +35,8 @@ Code in a room is shared, so someone else in the room can write the code that yo
 ## Consequences
 - Wandbox makes no promise to be up. It can be slow: we saw 4 to 17 seconds for a run, and about 33 seconds before it stopped an endless loop. When it does not answer, Java and C++ do not run, while Python and TypeScript still do.
 - Pyodide comes from jsDelivr, so Python needs that service to be reachable.
+- A few problems have smaller limits than on LeetCode, so that every value fits in a 32-bit int and an answer stays short.
+- The starter code is a shared file. When somebody chooses another problem and nobody wrote in the old starter, it is replaced for everyone.
 - Results are shown only to the person who pressed the button. They are not saved and are not in the report.
 - The tests check answers, not speed. A slow solution can pass.
 - Only the open file runs, so a program cannot be split over several files.

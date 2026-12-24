@@ -16,6 +16,7 @@ function isEqual(a: unknown, b: Value, isFloat: boolean): boolean {
 }
 
 /** Whether an answer is right. Decimal numbers may be off by a little. */
-export function isRight(answer: Value, expected: Value, { returns, anyOrder }: Signature): boolean {
-    return isEqual(sorted(answer, anyOrder), sorted(expected, anyOrder), returns.startsWith("float"));
+export function isRight(answer: Value, expected: Value, { returns, anyOrder, methods }: Signature): boolean {
+    const isFloat = [returns, ...(methods ?? []).map((m) => m.returns)].some((type) => type?.startsWith("float"));
+    return isEqual(sorted(answer, anyOrder), sorted(expected, anyOrder), isFloat);
 }

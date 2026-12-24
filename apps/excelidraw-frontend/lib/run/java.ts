@@ -1,4 +1,4 @@
-import type { Signature, Value, ValueType } from "@/config/dsa-tests";
+import type { Param, Signature, Value, ValueType } from "@/config/dsa-tests";
 import { MAX_ANSWER_VALUES, TEST_SECONDS, type TestWriter } from "./types";
 
 // Comments, texts and characters come first, so that nothing inside them counts as code
@@ -63,13 +63,13 @@ const hasList = ({ params, returns }: Signature) => [returns, ...params.map((p) 
 const hasTree = ({ params, returns }: Signature) => [returns, ...params.map((p) => p.type)].includes("tree");
 
 /** With "new int[]" in front of an array only where Java asks for it */
-function literal(value: Value, type: ValueType, isInitializer = false): string {
+function literal(value: Value, type: ValueType, isInner = false): string {
     if (typeof value === "string") return quote(value);
     if (!Array.isArray(value)) return String(value);
     if (type === "list") return `toList(${value.join(", ")})`;
-    if (type === "tree") return isInitializer ? `toTree(${value.map(String).join(", ")})` : `toTree(new Integer[]{${value.map(String).join(", ")}})`;
+    if (type === "tree") return `toTree(new Integer[]{${value.map(String).join(", ")}})`;
     const inner = value.map((v) => literal(v, type.slice(0, -2) as ValueType, true)).join(", ");
-    return isInitializer ? `{${inner}}` : `new ${TYPES[type]}{${inner}}`;
+    return isInner ? `{${inner}}` : `new ${TYPES[type]}{${inner}}`;
 }
 
 const LIST_NODE = `
@@ -126,51 +126,40 @@ const TO_TREE = `
     }
 `;
 
-const LIST_VALUES = `
-    static List<Integer> toValues(ListNode node) {
-        List<Integer> values = new ArrayList<>();
-        for (; node != null; node = node.next) values.add(node.val);
-        return values;
-    }
-`;
+const declare = (params: Param[]) => params.map((p) => `${TYPES[p.type]} ${p.name}`).join(", ");
 
-const TREE_VALUES = `
-    static List<Integer> toValues(TreeNode root) {
-        List<Integer> values = new ArrayList<>();
-        Queue<TreeNode> nodes = new LinkedList<>();
-        nodes.add(root);
-        while (!nodes.isEmpty()) {
-            TreeNode node = nodes.remove();
-            values.add(node == null ? null : node.val);
-            if (node != null) {
-                nodes.add(node.left);
-                nodes.add(node.right);
-            }
-        }
-        while (!values.isEmpty() && values.get(values.size() - 1) == null) values.remove(values.size() - 1);
-        return values;
-    }
-`;
+function callBody({ name, params, inPlace, then, custom }: Signature): string {
+    const names = params.map((p) => p.name).join(", ");
+    if (custom) return custom.java.call;
+    if (then) return `return new Solution().${then}(new Solution().${name}(${names}));`;
+    if (inPlace) return `new Solution().${name}(${names});\n        return ${params[0].name};`;
+    return `return new Solution().${name}(${names});`;
+}
 
-const PRINTED: Partial<Record<ValueType, string>> = {
-    "int[]": "Arrays.toString(answer)", "float[]": "Arrays.toString(answer)", "string[]": "Arrays.toString(answer)",
-    "list": "toValues(answer)", "tree": "toValues(answer)",
-    "list[]": "Arrays.stream(answer).map(Main::toValues).toList()",
-};
+/** One line for each call, so that the compiler finds the right types. */
+function callClass({ name, setup = [], methods = [] }: Signature, [operations, values]: Value[]): string {
+    const lines = (operations as string[]).map((operation, i) => {
+        const method = methods.find((m) => m.name === operation);
+        const args = (values as Value[][])[i].map((arg, p) => literal(arg, (method?.params ?? setup)[p].type)).join(", ");
+        if (!method) return `item = new ${name}(${args});\n        answers.add(null);`;
+        return method.returns ? `answers.add(item.${operation}(${args}));` : `item.${operation}(${args});\n        answers.add(null);`;
+    });
+    return [`${name} item = null;`, "java.util.List<Object> answers = new java.util.ArrayList<>();", ...lines, "return answers;"].join("\n        ");
+}
 
 /** The answer is turned into text while the program runs, so int[] and List<Integer> are both fine. */
 function testClass(name: string, tests: Signature, cases: { args: Value[] }[], mark: string): string {
     const isNode = tests.returns === "list" || tests.returns === "tree";
     const params = tests.params.map((p) => `${TYPES[p.type]} ${p.name}`).join(", ");
-    const names = tests.params.map((p) => p.name).join(", ");
     return `
 final class ${name} {
-    private static Object call(${params}) throws Throwable {
-        return new Solution().${tests.name}(${names}); // The tests call your function here
+${tests.methods ? "" : `    private static Object call(${params}) throws Throwable {
+        // The tests call your function here
+        ${callBody(tests)}
     }
-${cases.map(({ args }, i) => `
+`}${cases.map(({ args }, i) => `
     private static Object case${i}() throws Throwable {
-        return call(${args.map((arg, p) => literal(arg, tests.params[p].type)).join(", ")});
+        ${tests.methods ? callClass(tests, args) : `return call(${args.map((arg, p) => literal(arg, tests.params[p].type)).join(", ")});`}
     }
 `).join("")}
     private static Object run(int number) throws Throwable {
@@ -246,7 +235,7 @@ ${tests.params.some((p) => p.type.startsWith("list")) ? TO_LIST : ""}${tests.par
 
     private static void write(Object value, boolean isAnswer) {
         if (value == null) {
-            json.append(${tests.returns === "list[]" ? 'isAnswer ? "null" : "[]"' : isNode ? '"[]"' : '"null"'});
+            json.append(${tests.returns === "list[]" ? 'isAnswer ? "null" : "[]"' : isNode ? '"[]"' : tests.methods ? 'isAnswer ? "\\"null\\"" : "null"' : '"null"'});
         } else if (value instanceof java.util.Collection || value.getClass().isArray()${hasList(tests) ? " || value instanceof ListNode" : ""}${hasTree(tests) ? " || value instanceof TreeNode" : ""}) {
             nodes--;
             json.append('[');
@@ -318,26 +307,27 @@ ${hasList(tests) ? `        if (value instanceof ListNode) {
 }
 
 export const javaTests: TestWriter = {
-    starter(tests, example) {
-        const { name, params, returns } = tests;
-        const types = params.map((p) => p.type);
+    starter(tests) {
+        const { name, params, returns, inPlace, then, methods, setup = [], custom } = tests;
+        if (custom) return custom.java.starter;
+        const method = (type: string | null, call: string, args: Param[], value: string, comment = "") =>
+            `    public ${type === null ? "void " : type && `${type} `}${call}(${declare(args)}) {\n${comment && `        ${comment}\n`}${value ? `        return ${value};\n` : comment ? "" : "\n"}    }\n`;
+        if (methods) {
+            return `import java.util.*;\n\nclass ${name} {\n${[
+                method("", name, setup, "", "// Write your code here"),
+                ...methods.map((m) => method(m.returns && TYPES[m.returns], m.name, m.params, m.returns ? PLACEHOLDERS[m.returns] : "")),
+            ].join("\n")}}\n`;
+        }
         const answerType = returnType(tests);
-        const isGrid = answerType.endsWith("[][]");
+        const value = answerType.endsWith("[][]") ? `new ${answerType.replace("[]", "[0]")}` : PLACEHOLDERS[returns];
+        const comment = "// Write your answer here";
+        const functions = then
+            ? [method("String", name, params, '""', comment), method(answerType, then, [{ name: "text", type: "string" }], value)]
+            : [method(inPlace ? null : answerType, name, params, inPlace ? "" : value, comment)];
         return `import java.util.*;
-
-class Solution {
-    public ${answerType} ${name}(${params.map((p) => `${TYPES[p.type]} ${p.name}`).join(", ")}) {
-        // Write your answer here
-        return ${isGrid ? `new ${answerType.replace("[]", "[0]")}` : PLACEHOLDERS[returns]};
-    }
-}
 ${hasList(tests) ? LIST_NODE : ""}${hasTree(tests) ? TREE_NODE : ""}
-class Main {
-    public static void main(String[] args) {
-${params.map((p, i) => `        ${TYPES[p.type]} ${p.name} = ${literal(example.args[i], p.type, true)};\n`).join("")}        ${answerType} answer = new Solution().${name}(${params.map((p) => p.name).join(", ")});
-        System.out.println(${isGrid ? "Arrays.deepToString(answer)" : PRINTED[returns] ?? "answer"});
-    }
-${types.some((t) => t.startsWith("list")) ? TO_LIST : ""}${types.includes("tree") ? TO_TREE.replaceAll("java.util.", "") : ""}${returns.startsWith("list") ? LIST_VALUES : ""}${returns === "tree" ? TREE_VALUES : ""}}
+class Solution {
+${functions.join("\n")}}
 `;
     },
 

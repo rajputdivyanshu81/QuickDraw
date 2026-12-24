@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { caseOf, inputsOf } from "@/config/dsa-cases";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
 import { DSA_TESTS, type ProblemTests, type TestCase, type Value, type ValueType } from "@/config/dsa-tests";
+import { isChosen } from "@/config/dsa-tests/only";
 import { isRight } from "./compare";
 import { PYTHON_ANSWERS } from "./answers/python";
 import { TYPESCRIPT_ANSWERS } from "./answers/typescript";
@@ -78,7 +79,7 @@ async function runTypeScript(programs: string[]): Promise<Ran[]> {
     return done;
 }
 
-const PROBLEMS = DSA_PROBLEMS.map(({ id, examples }) => {
+const PROBLEMS = DSA_PROBLEMS.filter(isChosen).map(({ id, examples }) => {
     const tests = DSA_TESTS[id];
     for (const example of examples) expect(inputsOf(example).map(([name]) => name)).toEqual(tests.params.map((p) => p.name));
     return { id, tests, cases: [...examples.map(caseOf), ...tests.cases] };
@@ -124,30 +125,15 @@ function checkLanguage({ writer, run, answers, same }: Language) {
     });
 
     it("has starters that run, alone and with the tests", async () => {
-        const starters = PROBLEMS.map((p) => writer.starter(p.tests, p.cases[0]));
+        const starters = PROBLEMS.map((p) => writer.starter(p.tests));
         for (const ran of await run(starters)) {
             expect(ran.error).toBe("");
-            expect(ran.printed).toMatch(/^(0|0\.0|\[\]|false|)\n$/i);
+            expect(ran.printed).toBe("");
         }
         const tested = await run(PROBLEMS.map((p, i) => writer.program(starters[i], p.tests, p.cases, MARK)));
         PROBLEMS.forEach((p, i) => {
             expect(tested[i].error).toBe("");
             expect(tested[i].results.map((r) => "value" in r)).toEqual(p.cases.map(() => true));
-        });
-    });
-
-    it("has starters whose main part prints the first example", async () => {
-        // The solved function takes the place of the empty one
-        const programs = PROBLEMS.map((p) => {
-            const starter = writer.starter(p.tests, p.cases[0]);
-            const main = starter.slice(starter.search(/^(if __name__|console\.log|const values)/m));
-            return `${answers[p.id]}\n${main}`;
-        });
-        (await run(programs)).forEach((ran, i) => {
-            expect(ran.error).toBe("");
-            const { tests, cases: [{ expected }] } = PROBLEMS[i];
-            const json = ran.printed.replace(/\bTrue\b/g, "true").replace(/\bFalse\b/g, "false").replace(/\bNone\b/g, "null").replace(/'/g, '"');
-            expect(isRight(tests.returns === "string" ? ran.printed.slice(0, -1) : JSON.parse(json), expected, tests), PROBLEMS[i].id).toBe(true);
         });
     });
 
@@ -159,9 +145,6 @@ function checkLanguage({ writer, run, answers, same }: Language) {
                 printed: "", error: "", results: SAMPLES[TYPES[i]].map((value, at) => ({ case: at, value })),
             });
         });
-        const starters = TYPES.flatMap((type) =>
-            SAMPLES[type].map((value) => writer.starter(takes(type), { args: [value], expected: value })));
-        for (const ran of await run(starters)) expect(ran.error).toBe("");
     });
 
     it("says that the function is missing", async () => {

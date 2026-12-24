@@ -2,14 +2,15 @@ import { CODE_LANGUAGE_INFO } from "@repo/common/code";
 import type { RunCode, RunResult } from "@repo/common/run";
 import { caseOf } from "@/config/dsa-cases";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
-import { DSA_TESTS, type Signature, type TestCase, type Value } from "@/config/dsa-tests";
+import { DSA_TESTS, type ProblemTests, type Signature, type TestCase, type Value } from "@/config/dsa-tests";
 import { createBrowser, orAbort, randomHex, type Browser, type RunOptions } from "./browser";
 import { isRight } from "./compare";
 import { cppTests } from "./cpp";
 import { javaTests, plainJava } from "./java";
+import { parseOwnCases } from "./own-cases";
 import { pythonTests } from "./python";
 import { removeExports, typescriptTests } from "./typescript";
-import type { CaseResult, RunLanguage, TestReport, TestWriter } from "./types";
+import type { CaseResult, OwnCase, RunLanguage, TestReport, TestWriter } from "./types";
 
 export { hasTests } from "./has-tests";
 export type { RunOptions, RunStage } from "./browser";
@@ -24,7 +25,8 @@ export interface CodeToRun {
 
 export interface Runner {
     run(file: CodeToRun, input: string, options: RunOptions): Promise<RunResult>;
-    test(file: CodeToRun, problemId: string, options: RunOptions): Promise<TestReport>;
+    /** With `own`, one case for each line, only those run. Without it all cases of the problem do. */
+    test(file: CodeToRun, problemId: string, own: string | null, options: RunOptions): Promise<TestReport>;
     dispose(): void;
 }
 
@@ -35,10 +37,11 @@ const WRITERS: Record<RunLanguage, TestWriter> = {
     typescript: typescriptTests,
 };
 
+const examplesOf = (problemId: string) => DSA_PROBLEMS.find((p) => p.id === problemId)?.examples ?? [];
+
 /** The examples of the problem, which candidates can read, and then the further cases. */
 export function casesOf(problemId: string): TestCase[] {
-    const examples = DSA_PROBLEMS.find((p) => p.id === problemId)?.examples ?? [];
-    return [...examples.map(caseOf), ...DSA_TESTS[problemId].cases];
+    return [...examplesOf(problemId).map(caseOf), ...DSA_TESTS[problemId].cases];
 }
 
 export function starterFile(problemId: string, language: RunLanguage): { name: string; text: string } {
@@ -47,12 +50,12 @@ export function starterFile(problemId: string, language: RunLanguage): { name: s
     const base = { java: pascal, python: snake, cpp: snake, typescript: pascal[0].toLowerCase() + pascal.slice(1) }[language];
     return {
         name: `${base}.${CODE_LANGUAGE_INFO[language].extension}`,
-        text: WRITERS[language].starter(DSA_TESTS[problemId], casesOf(problemId)[0]),
+        text: WRITERS[language].starter(DSA_TESTS[problemId]),
     };
 }
 
 /** What a mark line says about its case, or null if it says nothing. */
-function readAnswer(text: string, cases: TestCase[], signature: Signature): { index: number; result: CaseResult } | null {
+function readAnswer(text: string, cases: OwnCase[], signature: Signature): { index: number; result: CaseResult } | null {
     let line: { case?: unknown; value?: Value; error?: unknown; timeout?: unknown } | null;
     try {
         line = JSON.parse(text);
@@ -63,6 +66,7 @@ function readAnswer(text: string, cases: TestCase[], signature: Signature): { in
     if (!line || typeof index !== "number" || !Object.hasOwn(cases, index)) return null;
     const test = cases[index];
     if (line.value !== undefined) {
+        if (test.expected === undefined) return { index, result: { case: test, state: "answered", value: line.value } };
         const state = isRight(line.value, test.expected, signature) ? "passed" : "wrong";
         return { index, result: { case: test, state, value: line.value } };
     }
@@ -71,7 +75,7 @@ function readAnswer(text: string, cases: TestCase[], signature: Signature): { in
 }
 
 /** Takes the mark lines out of the output. Only the first one of a case counts. */
-export function makeReport(run: RunResult, cases: TestCase[], mark: string, signature: Signature): TestReport {
+export function makeReport(run: RunResult, cases: OwnCase[], mark: string, signature: Signature): TestReport {
     if (run.outcome === "compile_error") return { run, cases: [] };
     const results = new Map<number, CaseResult>();
     let output = "";
@@ -93,6 +97,13 @@ export function makeReport(run: RunResult, cases: TestCase[], mark: string, sign
         run: { ...run, output },
         cases: cases.map((test, i) => results.get(i) ?? { case: test, state: "not_run" }),
     };
+}
+
+/** A compiler would complain about our code instead of saying what is missing. */
+function checkNames({ code, language }: CodeToRun, { name, then, methods }: ProblemTests) {
+    const isServer = language === "java" || language === "cpp";
+    const missing = [...(isServer && !methods ? ["Solution"] : []), name, ...(then ? [then] : [])].find((n) => !new RegExp(`\\b${n}\\b`).test(code));
+    if (missing) throw new Error(`This file has no ${missing}, which the tests call. "Starter code" gives you a file with it.`);
 }
 
 /** `server` sends Java and C++ to POST /code/run. */
@@ -118,12 +129,14 @@ export function createRunner(
             const program = language === "java" ? plainJava(code) : language === "typescript" ? removeExports(code) : code;
             return start(file, program, input, options);
         },
-        async test(file, problemId, options) {
-            const cases = casesOf(problemId);
+        async test(file, problemId, own, options) {
+            const tests = DSA_TESTS[problemId];
+            checkNames(file, tests);
+            const cases = own === null ? casesOf(problemId) : parseOwnCases(own, tests, examplesOf(problemId));
             // The code must not be able to guess it and write its own results
             const mark = `case${randomHex()}:`;
-            const program = WRITERS[file.language].program(file.code, DSA_TESTS[problemId], cases, mark);
-            return makeReport(await start(file, program, "", options), cases, mark, DSA_TESTS[problemId]);
+            const program = WRITERS[file.language].program(file.code, tests, cases, mark);
+            return makeReport(await start(file, program, "", options), cases, mark, tests);
         },
         dispose: () => browser.dispose(),
     };
