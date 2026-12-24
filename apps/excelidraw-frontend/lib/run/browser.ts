@@ -8,10 +8,10 @@ import { PYODIDE_URL, PYTHON_WORKER, typescriptWorker } from "./worker-source";
  * a worker inside a sandboxed frame with an origin of its own: no page, no cookies, no login and no
  * network, except for the files of Python. The page never trusts what comes back.
  *
- * TypeScript gets a new frame for each run. Python stays and gets new variables, and is only
- * replaced after Stop, a program that hangs, or one that broke it. A new Python for each run would
- * be cleaner, but Chrome ends the whole tab, and with it a call, after about ten of them. The first
- * one takes some seconds, with 5 MB to download.
+ * TypeScript gets a new frame for each run. Python stays and gets new variables, also after Stop. It
+ * is only replaced if a program broke it or does not let itself be stopped. A new Python each time
+ * would be cleaner, but Chrome ends the whole tab, and with it a call, after five to ten of them. The
+ * first one takes some seconds, with 5 MB to download.
  */
 export interface Program {
     /** With the tests around it, if there are any. */
@@ -39,6 +39,8 @@ export interface Browser {
 
 const RUN_SECONDS = 10;
 const LOAD_SECONDS = 60;
+/** How long a Python program may take to stop, before all of Python is replaced. */
+const STOP_SECONDS = 1.5;
 const NO_PYTHON = "Python could not be loaded. Check your internet connection and try again.";
 const NO_START = "The code could not be started in this browser. Please try again.";
 
@@ -60,20 +62,28 @@ export function orAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
     });
 }
 
-/** `network` is the only address that scripts and requests may use. The worker has the same rules. */
+/**
+ * `network` is the only address that scripts and requests may use, besides the file that says whether
+ * to stop (see worker-source.ts). The worker has the same rules.
+ */
 export function frameDocument(network: string): string {
     const nonce = randomHex();
     const rules = [
         "default-src 'none'",
         "worker-src blob:",
-        `connect-src ${network || "'none'"}`,
+        `connect-src ${network ? `${network} blob:` : "'none'"}`,
         `script-src 'nonce-${nonce}' ${network && `${network} 'wasm-unsafe-eval'`}`,
     ].join("; ");
     return `<!DOCTYPE html><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="${rules}"><script nonce="${nonce}">
-let worker;
+let worker, stopFile;
 onmessage = ({ source, data }) => {
     if (source !== parent) return;
-    if (worker) return worker.postMessage(data);
+    if (worker) {
+        URL.revokeObjectURL(stopFile);
+        if (data === "stop") return;
+        stopFile = URL.createObjectURL(new Blob(["1"]));
+        return worker.postMessage({ ...data, stopFile });
+    }
     worker = new Worker(URL.createObjectURL(new Blob([data], { type: "text/javascript" })));
     worker.onmessage = event => parent.postMessage(event.data, "*");
     worker.onerror = event => event.preventDefault() ?? parent.postMessage({ type: "failed", message: String(event.message ?? ""), line: Number(event.lineno) || 0 }, "*");
@@ -110,7 +120,9 @@ class StartError extends Error {
 class Sandbox {
     readonly ready: Promise<void>;
     isReady = false;
-    /** The last program ended by itself and left everything in order. */
+    /** The last program ended by itself. */
+    hasEnded = false;
+    /** And it left everything in order. */
     canRunAgain = false;
     private readonly frame = document.createElement("iframe");
     private onMessage: (message: Message | null) => void = () => {};
@@ -146,7 +158,7 @@ class Sandbox {
     run(start: object, signal: AbortSignal): Promise<RunResult> {
         const text = { output: "", errors: "" };
         let messages = 0;
-        this.canRunAgain = false;
+        this.hasEnded = this.canRunAgain = false;
         const result = new Promise<RunResult>((resolve, reject) => {
             const end = (outcome: RunResult["outcome"], errors = "") => {
                 clearTimeout(timer);
@@ -165,9 +177,11 @@ class Sandbox {
                     text[message.type] += message.text;
                     if (text[message.type].length > MAX_RUN_OUTPUT_CHARS) end("too_much_output");
                 } else if (message?.type === "end") {
+                    this.hasEnded = true;
                     this.canRunAgain = message.again;
                     end(message.outcome, message.errors);
                 } else if (message?.type === "failed") {
+                    this.hasEnded = true;
                     end("crashed", `${message.message}\n`);
                 }
             };
@@ -175,6 +189,24 @@ class Sandbox {
         });
         return orAbort(result, signal).finally(() => {
             this.onMessage = () => {};
+        });
+    }
+
+    /** Asks a program that is still running to stop. False if it does not. */
+    stop(): Promise<boolean> {
+        return new Promise((resolve) => {
+            const end = (stopped: boolean) => {
+                clearTimeout(timer);
+                this.onMessage = () => {};
+                resolve(stopped);
+            };
+            const timer = setTimeout(() => end(false), STOP_SECONDS * 1000);
+            this.onClose = () => end(false);
+            this.onMessage = (message) => {
+                if (message?.type === "end") end(message.again);
+                if (message?.type === "failed") end(false);
+            };
+            this.frame.contentWindow?.postMessage("stop", "*");
         });
     }
 
@@ -193,6 +225,8 @@ export function createBrowser(): Browser {
     let disposed = false;
     /** A Python that is not running anything. */
     let next: Sandbox | null = null;
+    /** The program before is being stopped. */
+    let stopping: Promise<void> | null = null;
 
     const close = (sandbox: Sandbox) => {
         open.delete(sandbox);
@@ -214,8 +248,20 @@ export function createBrowser(): Browser {
         return sandbox;
     };
 
+    /** Keeps this Python for the next program, or prepares a new one. */
+    const giveBack = (sandbox: Sandbox, inOrder: boolean) => {
+        if (inOrder && !disposed && !next) {
+            next = sandbox;
+        } else {
+            close(sandbox);
+            if (!disposed) next ??= preparePython();
+        }
+    };
+
     return {
         async python({ code, own, name, input }, { signal, onStage }) {
+            // Usually over in an instant, and quicker than another Python
+            if (stopping) await orAbort(stopping, signal);
             let sandbox: Sandbox;
             // Two runs at once must not get the same one
             do {
@@ -231,11 +277,14 @@ export function createBrowser(): Browser {
             try {
                 return await sandbox.run({ code, own, name, input }, signal);
             } finally {
-                if (sandbox.canRunAgain && !signal.aborted && !disposed && !next) {
-                    next = sandbox;
+                if (sandbox.hasEnded) {
+                    giveBack(sandbox, sandbox.canRunAgain);
                 } else {
-                    close(sandbox);
-                    if (!disposed) next ??= preparePython();
+                    const stopped = sandbox.stop().then((inOrder) => {
+                        giveBack(sandbox, inOrder);
+                        if (stopping === stopped) stopping = null;
+                    });
+                    stopping = stopped;
                 }
             }
         },

@@ -4,8 +4,8 @@ import { MAX_RUN_OUTPUT_CHARS } from "@repo/common/run";
  * The programs that run inside the workers of browser.ts, as text because they start from a blob.
  *
  * A worker sends `ready`, waits for a message with the input, and then sends `output` and
- * `errors` with text and one `end`. After that Python waits for the next program. Every piece of text is sent at once: a program that hangs
- * afterwards could not send it any more.
+ * `errors` with text and one `end`. After that Python waits for the next program. Every piece of
+ * text is sent at once: a program that hangs afterwards could not send it any more.
  */
 
 /** Pyodide 314 only runs in module workers, and those do not start in a sandboxed frame. */
@@ -23,6 +23,9 @@ const SENDER = String.raw`
         if (text) post({ type, text });
     };
 `;
+
+/** How often a running Python program looks whether it should stop. */
+const STOP_CHECK_MS = 100;
 
 /** A program that used more than this leaves a Python that keeps the memory. */
 const MAX_KEPT_BYTES = 200_000_000;
@@ -115,6 +118,25 @@ importScripts("${PYODIDE_URL}pyodide.js");
     py.runPython(${JSON.stringify(PYTHON_RUN)}, { globals: own, filename: "<run>" });
     const run = own.get("run");
 
+    // A busy worker receives no messages, but it can still ask for a file. The frame takes the file
+    // away to stop the program, which then gets a KeyboardInterrupt.
+    let stopFile = null, nextCheck = 0;
+    const Request = self.XMLHttpRequest, now = performance.now.bind(performance);
+    const shouldStop = () => {
+        if (!stopFile || now() < nextCheck) return false;
+        nextCheck = now() + ${STOP_CHECK_MS};
+        try {
+            const request = new Request();
+            request.open("GET", stopFile, false);
+            request.send();
+            return false;
+        } catch {
+            return true;
+        }
+    };
+    // Python reads the first item now and then while it runs, and sets it back to 0
+    py.setInterruptBuffer({ get 0() { return shouldStop() ? 2 : 0; }, set 0(value) {} });
+
     const writer = type => {
         // A letter can arrive in two halves
         const decoder = new TextDecoder();
@@ -136,6 +158,8 @@ importScripts("${PYODIDE_URL}pyodide.js");
             }
         });
         let outcome, errors, again = true;
+        nextCheck = now() + ${STOP_CHECK_MS};
+        stopFile = data.stopFile;
         try {
             // Called this way asyncio.run works, in browsers that can do it
             [outcome, errors] = (await run.callPromising(data.code, data.own, data.name)).toJs();
@@ -147,6 +171,7 @@ importScripts("${PYODIDE_URL}pyodide.js");
                 ? "RecursionError: a function called itself too many times\n"
                 : String(error?.message ?? error) + "\n";
         }
+        stopFile = null;
         again &&= py._module.HEAPU8.length < ${MAX_KEPT_BYTES};
         // What still runs in the background must not write into the next result
         left.output = left.errors = 0;
