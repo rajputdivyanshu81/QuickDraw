@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InterviewStatus } from "@/hooks/useInterviews";
+import { formatDate } from "@/lib/interview-labels";
 import type { LiveInterview } from "@/lib/interviews-api";
 
 const mocks = vi.hoisted(() => ({ initDraw: vi.fn(), mounts: { code: 0, notes: 0 }, codeProps: {} as Record<string, unknown>, notesProps: {} as Record<string, unknown> }));
@@ -130,7 +131,7 @@ it("keeps the problem in the address, one for each screen", async () => {
     await open("?screen=lld&problemId=elevator");
     expect(box.textContent).toContain("Design an Elevator System");
     await press("DSA");
-    expect(box.textContent).toContain("Code is not run here");
+    expect(box.textContent).toContain("use Run with your own input");
     const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
     await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, "two-sum");
@@ -138,9 +139,33 @@ it("keeps the problem in the address, one for each screen", async () => {
     });
     expect(window.location.search).toBe("?screen=dsa&problemId=two-sum");
     expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
-    expect(box.textContent).toContain("Code is not run here");
+    expect(box.textContent).toContain("Run tests checks it");
     await press("LLD");
     expect(window.location.search).toBe("?screen=lld&problemId=elevator");
+});
+
+it("an interviewer keeps the problem, but the address they may share does not have it", async () => {
+    const pick = async (id: string) => {
+        const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, id);
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+    };
+    await open("?screen=dsa&problemId=valid-brackets", interview({}));
+    await pick("two-sum");
+    expect(window.location.search).toBe("?screen=dsa");
+    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+    await press("LLD");
+    await press("DSA");
+    expect(window.location.search).toBe("?screen=dsa");
+    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+
+    for (const other of [{ mode: "solo" }, { role: "CANDIDATE" }] as const) {
+        await show(interview(other));
+        await pick("valid-brackets");
+        expect(window.location.search).toBe("?screen=dsa&problemId=valid-brackets");
+    }
 });
 
 it("opens an old practice link on the HLD screen, and writes nothing into the notes", async () => {
@@ -202,6 +227,22 @@ it("a candidate who waits sees only that, with or without a round", async () => 
         expect(box.textContent).toContain("Your interviewer will start soon");
         expect($("textarea")).toBeNull();
     }
+});
+
+it("tells a candidate who waits what is planned", async () => {
+    const startsAt = "2030-01-01T10:00:00Z";
+    await open("", interview({ role: "CANDIDATE", startedAt: null, title: "Backend round", startsAt, roundMinutes: 45 }));
+    expect(box.textContent).toContain("Backend round");
+    expect(box.textContent).toContain(`Planned for ${formatDate(startsAt)}, 45 minutes.`);
+    expect(box.textContent).toContain("Keep this tab open.");
+});
+
+it("tells a candidate who waits that it was cancelled", async () => {
+    await open("", interview({ role: "CANDIDATE", startedAt: null, title: "Backend round", startsAt: "2030-01-01T10:00:00Z", cancelledAt: "2026-01-01T00:00:00Z" }));
+    expect(box.textContent).toContain("This interview was cancelled");
+    expect(box.textContent).not.toContain("will start soon");
+    expect(box.textContent).not.toContain("Planned for");
+    expect($("textarea")).toBeNull();
 });
 
 it("choosing the question in the room moves everyone to the interview, without a restart", async () => {

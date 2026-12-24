@@ -46,7 +46,7 @@ export const COMMERCE_AND_PAYMENTS: SystemDesignProblem[] = [
             "Correct sales: Every sale must be counted exactly once, even when a machine sends the same report again after reconnecting.",
             "Low latency: When the machine is connected, a card payment should be approved or refused within 3 seconds.",
             "Fresh data: Staff should see a fault or a lost connection within 2 minutes. Price changes should reach connected machines within 5 minutes.",
-            "Security: One machine must not be able to send reports as another machine, and card details must never be stored on a machine."
+            "Security: One machine must not be able to send reports as another machine, and card details must never be kept on a machine in readable form."
         ],
         scaleEstimations: [
             "Assume 100,000 machines with 50 sales each per day: 100,000 * 50 = 5M sales per day.",

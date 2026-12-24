@@ -2,11 +2,12 @@ import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, REJOIN_MINUTES, RECORDING_DAYS, RecordCallSchema, ShareRecordingSchema,
+    EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, REJOIN_MINUTES, RECORDING_DAYS, RecordCallSchema, RecordingKeySchema,
+    ShareRecordingSchema,
     type CallInfo, type CallTicket, type Recording, type RecordingList
 } from '@repo/common/call';
 import { prismaClient } from '@repo/db/client';
-import { getRoomAccess } from '@repo/db/access';
+import { getRoomAccess, type RoomAccessRole } from '@repo/db/access';
 import { canControlInterview, interviewMode } from '@repo/db/interview-access';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
@@ -47,7 +48,7 @@ async function enterAsHost(req: Request) {
 }
 
 const findOpenCall = (roomId: number) =>
-    prismaClient.roomCall.findUnique({ where: { openRoomId: roomId }, select: { id: true } });
+    prismaClient.roomCall.findUnique({ where: { openRoomId: roomId }, select: { id: true, createdAt: true } });
 
 /** Frees the room for its next call. */
 const closeRow = (id: string, roomId: number) =>
@@ -64,7 +65,7 @@ async function openCall(roomId: number) {
 }
 
 /** What stops this person from joining, if anything. Only company interviews have such rules. */
-async function entryRules(roomId: number, host: boolean, isOpen: boolean, isInside = false): Promise<{ opensAt: Date | null; closed: string | null }> {
+async function entryRules(roomId: number, host: boolean, open: { createdAt: Date } | null, isInside = false): Promise<{ opensAt: Date | null; closed: string | null }> {
     const interview = await prismaClient.interview.findUnique({
         where: { roomId },
         select: { startsAt: true, startedAt: true, endedAt: true, cancelledAt: true, room: { select: { visibility: true } } }
@@ -74,8 +75,10 @@ async function entryRules(roomId: number, host: boolean, isOpen: boolean, isInsi
     if (cancelledAt) return { opensAt: null, closed: 'This interview was cancelled' };
     if (host) return { opensAt: null, closed: null };
     // A call can stay open without anyone in it, or go on with only the interviewers
-    const isOver = endedAt && !isInside && (!isOpen || endedAt.getTime() + REJOIN_MINUTES * 60_000 < Date.now());
-    if (isOver) return { opensAt: null, closed: 'This interview has ended' };
+    const isTooLate = endedAt && !isInside && (!open || endedAt.getTime() + REJOIN_MINUTES * 60_000 < Date.now());
+    // The interviewers opened this one for themselves. The candidate was never in it.
+    const isAnotherCall = endedAt && open && open.createdAt > endedAt;
+    if (isTooLate || isAnotherCall) return { opensAt: null, closed: 'This interview has ended' };
     // An interviewer may start early, and then nobody has to wait for the clock
     const opensAt = startsAt && !startedAt ? new Date(startsAt.getTime() - EARLY_JOIN_MINUTES * 60_000) : null;
     return { opensAt: opensAt && opensAt.getTime() > Date.now() ? opensAt : null, closed: null };
@@ -92,7 +95,7 @@ async function join(req: Request): Promise<CallTicket> {
     for (let attempt = 1; attempt <= 3; attempt++) {
         const open = await findOpenCall(roomId);
         if (callId && open?.id !== callId) throw new HttpError(409, 'This call has ended');
-        const { opensAt, closed } = await entryRules(roomId, host, !!open, !!callId);
+        const { opensAt, closed } = await entryRules(roomId, host, open, !!callId);
         if (closed) throw new HttpError(403, closed);
         if (opensAt) throw new HttpError(403, `The call opens ${EARLY_JOIN_MINUTES} minutes before the interview`);
         if (callId) return ticket(callId);
@@ -160,7 +163,7 @@ function titleOf({ id, slug, visibility, track, interview }: RoomRow): string {
     return /[0-9a-f]{8}-[0-9a-f]{4}|^(room|hld|lld)-[0-9a-z]{10,}$/i.test(slug) ? `Room ${id}` : slug;
 }
 
-const view = (row: RecordingRow, room: RoomRow, host: boolean): Recording => ({
+const view = (row: RecordingRow, room: RoomRow, callId: string, host: boolean): Recording => ({
     id: row.id,
     roomId: room.id,
     title: titleOf(room),
@@ -168,8 +171,13 @@ const view = (row: RecordingRow, room: RoomRow, host: boolean): Recording => ({
     endedAt: row.endedAt.toISOString(),
     keptUntil: new Date(row.endedAt.getTime() + KEPT_MS).toISOString(),
     canManage: host,
-    ...(host && { shared: row.shared, audience: interviewMode(room.visibility) === 'company' ? 'candidate' as const : 'room' as const })
+    ...(host && { shared: row.shared, audience: interviewMode(room.visibility) === 'company' ? 'candidate' as const : 'room' as const, key: callId })
 });
+
+/** The numbers of rooms and recordings can be guessed, so someone who is not a member also needs the id of the call. */
+const hasKey = (role: RoomAccessRole, callId: string, key: string | undefined) => role !== 'GUEST' || key === callId;
+/** One that is not valid counts as none, so the answer does not differ. */
+const keyOf = (req: Request) => RecordingKeySchema.safeParse(req.query.key).data;
 
 const isKept = ({ endedAt }: { endedAt: Date }) => endedAt.getTime() + KEPT_MS > Date.now();
 
@@ -185,7 +193,7 @@ async function saveNewFiles(callId: string): Promise<RecordingRow[]> {
 
 type WhichRooms = { id: number } | { OR: [{ adminId: string }, { members: { some: { userId: string } } }] };
 
-async function listRecordings(userId: string, room: WhichRooms): Promise<RecordingList> {
+async function listRecordings(userId: string, room: WhichRooms, key?: string): Promise<RecordingList> {
     const rows = await prismaClient.roomCall.findMany({
         // recordedAt is when the last recording started, so it can be a whole call older than the file
         where: { room, recordedAt: { gte: new Date(Date.now() - KEPT_MS - MAX_CALL_MS) } },
@@ -197,9 +205,9 @@ async function listRecordings(userId: string, room: WhichRooms): Promise<Recordi
         }
     });
     const calls = rows.map(row => {
-        const role = row.room.adminId === userId ? 'OWNER' : row.room.members[0]?.role ?? 'GUEST';
-        return { ...row, files: row.recordings as RecordingRow[], host: canControlInterview(role) };
-    });
+        const role: RoomAccessRole = row.room.adminId === userId ? 'OWNER' : row.room.members[0]?.role ?? 'GUEST';
+        return { ...row, role, files: row.recordings as RecordingRow[], host: canControlInterview(role) };
+    }).filter(({ id, role }) => hasKey(role, id, key));
 
     let incomplete = false;
     const unsure = calls.filter(({ host, files, recordingsStarted }) => host // new files are not shared, so nobody else would see them
@@ -214,7 +222,7 @@ async function listRecordings(userId: string, room: WhichRooms): Promise<Recordi
 
     return {
         recordings: calls
-            .flatMap(({ files, room, host }) => files.filter(f => isKept(f) && (host || f.shared)).map(f => view(f, room, host)))
+            .flatMap(({ id, files, room, host }) => files.filter(f => isKept(f) && (host || f.shared)).map(f => view(f, room, id, host)))
             .sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
         processing: calls
             .filter(({ host, files, recordingsStarted, recordedAt }) =>
@@ -234,7 +242,7 @@ async function findRecording(req: Request) {
     if (!row) throw new HttpError(404, NOT_FOUND);
     const access = await getRoomAccess(prismaClient, userIdOf(req), String(row.call.room.id));
     const host = access.status === 'ok' && canControlInterview(access.role);
-    if (access.status !== 'ok' || (!host && !row.shared)) throw new HttpError(404, NOT_FOUND);
+    if (access.status !== 'ok' || (!host && !row.shared) || !hasKey(access.role, row.callId, keyOf(req))) throw new HttpError(404, NOT_FOUND);
     return { row, room: row.call.room, host };
 }
 
@@ -261,7 +269,7 @@ export function createCallsRouter(): Router {
 
     router.get('/rooms/:roomId/call', middleware, handle(async (req): Promise<CallInfo> => {
         const { roomId, host } = await enterRoom(req);
-        const rules = await entryRules(roomId, host, !!await findOpenCall(roomId));
+        const rules = await entryRules(roomId, host, await findOpenCall(roomId));
         return { available: isVideoReady(), host, opensAt: iso(rules.opensAt), closed: !!rules.closed };
     }));
 
@@ -311,7 +319,7 @@ export function createCallsRouter(): Router {
 
     router.get('/rooms/:roomId/recordings', ready, handle(async req => {
         const { userId, roomId } = await enterRoom(req);
-        return listRecordings(userId, { id: roomId });
+        return listRecordings(userId, { id: roomId }, keyOf(req));
     }));
 
     router.get('/recordings', ready, handle(async req => {
@@ -332,7 +340,7 @@ export function createCallsRouter(): Router {
         const { shared } = parse(ShareRecordingSchema, req.body);
         const { count } = await prismaClient.callRecording.updateMany({ where: { id: row.id }, data: { shared } });
         if (count === 0) throw new HttpError(404, NOT_FOUND);
-        return { recording: view({ ...row, shared }, room, host) };
+        return { recording: view({ ...row, shared }, room, row.callId, host) };
     }));
 
     router.delete('/recordings/:id', ready, handle(async req => {

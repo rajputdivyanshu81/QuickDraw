@@ -203,6 +203,7 @@ export function CallRoom({ roomId, api, socket, status, loading, reconnecting, c
             title={company ? interview.title || problemTitle(interview) : "Video call"}
             startsAt={company ? interview.startsAt : null}
             minutes={company ? interview.roundMinutes || null : null}
+            openToAll={status.refused || interview?.mode === "solo"}
             candidate={company && host ? { name: candidateName(status.details?.members), inviteHref: `/interviews/${roomId}` } : undefined}
             myName={user?.fullName || user?.firstName || ""}
             people={others}

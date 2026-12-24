@@ -101,6 +101,7 @@ export function Canvas({
     // The server enforces this. A candidate sees nothing of the problem before the start.
     const isCandidate = interview?.role === "CANDIDATE";
     const waiting = isCandidate && !interview.startedAt;
+    const canUsePanel = !!interview && canControl(interview.role);
 
     // What this person has beside the board. An interview with a round decides it for everyone.
     const searchParams = useSearchParams();
@@ -110,7 +111,9 @@ export function Canvas({
     const choose = (next: ScreenChoice) => {
         setChoice(next);
         setProblems((all) => ({ ...all, [next.screen]: next.problemId }));
-        window.history.replaceState(null, "", `${window.location.pathname}${writeScreen(window.location.search, next)}${window.location.hash}`);
+        // An interviewer may send this address to the candidate
+        const kept = canUsePanel && interview?.mode === "company" ? { ...next, problemId: null } : next;
+        window.history.replaceState(null, "", `${window.location.pathname}${writeScreen(window.location.search, kept)}${window.location.hash}`);
     };
     // Not before the server has answered, or the switch would show for a moment in every interview
     const canSwitch = !waiting && !track && (!!interview || status.refused);
@@ -153,7 +156,6 @@ export function Canvas({
     const closePanel = () => setPanel(null);
     const toggle = (name: SidePanelName) => ({ open: panel === name, onToggle: () => setPanel(panel === name ? null : name) });
     const [unread, setUnread] = useState(0);
-    const canUsePanel = !!interview && canControl(interview.role);
     // The self-check and the model answer are in the panel
     const practiceDone = canUsePanel && interview.mode === "solo" && !!live?.endedAt;
     useEffect(() => { if (practiceDone) setPanel("tools"); }, [practiceDone]);
@@ -593,7 +595,7 @@ export function Canvas({
                                     <div {...panelOf("Code")}>
                                         {/* A new copy on locking or unlocking shows exactly what the server has */}
                                         {opened.code && (
-                                            <CodeEditor key={String(locked)} readOnly={locked} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
+                                            <CodeEditor key={String(locked)} readOnly={locked} run={screen === "dsa" && !track ? { problemId: choice.problemId } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
                                                 outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
                                         )}
                                     </div>

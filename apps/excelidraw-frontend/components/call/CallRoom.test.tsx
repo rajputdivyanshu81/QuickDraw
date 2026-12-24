@@ -50,6 +50,7 @@ function Board() {
     return <div data-testid="board"><NoticeArea /><CallButton /></div>;
 }
 
+const OPEN_TO_ALL = 'Anyone who is signed in and has the link or the number of this room can join.';
 const ordinary = { details: null, refused: true } as unknown as InterviewStatus;
 const company = (change: Partial<LiveInterview> = {}, members?: Member[]) => ({
     refused: false,
@@ -115,6 +116,7 @@ describe('an ordinary room', () => {
         await show(ordinary);
         await press('Call');
         expect(box.querySelector('dialog')!.textContent).toContain('This call may be recorded');
+        expect(box.querySelector('dialog')!.textContent).toContain(OPEN_TO_ALL);
         await press('Join the call');
         expect(call.phase).toBe('joining');
         await act(async () => call_().onJoined());
@@ -132,6 +134,12 @@ describe('an ordinary room', () => {
         await press('Call');
         await press('Join the call');
         expect(live.mounts).toBe(2);
+    });
+
+    it('says who can join in a practice room too', async () => {
+        await show(company({ mode: 'solo' }));
+        await press('Call');
+        expect(box.querySelector('dialog')!.textContent).toContain(OPEN_TO_ALL);
     });
 
     it('goes back to the lobby with the reason when joining fails, and can be closed', async () => {
@@ -217,6 +225,7 @@ describe('a company interview', () => {
         expect(shown('board')).toBe(false);
         expect(box.querySelector('h1')!.textContent).toBe('Backend round');
         expect(box.textContent).toContain('45 minutes');
+        expect(box.textContent).not.toContain(OPEN_TO_ALL);
         expect(box.textContent).toContain('Nobody yet.');
         expect(box.querySelector('a')!.getAttribute('href')).toBe('/interviews/7');
         await press('Join the room');

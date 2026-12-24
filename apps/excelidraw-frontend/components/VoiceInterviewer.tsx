@@ -26,8 +26,9 @@ interface VoiceInterviewerProps {
    */
   aiAvailable?: boolean;
   /**
-   * false where the AI would talk about something else. It only takes the button away:
-   * a call that is running or starting stays until someone ends it.
+   * false where the AI would talk about something else. It only takes the button away,
+   * and only while the AI is off: everyone in the room must see that it is on.
+   * A call that is running or starting stays until someone ends it.
    */
   offered?: boolean;
   /** Whether this person's own AI key runs the call. False for the candidate in a company interview. */
@@ -87,7 +88,7 @@ function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, di
 
   const hasWorkspace = diagramText !== undefined || codeText !== undefined;
   const inCall = token !== null && url !== null;
-  if (!offered && !inCall && !isConnecting && !error) return null;
+  if (!offered && !aiAvailable && !inCall && !isConnecting && !error) return null;
 
   return (
     <>

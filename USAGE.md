@@ -19,7 +19,18 @@ At the top of an ordinary room, choose **Board**, **HLD**, **LLD** or **DSA**. H
 
 ![A room with an HLD problem beside the board](docs/images/room-hld.png)
 
-Only your own view changes. To show others the same problem, choose it and then send them the link from **Share**. Code is not run in QuickDraw.
+Only your own view changes. To show others the same problem, choose it and then send them the link from **Share**.
+
+### Run your code
+
+On the **DSA** screen, open **Code** and write in Java, Python, C++ or TypeScript. **Starter code** adds a file with the function to write for the problem you chose.
+
+- **Run** runs the open file. To give it some input, open **Input and result** first.
+- **Run tests** checks the open file against the problem you chose. All 12 problems have tests. They check that the answers are right, not how fast the code is.
+
+Only the open file runs, and only you see the result.
+
+Python and TypeScript run in your own browser. Java and C++ code, with its input, is sent to [Wandbox](https://wandbox.org), an outside service. It can be slow, and nobody promises that it is always up. Do not send it anything secret.
 
 ## Make a video call
 
@@ -41,17 +52,23 @@ A few minutes after you stop, the video is under **My interviews**, then **Recor
 ![Interviews planned for the week](docs/images/interviews.png)
 
 1. Open **My interviews**. Press **Start a room now**, or **Schedule** to book a time.
-2. Copy the invite link and send it to the candidate. QuickDraw does not send emails.
+2. Send the candidate an invite link. QuickDraw does not send emails.
+   - After **Schedule** and **Book interview**, press **Copy link**.
+   - For a room you started at once, open the interview in **My interviews** and press **Create link**.
+   - **Share** in the room does not let a candidate in.
+   - If you entered the candidate's email when booking, they also see the interview under **My interviews** after they sign in with that email. They must have confirmed it.
 3. The candidate can join the call from 15 minutes before the start. They do not see the problem yet.
-4. Choose a question, then press **Start**. Now the candidate sees it and the timer runs.
+4. Choose a question, then press **Start interview**. Now the candidate sees it and the timer runs.
 5. Use the interviewer panel for private notes, new requirements and the scorecard. You can open it in its own window.
-6. Press **Finish**. The candidate can no longer change their work, and the report is ready to print.
+6. Press **Finish**, which appears in the last stage, **Extend**. To stop early, click **Extend** first. After you press **Finish**, the candidate can no longer change their work, and the report is ready to print.
 
 If you use Meet or Zoom instead, choose **Open the room without video**.
 
 ## Practise alone
 
-Open **My interviews**, then **Practice**. Choose a problem and a length. **I'm stuck** gives one small hint at a time. After you finish, score yourself. For LLD problems you can also read a model answer.
+Open **My interviews**, then **Practice**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
+
+The built-in LLD problems have more help: **I'm stuck** gives one small hint at a time, and after you finish you can read a model answer.
 
 ## Use AI
 

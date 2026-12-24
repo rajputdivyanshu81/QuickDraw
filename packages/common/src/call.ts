@@ -38,11 +38,13 @@ export interface Recording {
     startedAt: string;
     endedAt: string;
     keptUntil: string;
-    /** May this person share and delete it? `shared` and `audience` are only sent to them. */
+    /** May this person share and delete it? The fields below are only sent to them. */
     canManage: boolean;
     shared?: boolean;
-    /** Who can watch it once it is shared: the candidate, or everyone who can open the room */
+    /** Who can watch it once it is shared: the candidate, or everyone who can open the room and has the key */
     audience?: 'candidate' | 'room';
+    /** For the link to it. Room numbers can be guessed, so people who are not in the room need this too. */
+    key?: string;
 }
 
 export interface RecordingList {
@@ -62,5 +64,7 @@ export const EndCallSchema = z.object({
     /** The call on the screen of whoever ends it. By now the room may have a newer one. */
     callId: z.string().uuid().optional()
 });
+/** The `key` in the address when someone asks for recordings. */
+export const RecordingKeySchema = z.string().uuid();
 export const RecordCallSchema = z.object({ recording: z.boolean() });
 export const ShareRecordingSchema = z.object({ shared: z.boolean() });

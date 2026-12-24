@@ -3,6 +3,7 @@
 import type { AiSettings } from "@repo/common/ai";
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
 import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
+import type { RunCode, RunResult } from "@repo/common/run";
 
 export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST";
 export type InviteRole = "INTERVIEWER" | "CANDIDATE";
@@ -129,6 +130,8 @@ export const MAX_DIAGRAM_CHARS = 12_000;
 export const MAX_CODE_CHARS = 30_000;
 const AI_TIMEOUT_MS = 120_000;
 const AI_CHAT_TIMEOUT_MS = 70_000;
+/** Compiling elsewhere is slow, and the service can be busy. */
+const RUN_TIMEOUT_MS = 70_000;
 
 /** May this role run the interview? The server makes the real decision. */
 export const canControl = (role: Role) => role === "OWNER" || role === "INTERVIEWER";
@@ -215,15 +218,22 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         return res.json();
     }
 
-    async function call<T>(method: string, path: string, body?: unknown, limitMs = timeoutMs): Promise<T> {
+    async function call<T>(method: string, path: string, body?: unknown, limitMs = timeoutMs, signal?: AbortSignal): Promise<T> {
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let stop = () => {};
         // Raced as well as aborted, because getToken has no way to be aborted.
         const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
                 reject(new InterviewApiError(0, NETWORK_MESSAGE));
                 controller.abort();
             }, limitMs);
+            stop = () => {
+                reject(signal!.reason);
+                controller.abort();
+            };
+            if (signal?.aborted) stop();
+            else signal?.addEventListener("abort", stop);
         });
         const run = async () => {
             try {
@@ -237,15 +247,18 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         try {
             return (await Promise.race([run(), timeout])) as T;
         } catch (e) {
+            if (signal?.aborted) throw signal.reason;
             throw e instanceof InterviewApiError ? e : new InterviewApiError(0, NETWORK_MESSAGE);
         } finally {
             clearTimeout(timer);
+            signal?.removeEventListener("abort", stop);
         }
     }
 
     const request = <T>(method: string, path: string, body?: unknown, limitMs?: number) =>
         call<T>(method, `/interviews${path}`, body, limitMs);
     const room = (roomId: number | string) => `/${encodeURIComponent(String(roomId))}`;
+    const keyQuery = (key?: string) => (key ? `?key=${encodeURIComponent(key)}` : "");
 
     return {
         list: (before?: number) =>
@@ -311,11 +324,11 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         /** Ends it for everyone. */
         endCall: (roomId: number | string, callId?: string) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}/call`, { callId }),
 
-        /** Of one room, or of every room this person may see. */
-        recordings: (roomId?: number | string) =>
-            call<RecordingList>("GET", roomId === undefined ? "/recordings" : `/rooms${room(roomId)}/recordings`),
+        /** Of one room, or of every room this person may see. Someone who is not in the room needs the key from the link. */
+        recordings: (roomId?: number | string, key?: string) =>
+            call<RecordingList>("GET", roomId === undefined ? "/recordings" : `/rooms${room(roomId)}/recordings${keyQuery(key)}`),
         /** A link to the file. Ask for it when someone presses Watch or Download, and do not keep it. */
-        recordingLink: (id: number) => call<{ url: string }>("GET", `/recordings/${id}/link`),
+        recordingLink: (id: number, key?: string) => call<{ url: string }>("GET", `/recordings/${id}/link${keyQuery(key)}`),
         shareRecording: (id: number, shared: boolean) => call<{ recording: Recording }>("PUT", `/recordings/${id}/share`, { shared }),
         deleteRecording: (id: number) => call<{ success: true }>("DELETE", `/recordings/${id}`),
 
@@ -329,6 +342,9 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         checkAiKey: (ai: AiSettings) => call<{ ok: true }>("POST", "/ai/check", { ai }, AI_CHAT_TIMEOUT_MS),
         askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings) =>
             call<{ content: string }>("POST", "/ai-chat", { messages, ai }, AI_CHAT_TIMEOUT_MS),
+
+        /** Java and C++ only. Aborting the signal rejects with an AbortError. */
+        runCode: (body: RunCode, signal?: AbortSignal) => call<RunResult>("POST", "/code/run", body, RUN_TIMEOUT_MS, signal),
     };
 }
 

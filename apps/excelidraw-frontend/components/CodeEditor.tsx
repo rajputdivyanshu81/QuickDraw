@@ -21,6 +21,7 @@ import {
 } from "@repo/common/code";
 import { addFile, allCode, deleteFile, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
+import { RunBar, RunPanel, useCodeRunner } from "./CodeRunner";
 
 /** Wait this long after a keystroke before telling the parent about it. */
 const REPORT_DELAY_MS = 300;
@@ -43,6 +44,8 @@ interface CodeEditorProps {
     textSize?: number;
     /** Class outlines for the diagram on the board, or "" when it has no classes. Leave out to hide the button. */
     outline?: (language: CodeLanguage) => string;
+    /** Lets people run the open file and test it against this problem. Leave out to hide the buttons. */
+    run?: { problemId: string | null };
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
     /** Called with every file as one text when any of them changes, by anyone. */
@@ -96,8 +99,8 @@ const STATUS_TEXT: Record<CodeSyncStatus, string> = {
     invalid: "Not saving"
 };
 
-/** Shared code files for a room. Code is written here, not run. */
-export function CodeEditor({ roomId, socket, userName, readOnly = false, textSize, outline, onFileChange, onCodeChange }: CodeEditorProps) {
+/** Shared code files for a room. */
+export function CodeEditor({ roomId, socket, userName, readOnly = false, textSize, outline, run, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -221,6 +224,26 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         setActiveId(addFile(sync.doc, language, { name: `${language === "java" ? "Outline" : "outline"}.${CODE_LANGUAGE_INFO[language].extension}`, text }));
     };
 
+    const runner = useCodeRunner(active, run);
+    const addingStarter = useRef(false);
+    const addStarter = async () => {
+        if (!sync || !run?.problemId || addingStarter.current) return;
+        addingStarter.current = true;
+        const language = active && active.language !== "text" ? active.language : "java";
+        try {
+            const { starterFile } = await import("@/lib/run/runner");
+            const file = starterFile(run.problemId, language);
+            // Others may have added files while this was loading
+            if (listFiles(sync.doc).length >= MAX_CODE_FILES) return setNotice(`A room can have ${MAX_CODE_FILES} files.`);
+            if (totalChars(sync.doc) + file.text.length > MAX_CODE_CHARS) return setNotice("This room has reached its code size limit.");
+            setActiveId(addFile(sync.doc, language, file));
+        } catch {
+            setNotice("Could not load the starter code. Check your connection and try again.");
+        } finally {
+            addingStarter.current = false;
+        }
+    };
+
     const [copied, setCopied] = useState(false);
     const copyAll = async () => {
         if (!sync) return;
@@ -253,7 +276,8 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
     };
 
     return (
-        <section aria-label="Code editor" className="flex h-full min-h-0 w-full flex-col">
+        // With the results open on a phone, the parts keep a usable height and this scrolls
+        <section aria-label="Code editor" className={`flex h-full min-h-0 w-full flex-col ${run ? "overflow-y-auto" : ""}`}>
             <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-rule px-2 py-1.5">
                 {/* The wide minimum moves the buttons to a second row before file names get cut off */}
                 <div ref={tabsRef} className="no-scrollbar flex min-w-[min(12rem,100%)] flex-auto basis-48 items-center overflow-x-auto">
@@ -331,12 +355,13 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                             </select>
                         </>
                     )}
-                    {/* A Run button belongs here once code can be run. */}
                     <span role="status" className={`px-2 text-[13px] ${status === "live" ? "text-muted" : "text-marigold"}`}>
                         {STATUS_TEXT[status]}
                     </span>
                 </div>
             </div>
+
+            {run && <RunBar runner={runner} file={active} fileCount={files.length} onStarter={addStarter} canAdd={editable} />}
 
             {loaded && status === "offline" && (
                 <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">
@@ -354,7 +379,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
             )}
             {notice && <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">{notice}</p>}
 
-            <div className="flex-1 min-h-0">
+            <div className={`flex-1 ${run ? "min-h-32" : "min-h-0"}`}>
                 {sync && active ? (
                     <FileEditor
                         key={`${generation}:${active.id}`}
@@ -362,6 +387,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                         file={active}
                         readOnly={stopped || readOnly}
                         textSize={textSize}
+                        onRun={run && (() => runner.start("run"))}
                         onLimit={() => setNotice("This room has reached its code size limit.")}
                     />
                 ) : (
@@ -370,6 +396,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                     </p>
                 )}
             </div>
+            {run && <RunPanel runner={runner} />}
         </section>
     );
 }
@@ -386,7 +413,7 @@ function undoManagerFor(text: Y.Text): Y.UndoManager {
     return manager;
 }
 
-function FileEditor({ sync, file, readOnly, textSize = DEFAULT_TEXT_SIZE, onLimit }: { sync: CodeSync; file: CodeFile; readOnly: boolean; textSize?: number; onLimit: () => void }) {
+function FileEditor({ sync, file, readOnly, textSize = DEFAULT_TEXT_SIZE, onRun, onLimit }: { sync: CodeSync; file: CodeFile; readOnly: boolean; textSize?: number; onRun?: () => void; onLimit: () => void }) {
     const parent = useRef<HTMLDivElement>(null);
     const view = useRef<EditorView | null>(null);
     const [compartments] = useState(() => ({ language: new Compartment(), readOnly: new Compartment(), size: new Compartment() }));
@@ -394,6 +421,8 @@ function FileEditor({ sync, file, readOnly, textSize = DEFAULT_TEXT_SIZE, onLimi
 
     const onLimitRef = useRef(onLimit);
     useEffect(() => { onLimitRef.current = onLimit; }, [onLimit]);
+    const onRunRef = useRef(onRun);
+    useEffect(() => { onRunRef.current = onRun; }, [onRun]);
 
     useEffect(() => {
         const editor = new EditorView({
@@ -416,6 +445,15 @@ function FileEditor({ sync, file, readOnly, textSize = DEFAULT_TEXT_SIZE, onLimi
                     highlightActiveLine(), highlightActiveLineGutter(),
                     // Yjs does the undo, so CodeMirror's own history must stay out
                     keymap.of([
+                        {
+                            // Before the default keys, where this adds an empty line
+                            key: "Mod-Enter",
+                            run: () => {
+                                if (!onRunRef.current) return false;
+                                onRunRef.current();
+                                return true;
+                            }
+                        },
                         ...yUndoManagerKeymap, ...closeBracketsKeymap, ...completionKeymap,
                         ...foldKeymap, ...defaultKeymap, indentWithTab
                     ]),

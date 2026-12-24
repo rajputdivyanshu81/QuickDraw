@@ -156,6 +156,13 @@ it('not offered on this screen: no button, but it comes back', async () => {
     expect(box.querySelector('button')).not.toBe(null);
 });
 
+it('not offered on this screen: still says that the AI is on', async () => {
+    await show({ offered: false, aiAvailable: true });
+    expect(box.querySelector('[role=status]')!.textContent).toBe('AI interviewer is on');
+    await show({ offered: false, aiAvailable: false });
+    expect(box.innerHTML).toBe('');
+});
+
 it('not offered on this screen: a running call goes on and can still be opened', async () => {
     await show();
     await start();

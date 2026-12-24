@@ -68,7 +68,7 @@ function Problem({ round, problemId }: { round: Round; problemId: string }) {
                 </section>
             ))}
             <List title="Constraints" items={problem.constraints} />
-            <p className="text-muted">Code is not run here. Go through the examples by hand to check your answer.</p>
+            <p className="text-muted">Write your answer in Code. Starter code gives you the function to fill in, and Run tests checks it against these examples and some more cases.</p>
         </Sheet>
     );
 }
@@ -95,7 +95,7 @@ export function ProblemPanel({ round, problemId, onProblem, onNotes }: {
                 {problemId ? <Problem key={problemId} round={round} problemId={problemId} /> : (
                     <div data-paper-text className="h-full space-y-4 overflow-y-auto px-6 pb-20 pt-5 leading-relaxed">
                         <p>Choose a problem above, or bring your own and write it in Notes. Everyone in the room can read and change the notes.</p>
-                        {round === "dsa" && <p className="text-muted">Code is not run here.</p>}
+                        {round === "dsa" && <p className="text-muted">Write your answer in Code, then use Run with your own input to try it.</p>}
                         <button type="button" onClick={onNotes} className="rm-btn">Open Notes</button>
                     </div>
                 )}

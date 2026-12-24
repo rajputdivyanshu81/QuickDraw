@@ -4,7 +4,7 @@
 Accepted
 
 ## Context
-Low-level design interviews need several people to write code in the same files at once. The notes editor polls and the last save wins, so it loses work. Code is written, not run.
+Low-level design interviews need several people to write code in the same files at once. The notes editor polls and the last save wins, so it loses work. Running code was added later, on the DSA screen (ADR 021).
 
 ## Decision
 - One Yjs document per room holds all its files. The layout is described in `packages/common/src/code.ts`. The browser uses CodeMirror 6 (`components/CodeEditor.tsx`).

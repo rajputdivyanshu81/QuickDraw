@@ -108,12 +108,12 @@ beforeEach(() => {
 
     db.roomCall.findUnique.mockImplementation(async ({ where }: any) => {
         const row = calls.find(c => c.openRoomId === where.openRoomId);
-        return row ? { id: row.id } : null;
+        return row ? { id: row.id, createdAt: row.createdAt } : null;
     });
     db.roomCall.findFirst.mockImplementation(async ({ where }: any) => calls.filter(c => c.roomId === where.roomId && (!where.id || c.id === where.id)).at(-1) ?? null);
     db.roomCall.create.mockImplementation(async ({ data }: any) => {
         if (calls.some(c => c.openRoomId === data.openRoomId)) throw { code: 'P2002' };
-        const row = { id: `00000000-0000-4000-8000-00000000000${calls.length}`, recordingsStarted: 0, recordedAt: null, ...data };
+        const row = { id: `00000000-0000-4000-8000-00000000000${calls.length}`, recordingsStarted: 0, recordedAt: null, createdAt: new Date(), ...data };
         calls.push(row);
         return { id: row.id };
     });
@@ -306,21 +306,34 @@ describe('when a candidate may join', () => {
         expect(calls).toEqual([]);
     });
 
-    it('after the end only while a call is open', async () => {
-        interview.startedAt = interview.endedAt = new Date();
-        expect((await info('cand')).body.closed).toBe(true);
-        expect((await join('cand')).status).toBe(403);
-        expect(calls).toEqual([]);
-        expect((await join('owner')).status).toBe(200);
+    it('after the end only while the call of the interview is open', async () => {
+        await join('owner');
+        calls[0].createdAt = ago(HOUR);
+        interview.startedAt = ago(HOUR);
+        interview.endedAt = ago(MINUTE);
         expect((await info('cand')).body.closed).toBe(false);
         expect((await join('cand')).status).toBe(200);
         await end('owner');
+        expect((await info('cand')).body.closed).toBe(true);
+        expect(await join('cand')).toMatchObject({ status: 403, body: { message: 'This interview has ended' } });
+        expect(calls).toHaveLength(1);
+    });
+
+    it('never into a call that was opened after the end', async () => {
+        interview.startedAt = ago(HOUR);
+        interview.endedAt = ago(MINUTE);
+        const { status, body: { callId } } = await join('owner');
+        expect(status).toBe(200);
+        expect((await info('cand')).body.closed).toBe(true);
         expect((await join('cand')).status).toBe(403);
+        expect((await join('cand', COMPANY, callId)).status).toBe(403);
+        expect((await join('int')).status).toBe(200);
+        expect([...people]).toEqual(['owner host', 'int host']);
     });
 
     it('not long after the end, though someone still in the call can stay', async () => {
         const { callId } = (await join('cand')).body;
-        interview.startedAt = ago(HOUR);
+        interview.startedAt = calls[0].createdAt = ago(HOUR);
         interview.endedAt = ago(14 * MINUTE);
         expect((await join('cand')).status).toBe(200);
         interview.endedAt = ago(16 * MINUTE); // the interviewers may be talking about them now
@@ -544,7 +557,7 @@ describe('the list of recordings', () => {
             recordings: [{
                 id: 100, roomId: COMPANY, title: 'Backend round', startedAt: startedAt.toISOString(),
                 endedAt: new Date(startedAt.getTime() + 30 * MINUTE).toISOString(),
-                keptUntil: new Date(startedAt.getTime() + 30 * MINUTE + 14 * DAY).toISOString(), canManage: true, shared: false, audience: 'candidate'
+                keptUntil: new Date(startedAt.getTime() + 30 * MINUTE + 14 * DAY).toISOString(), canManage: true, shared: false, audience: 'candidate', key: 'a'
             }],
             processing: [], incomplete: false
         });
@@ -623,11 +636,10 @@ describe('the list of recordings', () => {
         recordings = [saved(1, 'a'), saved(2, 'a', { shared: true }), saved(3, 'b', { shared: true }), saved(4, 'c', { shared: true }), saved(5, 'b')];
         const seen = await list('cand');
         expect(seen.body).toEqual({ recordings: [expect.objectContaining({ id: 2, canManage: false })], processing: [], incomplete: false });
-        expect(seen.body.recordings[0]).not.toHaveProperty('shared');
+        for (const field of ['shared', 'audience', 'key']) expect(seen.body.recordings[0]).not.toHaveProperty(field);
         expect(seen.text).not.toContain('PRIVATE-');
         expect(stream.listRecordings).not.toHaveBeenCalled();
         expect((await list('cand', '/rooms/2/recordings')).body.recordings.map(r => r.id)).toEqual([2]);
-        expect((await list('guest', '/rooms/1/recordings')).body.recordings.map(r => r.id)).toEqual([3]);
         expect((await list('guest')).body.recordings).toEqual([]);
         expect((await list('owner')).body.recordings).toHaveLength(5);
         expect((await list('owner', '/rooms/1/recordings')).body.recordings.map(r => r.id).sort()).toEqual([3, 5]);
@@ -640,6 +652,55 @@ describe('the list of recordings', () => {
         recordings = [saved(1, 'a'), saved(2, 'b'), saved(3, 'c')];
         const titles = Object.fromEntries((await list('owner')).body.recordings.map(r => [r.id, r.title]));
         expect(titles).toEqual({ 1: 'LLD interview', 2: 'design chat', 3: 'Room 3' });
+    });
+});
+
+describe('a recording shared in an ordinary room', () => {
+    const KEY = '7d9f0c1e-52b1-4c39-9a55-0f7f0a6f4d21', OTHER_KEY = '1b0a7c52-9f0e-4c0b-8a0d-3f2f5f0b6c11';
+    const listed = async (who: string, query = '') => (await list(who, `/rooms/${SIMPLE}/recordings${query}`)).body.recordings.map(r => r.id);
+    const link = (who: string, id: number, query = '') => call(who, 'GET', `/recordings/${id}/link${query}`);
+    beforeEach(() => {
+        calls = [KEY, OTHER_KEY].map(id => ({ id, roomId: SIMPLE, openRoomId: null, recordingsStarted: 1, recordedAt: ago(HOUR) }));
+        recordings = [saved(1, KEY, { shared: true }), saved(2, OTHER_KEY, { shared: true }), saved(3, KEY)];
+        files = { [KEY]: [file('file-1', ago(HOUR)), file('file-3', ago(HOUR))], [OTHER_KEY]: [file('file-2', ago(HOUR))] };
+    });
+
+    it('opens for a guest with the key of its call, and only that one', async () => {
+        expect(await listed('guest', `?key=${KEY}`)).toEqual([1]);
+        expect((await link('guest', 1, `?key=${KEY}`)).body).toEqual({ url: 'https://stream.test/PRIVATE-link/file-1' });
+        for (const id of [2, 3]) expect((await link('guest', id, `?key=${KEY}`)).status).toBe(404);
+        expect((await list('guest', `/rooms/${SIMPLE}/recordings?key=${KEY}`)).text).not.toContain(KEY);
+        expect((await call('guest', 'PUT', `/recordings/1/share?key=${KEY}`, { shared: false })).status).toBe(403);
+    });
+
+    it.each(['', '?key=', '?key=x', `?key=${OTHER_KEY}`, `?key=${KEY}&key=${KEY}`])('looks missing to a guest with "%s"', async query => {
+        expect(await listed('guest', query)).not.toContain(1);
+        const missing = await link('guest', 99, query);
+        expect(missing.status).toBe(404);
+        expect(await link('guest', 1, query)).toEqual(missing);
+        expect(await call('guest', 'DELETE', `/recordings/1${query}`)).toEqual(missing);
+        expect(recordings).toHaveLength(3);
+    });
+
+    it('needs no key from the owner or a member, and a wrong one does no harm', async () => {
+        members.push({ roomId: SIMPLE, userId: 'member', role: 'CANDIDATE' });
+        for (const query of ['', '?key=x', `?key=${OTHER_KEY}`]) {
+            expect((await listed('owner', query)).sort()).toEqual([1, 2, 3]);
+            expect((await listed('member', query)).sort()).toEqual([1, 2]);
+            for (const who of ['owner', 'member']) expect((await link(who, 1, query)).status).toBe(200);
+        }
+    });
+
+    it('gives the key to the owner only, and never logs it', async () => {
+        members.push({ roomId: SIMPLE, userId: 'member', role: 'CANDIDATE' });
+        expect((await list('owner')).body.recordings.find(r => r.id === 1)!.key).toBe(KEY);
+        expect((await call('owner', 'PUT', '/recordings/1/share', { shared: true })).body.recording.key).toBe(KEY);
+        expect((await list('member')).text).not.toContain(KEY);
+        db.roomCall.findMany.mockRejectedValueOnce(new Error('db down'));
+        expect((await list('guest', `/rooms/${SIMPLE}/recordings?key=${KEY}`)).status).toBe(500);
+        expect(logged).toContain('db down');
+        expect(logged).not.toContain(KEY);
+        for (const [args] of db.roomCall.findMany.mock.calls) expect(JSON.stringify(args)).not.toContain(KEY);
     });
 });
 

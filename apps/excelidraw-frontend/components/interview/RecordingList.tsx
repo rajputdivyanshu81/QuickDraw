@@ -11,9 +11,9 @@ import { lengthLabel } from "@/lib/schedule";
 import { Switch } from "./AiSwitch";
 import { ErrorNote } from "./ErrorNote";
 
-function useRecordings(roomId?: string) {
+function useRecordings(roomId?: string, linkKey?: string) {
     const api = useInterviewsApi();
-    const loaded = useLoad(useCallback(() => api.recordings(roomId), [api, roomId]));
+    const loaded = useLoad(useCallback(() => api.recordings(roomId, linkKey), [api, roomId, linkKey]));
     useRefresh(loaded.reload, loaded.data?.processing.length ? 20_000 : null);
     return loaded;
 }
@@ -22,14 +22,17 @@ type Loaded = ReturnType<typeof useRecordings>;
 /** The server has no video service, so there is nothing to show and nothing to try again. */
 const isOff = (error: unknown) => error instanceof InterviewApiError && error.status === 501;
 
-/** The page with the recordings of one room. Anyone who may watch them can open it. */
-const roomPath = (roomId: number | string) => `/interviews/recordings?room=${roomId}`;
+/** The page with the recordings of one room. Someone who is not in the room sees only those of the call the key is for. */
+const roomPath = (roomId: number | string, key?: string) => `/interviews/recordings?room=${roomId}${key ? `&key=${encodeURIComponent(key)}` : ""}`;
 
 /** Everything this person may watch, or only one room when the address names it. */
 export function Recordings() {
-    const room = useSearchParams().get("room");
+    const params = useSearchParams();
+    const room = params.get("room");
     const roomId = room && /^\d{1,10}$/.test(room) ? room : undefined;
-    const recordings = useRecordings(roomId);
+    const linkKey = (roomId && params.get("key")) || undefined;
+    const path = roomId ? roomPath(roomId, linkKey) : "/interviews/recordings";
+    const recordings = useRecordings(roomId, linkKey);
     const { data, error, reload } = recordings;
     return (
         <>
@@ -37,7 +40,7 @@ export function Recordings() {
             <p className="iv-lead">Each one is kept for {RECORDING_DAYS} days. Download those you want to keep longer.</p>
             {roomId && <p><Link className="iv-link" href="/interviews/recordings">See all your recordings</Link></p>}
             {!data && error === null && <p role="status" className="iv-empty">Looking for recordings…</p>}
-            {error !== null && (isOff(error) ? <p className="iv-empty">{errorMessage(error)}</p> : <ErrorNote error={error} onRetry={reload} returnTo={roomId ? roomPath(roomId) : "/interviews/recordings"} />)}
+            {error !== null && (isOff(error) ? <p className="iv-empty">{errorMessage(error)}</p> : <ErrorNote error={error} onRetry={reload} returnTo={path} />)}
             {data && (
                 <>
                     <Incomplete recordings={recordings} />
@@ -49,7 +52,7 @@ export function Recordings() {
                     {byRoom(data).map(({ roomId, title }) => (
                         <section key={roomId} aria-labelledby={`iv-recordings-${roomId}`} className="iv-section">
                             <h2 id={`iv-recordings-${roomId}`}>{title}</h2>
-                            <RecordingList recordings={recordings} roomId={roomId} />
+                            <RecordingList recordings={recordings} roomId={roomId} linkKey={linkKey} returnTo={path} />
                         </section>
                     ))}
                 </>
@@ -74,7 +77,7 @@ export function RoomRecordings({ roomId, always }: {
             {error !== null && <ErrorNote error={error} onRetry={reload} returnTo={`/interviews/${roomId}`} />}
             {data && <Incomplete recordings={recordings} />}
             {data && count === 0 && !data.incomplete && <p className="iv-empty">Nothing recorded yet. You can record from the call in the room.</p>}
-            <RecordingList recordings={recordings} roomId={Number(roomId)} />
+            <RecordingList recordings={recordings} roomId={Number(roomId)} returnTo={`/interviews/${roomId}`} />
         </section>
     );
 }
@@ -94,7 +97,13 @@ function Incomplete({ recordings: { data, reload } }: { recordings: Loaded }) {
     );
 }
 
-function RecordingList({ recordings: { data, setData, reload }, roomId }: { recordings: Loaded; roomId: number }) {
+function RecordingList({ recordings: { data, setData, reload }, roomId, linkKey, returnTo }: {
+    recordings: Loaded;
+    roomId: number;
+    /** From the address, for someone who is not in the room */
+    linkKey?: string;
+    returnTo: string;
+}) {
     const change = (id: number, changed: Recording | null) => setData((current) => current && {
         ...current, recordings: current.recordings.flatMap((r) => (r.id !== id ? [r] : changed ? [changed] : [])),
     });
@@ -108,14 +117,14 @@ function RecordingList({ recordings: { data, setData, reload }, roomId }: { reco
                     <span><strong>{formatDate(p.startedAt)}</strong><small>Still being prepared. This takes a few minutes after the recording stops.</small></span>
                 </li>
             ))}
-            {ready.map((r) => <Item key={r.id} recording={r} onChange={(changed) => change(r.id, changed)} reload={reload} />)}
+            {ready.map((r) => <Item key={r.id} recording={r} onChange={(changed) => change(r.id, changed)} reload={reload} linkKey={linkKey} returnTo={returnTo} />)}
         </ul>
     );
 }
 
 /** Someone in an ordinary room is not a member of it, so their own list cannot show the recording. */
-function CopyLink({ roomId }: { roomId: number }) {
-    const url = new URL(roomPath(roomId), window.location.origin).href;
+function CopyLink({ recording }: { recording: Recording }) {
+    const url = new URL(roomPath(recording.roomId, recording.key), window.location.origin).href;
     const [state, setState] = useState<"copied" | "blocked" | null>(null);
     if (state === "blocked") return <input className="iv-input" readOnly autoFocus value={url} aria-label="Link to the shared recordings" onFocus={(e) => e.target.select()} />;
     return (
@@ -127,7 +136,9 @@ function CopyLink({ roomId }: { roomId: number }) {
 
 type Doing = "watch" | "download" | "share" | "delete";
 
-function Item({ recording, onChange, reload }: { recording: Recording; onChange: (changed: Recording | null) => void; reload: () => Promise<unknown> }) {
+function Item({ recording, onChange, reload, linkKey, returnTo }: {
+    recording: Recording; onChange: (changed: Recording | null) => void; reload: () => Promise<unknown>; linkKey?: string; returnTo: string;
+}) {
     const api = useInterviewsApi();
     const { id, startedAt, endedAt, keptUntil, canManage, shared = false, audience } = recording;
     const [doing, setDoing] = useState<Doing | null>(null);
@@ -137,6 +148,7 @@ function Item({ recording, onChange, reload }: { recording: Recording; onChange:
     /** A link to press, for when the browser did not let us open the file */
     const [file, setFile] = useState<string | null>(null);
     const when = formatDate(startedAt);
+    const getLink = async () => (await api.recordingLink(id, linkKey)).url;
 
     const run = async (what: Doing, work: () => Promise<void>) => {
         setDoing(what);
@@ -149,14 +161,14 @@ function Item({ recording, onChange, reload }: { recording: Recording; onChange:
             setDoing(null);
         }
     };
-    const watch = () => run("watch", async () => setVideo((await api.recordingLink(id)).url));
+    const watch = () => run("watch", async () => setVideo(await getLink()));
     const download = () => {
         // Opened before asking for the link. After it, the browser would block the tab.
         const tab = window.open("", "_blank");
         if (tab) tab.opener = null;
         void run("download", async () => {
             try {
-                const { url } = await api.recordingLink(id);
+                const url = await getLink();
                 if (tab && !tab.closed) tab.location.href = url;
                 else setFile(url);
             } catch (e) {
@@ -190,12 +202,12 @@ function Item({ recording, onChange, reload }: { recording: Recording; onChange:
                 <button type="button" className="qd-btn qd-btn-quiet qd-btn-small" disabled={doing !== null} aria-label={`Download the recording of ${when}`} onClick={download}>{doing === "download" ? "Opening…" : "Download"}</button>
             </div>
             {file && <p role="status" className="iv-hint">Your browser blocked the download. <a href={file} target="_blank" rel="noopener noreferrer" onClick={() => setFile(null)}>Open the file here.</a></p>}
-            {error !== null && <ErrorNote error={error} returnTo="/interviews/recordings" />}
-            {video && <Player url={video} label={`Recording of ${when}`} renew={async () => (await api.recordingLink(id)).url} />}
+            {error !== null && <ErrorNote error={error} returnTo={returnTo} />}
+            {video && <Player url={video} label={`Recording of ${when}`} renew={getLink} returnTo={returnTo} />}
             {canManage && (
                 <div className="iv-sharing">
                     <Switch label={audience === "room" ? "Share with the room" : "Share with the candidate"} description={audience === "room" ? "Everyone who is signed in and has the link can watch and download it." : "They find it under Recordings, and can watch and download it."} checked={shared} disabled={doing !== null} onChange={share} />
-                    {shared && <CopyLink roomId={recording.roomId} />}
+                    {shared && <CopyLink recording={recording} />}
                     {confirming
                         ? (
                             <span className="iv-row">
@@ -212,7 +224,7 @@ function Item({ recording, onChange, reload }: { recording: Recording; onChange:
 }
 
 /** The link stops working after a while. Then this asks for a new one and carries on from the same moment. */
-function Player({ url, label, renew }: { url: string; label: string; renew: () => Promise<string> }) {
+function Player({ url, label, renew, returnTo }: { url: string; label: string; renew: () => Promise<string>; returnTo: string }) {
     const [source, setSource] = useState({ url, from: 0, n: 0 });
     const [failed, setFailed] = useState<unknown>(null);
     /** Where it stopped last time. Failing there again means that a new link does not help. */
@@ -230,7 +242,7 @@ function Player({ url, label, renew }: { url: string; label: string; renew: () =
     };
 
     if (failed !== null) {
-        return <ErrorNote error={failed} onRetry={() => { setFailed(null); void renewAt(stoppedAt.current ?? 0); }} returnTo="/interviews/recordings" />;
+        return <ErrorNote error={failed} onRetry={() => { setFailed(null); void renewAt(stoppedAt.current ?? 0); }} returnTo={returnTo} />;
     }
     return (
         <video

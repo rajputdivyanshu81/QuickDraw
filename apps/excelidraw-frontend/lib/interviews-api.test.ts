@@ -42,6 +42,18 @@ describe("requests", () => {
         expect(init.body).toBe(JSON.stringify({ token }));
     });
 
+    it("adds the key of a shared recording only when there is one", async () => {
+        const { api, send } = setup(...Array.from({ length: 5 }, () => reply(200)));
+        await api.recordings();
+        await api.recordings(7);
+        await api.recordings(7, "a&b");
+        await api.recordingLink(3);
+        await api.recordingLink(3, "a&b");
+        expect(send.mock.calls.map(([url]) => url.replace("http://api", ""))).toEqual([
+            "/recordings", "/rooms/7/recordings", "/rooms/7/recordings?key=a%26b", "/recordings/3/link", "/recordings/3/link?key=a%26b",
+        ]);
+    });
+
     it("cuts long work to what the AI review accepts", async () => {
         const { api, send } = setup(reply(201));
         const ai = { provider: "groq", apiKey: "gsk_my-own-key", model: "m" } as const;

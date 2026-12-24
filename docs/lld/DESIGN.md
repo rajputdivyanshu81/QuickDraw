@@ -4,7 +4,7 @@
 The landing page already promises LLD: class diagrams, problems, an AI interviewer and code beside the diagram. None of it exists. Today an LLD problem opens a normal room with no brief, and the AI interviewer asks HLD questions. This plan designs the real feature.
 
 **Decisions**
-- Code is written, not run. Leave room for a Run button later.
+- Running code came later, on the DSA screen: [ADR 021](../decisions/021-running-code.md).
 - Java, Python, C++ and TypeScript.
 - Solo practice and live company interviews ship in the same release.
 - Class box and connector tools, not text-to-diagram.

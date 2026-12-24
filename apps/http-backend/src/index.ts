@@ -15,6 +15,7 @@ import { createCallsRouter } from './calls.js';
 import { createQuestionsRouter } from './questions.js';
 import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
+import { createRunCodeRouter } from './run-code.js';
 
 dotenv.config();
 
@@ -199,6 +200,7 @@ app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer 
 
 app.use(createCallsRouter());
 app.use(createAiRouter());
+app.use(createRunCodeRouter());
 
 app.post("/generate-ppt", async (req: Request, res: Response) => {
     try {

@@ -59,8 +59,8 @@ const CLERK_LOOK = {
 };
 
 export const metadata: Metadata = {
-  title: "QuickDraw: a shared whiteboard, ready for system design interviews",
-  description: "Sketch anything together on a free shared whiteboard with video calls, chat and notes. Practise HLD and LLD, or interview candidates live.",
+  title: "QuickDraw: Draw anything. Defend everything.",
+  description: "Sketch anything together on a free shared whiteboard with video calls, chat and notes. Practise HLD, LLD and DSA, run your code, or interview candidates live.",
 };
 
 export default function RootLayout({

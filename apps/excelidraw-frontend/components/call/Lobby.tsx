@@ -13,6 +13,8 @@ export interface LobbyProps {
     title: string;
     startsAt: string | null;
     minutes: number | null;
+    /** The room is not private, so its owner cannot decide who joins. */
+    openToAll: boolean;
     /** Only for the hosts of a company interview. The name is undefined until it is known, and null when nobody joined. */
     candidate?: { name: string | null | undefined; inviteHref: string };
     myName: string;
@@ -68,7 +70,7 @@ const PREVIEW_TEXT: Record<DeviceProblem, string> = {
     blocked: "Your camera is blocked", missing: "No camera found", busy: "Your camera is in use", failed: "Your camera did not start",
 };
 
-function LobbyBody({ heading, page, startsAt, minutes, candidate, myName, people, gate, opensAt, joining, error, onJoin, onWithoutVideo }: LobbyProps & { heading: ReactNode }) {
+function LobbyBody({ heading, page, startsAt, minutes, openToAll, candidate, myName, people, gate, opensAt, joining, error, onJoin, onWithoutVideo }: LobbyProps & { heading: ReactNode }) {
     const early = gate === "early";
     const usable = gate === "open" || early;
     const { camera, mic, speaker, forCall } = usePreview(usable && !joining);
@@ -148,6 +150,7 @@ function LobbyBody({ heading, page, startsAt, minutes, candidate, myName, people
                         <button type="button" disabled={joining} onClick={() => join.current()} className="rm-btn rm-btn-main !h-12 !px-6 !text-base">{joining ? "Joining..." : page ? "Join the room" : "Join the call"}</button>
                     </div>
                 )}
+                {usable && openToAll && <p className="call-note">Anyone who is signed in and has the link or the number of this room can join.</p>}
                 {usable && <p className="call-note">This call may be recorded. You will see a mark when it is.</p>}
                 {onWithoutVideo && (
                     <p className="border-t border-rule pt-5">

@@ -28,15 +28,22 @@ Every ordinary room has these four screens. Each person picks their own, while t
 | --- | --- |
 | HLD | 45 high-level design problems with requirements and scale numbers |
 | LLD | 33 low-level design problems, UML class boxes and a shared code editor |
-| DSA | 12 coding problems with examples. Code is not run |
+| DSA | 12 coding problems with examples and tests, and buttons to run your code |
 
 The code editor supports Java, Python, C++ and TypeScript, and can write class outlines from a class diagram.
+
+### Run your code
+On the DSA screen, press **Run** to run the open file with some input, or **Run tests** to check it against the chosen problem.
+
+- It works for Java, Python, C++ and TypeScript. Only the open file runs, and only you see the result.
+- The tests check that the answers are right, not how fast the code is.
+- Python and TypeScript run in your own browser. Java and C++ code, with its input, is sent to [Wandbox](https://wandbox.org), an outside service. Nobody promises that it is always up.
 
 ### Interview someone
 ![Interviews planned for the week](docs/images/interviews.png)
 
 - Start at once or book a date and time, then send an invite link.
-- The candidate sees the problem only after you press Start. Their work locks when you finish.
+- The candidate sees the problem only after you press **Start interview**. Their work locks when you finish.
 - Private notes, an interviewer guide for every built-in LLD problem, new requirements to reveal, a scorecard and a printable report. None of the private parts are sent to the candidate.
 - Use a built-in problem or write your own.
 - Talk in QuickDraw, or share your screen on Meet or Zoom.
@@ -47,7 +54,7 @@ The code editor supports Java, Python, C++ and TypeScript, and can write class o
 - Recordings hold faces, voices and shared screens, and are kept for 14 days. Download the ones you want to keep.
 
 ### Practise alone
-Pick a problem, set a timer and ask for small hints when you are stuck. At the end you score yourself. LLD problems also come with a model answer.
+Pick a problem and set a timer. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer.
 
 ### Use AI, if you want it
 An assistant for the board, written feedback and a voice interviewer. They need your own Claude, OpenAI, Grok or Groq key, which you add in AI settings. The key is saved in your browser and not in our database.
@@ -93,8 +100,16 @@ Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead
 | Video calls and recording | `STREAM_API_KEY`, `STREAM_API_SECRET` from [Stream](https://getstream.io) | `apps/http-backend/.env` |
 | AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io) | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
 | AI voice interviewer | `DEEPGRAM_API_KEY` from [Deepgram](https://deepgram.com) | `apps/ai-interviewer-agent/.env` |
+| Running Java and C++ | `CODE_RUNNER_URL`. Leave it empty to use Wandbox. `off` turns Java and C++ off | `apps/http-backend/.env` |
 
 Everything else works without them.
+
+The AI voice interviewer is an app of its own. Copy its settings, fill them in, and start it in a second terminal:
+
+```bash
+cp apps/ai-interviewer-agent/.env.example apps/ai-interviewer-agent/.env
+pnpm --filter ai-interviewer-agent dev
+```
 
 ## How it is built
 
@@ -119,6 +134,8 @@ pnpm lint
 ```
 
 When you deploy, run the database migrations first, then the two backends, then the site. [render.yaml](render.yaml) describes the backends on Render.
+
+If your database is from before the interview release, first follow [Deploy order](docs/decisions/009-lld-foundation.md#deploy-order). It has one extra step, and without it the migration fails.
 
 ## Contributing
 

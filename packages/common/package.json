@@ -6,7 +6,8 @@
     "./interview": "./src/interview.ts",
     "./code": "./src/code.ts",
     "./ai": "./src/ai.ts",
-    "./call": "./src/call.ts"
+    "./call": "./src/call.ts",
+    "./run": "./src/run.ts"
   },
   "main": "index.js",
   "scripts": {
