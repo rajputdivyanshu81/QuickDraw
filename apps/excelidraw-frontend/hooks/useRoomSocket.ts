@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { WS_URL } from "@/config";
 import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
+import { ASLEEP_AFTER_MS, wakeBackends } from "@/lib/wake-backends";
 
 /** The live connection to a room. `error` is set when the server does not let this person in. */
 export function useRoomSocket(roomId: string) {
@@ -15,6 +16,8 @@ export function useRoomSocket(roomId: string) {
     const [status, setStatus] = useState<RoomSocketStatus>("connecting");
     const [token, setToken] = useState<string | null>(null);
     const [everLive, setEverLive] = useState(false);
+    /** Why the first connection takes long. null: it does not, or the server did answer. */
+    const [server, setServer] = useState<"waking" | "unreachable" | null>(null);
 
     useEffect(() => {
         if (!isLoaded || !isSignedIn) return;
@@ -46,10 +49,22 @@ export function useRoomSocket(roomId: string) {
                         : "This room is private. Ask the owner for an invite.");
         });
         setSocket(room);
-        return () => room.close();
+
+        // Beside the connection, not before it, so nobody waits for this
+        const slow = setTimeout(() => { if (navigator.onLine) setServer("waking"); }, ASLEEP_AFTER_MS);
+        void wakeBackends().ws.then((awake) => {
+            clearTimeout(slow);
+            if (room.status === "closed") return;
+            setServer(awake ? null : "unreachable");
+            if (awake) room.retryNow();
+        });
+        return () => {
+            clearTimeout(slow);
+            room.close();
+        };
     }, [roomId, isLoaded, isSignedIn, getToken]);
 
-    return { error, finished, socket, status, token, everLive };
+    return { error, finished, socket, status, token, everLive, server };
 }
 
 const SETTLE_MS = 2000;

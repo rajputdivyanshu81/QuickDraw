@@ -28,6 +28,11 @@ app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cors());
 
+// Open to everyone: the site and the daytime bot call it to wake the server. No database, no details.
+app.get("/health", (_req: Request, res: Response) => {
+    res.json({ status: "ok" });
+});
+
 console.log("HTTP Backend starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
 console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);

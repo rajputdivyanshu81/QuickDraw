@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { HTTP_BACKEND } from "@/config";
 import { createInterviewsApi, InterviewApiError, type Interview, type InterviewDetails, type LiveInterview } from "@/lib/interviews-api";
+import { ASLEEP_AFTER_MS, wakeBackends } from "@/lib/wake-backends";
 
 /** The same client for the life of the component, whatever Clerk re-renders. */
 export function useInterviewsApi() {
@@ -168,6 +169,11 @@ export function useInterviewStatus(roomId: string) {
             if (!stopped && newest.current <= first + 1) setDetails((current) => ({ reviews: [], ...current, interview }));
         }, () => { /* the full request below reports it */ });
         void poll();
+        // The first request may have given up while the server was starting
+        const asked = Date.now();
+        void wakeBackends().http.then((awake) => {
+            if (awake && !stopped && Date.now() - asked > ASLEEP_AFTER_MS) void refresh();
+        });
         return () => {
             stopped = true;
             newest.current++;

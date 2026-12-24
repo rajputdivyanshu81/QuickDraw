@@ -125,7 +125,8 @@ export class RoomSocket extends EventTarget {
         this.retryTimer = setTimeout(this.connect, Math.min(1000 * 2 ** this.attempts++, MAX_DELAY_MS));
     }
 
-    private retryNow = () => {
+    /** Skips the wait before the next attempt. Does nothing while connected or connecting. */
+    retryNow = () => {
         if (this.status !== "reconnecting" || this.ws) return;
         clearTimeout(this.retryTimer);
         void this.connect();

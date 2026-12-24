@@ -55,6 +55,20 @@ it("reconnects with a new token and sends offline edits once, in order", async (
     expect(types(latest())).toEqual(["join_room"]);
 });
 
+it("retryNow skips the wait, but never makes a second connection", async () => {
+    room.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeWs.all).toHaveLength(1); // still connecting
+    latest().close();
+    room.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeWs.all).toHaveLength(2);
+    latest().open();
+    room.retryNow();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(FakeWs.all).toHaveLength(2);
+});
+
 it("slows down when the server keeps closing the connection", async () => {
     for (let i = 0; i < 4; i++) { latest().open(); latest().close(); await vi.advanceTimersByTimeAsync(1000 * 2 ** i); }
     expect(FakeWs.all).toHaveLength(5);

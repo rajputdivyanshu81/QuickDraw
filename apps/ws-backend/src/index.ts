@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
@@ -8,7 +9,16 @@ import { verifyToken } from '@clerk/backend';
 import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
-export const wss = new WebSocketServer({ port });
+// Plain HTTP is only for /health: the site and the daytime bot call it to wake the server. No database, no details.
+const server = createServer((req, res) => {
+  if (req.url?.split('?')[0] !== '/health' || (req.method !== 'GET' && req.method !== 'HEAD')) {
+    res.writeHead(426, { 'Content-Type': 'text/plain' }).end('Upgrade Required');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end('{"status":"ok"}');
+});
+export const wss = new WebSocketServer({ server });
+server.listen(port);
 
 console.log("WebSocket Server starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
@@ -40,7 +50,7 @@ const heartbeat = setInterval(() => {
   }
 }, HEARTBEAT_MS);
 heartbeat.unref();
-wss.on('close', () => clearInterval(heartbeat));
+wss.on('close', () => { clearInterval(heartbeat); server.close(); });
 
 /** `finished`: a candidate after the interview. Their access to the scorecard and recordings stays. */
 type Entry = RoomAccess | { status: 'finished' };
@@ -60,6 +70,7 @@ let stopping: Promise<void> | undefined;
 /** Disconnects everyone and saves code that is still only in memory. */
 export function shutdown(): Promise<void> {
   stopping ??= (async () => {
+    server.close();
     wss.close();
     for (const client of wss.clients) client.close(1001);
     await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);

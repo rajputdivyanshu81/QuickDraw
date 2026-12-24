@@ -477,6 +477,19 @@ it('refuses shapes that could not be erased or loaded, and keeps unknown shape f
     expect(JSON.parse(db.chat.update.mock.calls[0]![0].data.message)).toEqual({ shape });
 });
 
+it('health answers anyone without the database, and nothing else is served over HTTP', async () => {
+    const base = `http://localhost:${process.env.PORT}`;
+    const res = await fetch(`${base}/health?from=bot`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await res.json()).toEqual({ status: 'ok' });
+    expect((await fetch(`${base}/health`, { method: 'HEAD' })).status).toBe(200);
+    expect((await fetch(`${base}/health`, { method: 'POST' })).status).toBe(426);
+    expect((await fetch(`${base}/`)).status).toBe(426);
+    expect(db.user.upsert).not.toHaveBeenCalled();
+    expect(db.room.findUnique).not.toHaveBeenCalled();
+});
+
 it('survives a malformed frame from someone who is not logged in', async () => {
     const bad = await connect('');
     (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));

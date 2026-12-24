@@ -108,6 +108,14 @@ it('voice by room name and by id lands in the same call', async () => {
     expect((await voice('u')).body.roomName).toBe('interview-u');
 });
 
+it('health answers anyone, from any site, without the database', async () => {
+    const res = await fetch(base + '/health', { headers: { Origin: 'https://example.com' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await res.json()).toEqual({ status: 'ok' });
+    expect(db.room.findUnique).not.toHaveBeenCalled();
+});
+
 it('missing rooms', async () => {
     expect((await call('u', '/chats/not-yet')).body).toEqual({ messages: [] });
     expect((await call('u', '/document/999')).status).toBe(404);

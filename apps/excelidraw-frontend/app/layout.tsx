@@ -4,6 +4,7 @@ import "./globals.css";
 import { ClerkProvider } from '@clerk/nextjs'
 import { ThemeProvider } from 'next-themes';
 import { PageAnalytics } from '@/components/PageAnalytics';
+import { WakeBackends } from '@/components/WakeBackends';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -77,6 +78,7 @@ export default function RootLayout({
           <ThemeProvider attribute="data-theme" defaultTheme="dark" enableSystem={false} enableColorScheme={false}>
             {children}
           </ThemeProvider>
+          <WakeBackends />
           <PageAnalytics />
         </body>
       </html>

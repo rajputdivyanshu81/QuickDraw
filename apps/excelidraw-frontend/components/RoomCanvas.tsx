@@ -19,7 +19,7 @@ function Message({ children, busy = false }: { children: ReactNode; busy?: boole
 }
 
 export function RoomCanvas({ roomId }: { roomId: string }) {
-    const { error, finished, socket, status, token, everLive } = useRoomSocket(roomId);
+    const { error, finished, socket, status, token, everLive, server } = useRoomSocket(roomId);
     // Asked for here, so it loads while the drawing server connects
     const interviewStatus = useInterviewStatus(roomId);
     const api = useInterviewsApi();
@@ -35,7 +35,9 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
         );
     }
     if (!socket || !token || !everLive) {
-        return <Message busy><p role="status">{status === "reconnecting" ? "Can't reach the drawing server. Still trying..." : "Opening the room..."}</p></Message>;
+        return <Message busy><p role="status" className="max-w-md">{server === "waking"
+            ? "The server was asleep and is waking up. This can take a minute."
+            : server === "unreachable" || status === "reconnecting" ? "Can't reach the drawing server. Still trying..." : "Opening the room..."}</p></Message>;
     }
     // RoomSocket has everything the board, chat and call use from a WebSocket
     const live = socket as unknown as WebSocket;
