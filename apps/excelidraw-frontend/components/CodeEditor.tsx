@@ -143,6 +143,8 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
     /** Raised to throw away this tab's copy and fetch the server's. */
     const [generation, setGeneration] = useState(0);
 
+    // Only where the room belongs to one person, so nobody finds old edits of theirs in shared code
+    const keepsUnsent = !!run?.isPractice;
     const userNameRef = useRef(userName);
     useEffect(() => {
         userNameRef.current = userName;
@@ -153,7 +155,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         let mounted = true;
         const next = new CodeSync(roomId, userNameRef.current, () => {
             if (mounted) setStatus(next.status);
-        });
+        }, keepsUnsent);
         const root = next.doc.getMap("files");
         const refresh = () => setFiles(listFiles(next.doc));
         const onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
@@ -161,19 +163,19 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
             if (events.some(event => !(event.target instanceof Y.Text))) refresh();
         };
         root.observeDeep(onChange);
-        const flush = () => next.flush();
-        window.addEventListener("pagehide", flush);
+        const leave = () => next.leave();
+        window.addEventListener("pagehide", leave);
         setStatus(next.status);
         refresh();
         setSync(next);
         return () => {
             mounted = false;
-            window.removeEventListener("pagehide", flush);
+            window.removeEventListener("pagehide", leave);
             root.unobserveDeep(onChange);
             next.destroy();
             setSync(null);
         };
-    }, [roomId, generation]);
+    }, [roomId, generation, keepsUnsent]);
 
     useEffect(() => {
         if (!sync || !socket) return;
@@ -497,7 +499,9 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
 
             {loaded && status === "offline" && (
                 <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">
-                    You are offline. New edits are only in this tab until the connection is back.
+                    {keepsUnsent
+                        ? "You are offline. New edits are kept in this browser until the connection is back."
+                        : "You are offline. New edits are only in this tab until the connection is back."}
                 </p>
             )}
             {stopped && (

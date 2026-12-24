@@ -30,6 +30,7 @@ vi.mock("@/lib/code-sync", () => ({
         attach() { }
         detach() { }
         flush() { }
+        leave() { }
         destroy() { this.awareness.destroy(); }
     }
 }));

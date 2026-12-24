@@ -22,6 +22,17 @@ function toBase64(bytes: Uint8Array): string {
 }
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), char => char.charCodeAt(0));
 
+const keptKey = (roomId: string) => `quickdraw:unsent-code:${roomId}`;
+/** Edits of this browser that may not be on the server, or null. */
+function readKept(roomId: string): Uint8Array | null {
+    try {
+        const kept = localStorage.getItem(keptKey(roomId));
+        return kept ? fromBase64(kept) : null;
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Keeps a room's code in step with the server over the room's existing WebSocket.
  * It belongs to the room, not to the socket: attach a new socket after a
@@ -34,6 +45,10 @@ export class CodeSync {
     /** True once the server's files have arrived at least once. */
     loaded = false;
 
+    /** What the server had at the last sync. */
+    private confirmed?: Uint8Array;
+    /** Something was changed here, so there may be edits that did not arrive. */
+    private edited = false;
     private socket: WebSocket | null = null;
     private pending: Uint8Array[] = [];
     private updateTimer?: ReturnType<typeof setTimeout>;
@@ -43,11 +58,17 @@ export class CodeSync {
     constructor(
         private readonly roomId: string,
         userName: string,
-        private readonly onStatus: () => void = () => {}
+        private readonly onStatus: () => void = () => {},
+        /**
+         * Keeps edits that could not be sent in this browser, for the next time the room is opened. For rooms of one
+         * person. Yjs joins them with newer code, so they never replace it, and the same edit twice counts once.
+         */
+        private readonly keepsUnsent = false
     ) {
         this.setUserName(userName);
         this.doc.on('update', (update: Uint8Array, origin: unknown) => {
             if (origin === this) return;
+            this.edited = true;
             this.pending.push(update);
             this.updateTimer ??= setTimeout(this.flush, UPDATE_BATCH_MS);
         });
@@ -94,7 +115,26 @@ export class CodeSync {
             this.send({ type: 'code_update', update: toBase64(Y.mergeUpdates(this.pending)) });
         }
         this.pending = [];
+        if (this.status !== 'live') this.keep();
     };
+
+    /** The page goes away. A connection can be dead long before the browser says so. */
+    leave() {
+        this.flush();
+        this.keep();
+    }
+
+    private keep() {
+        if (!this.keepsUnsent || !this.edited || !this.confirmed || this.stopped) return;
+        const unsent = Y.encodeStateAsUpdate(this.doc, this.confirmed);
+        try {
+            // Another window may have kept its own edits
+            const kept = readKept(this.roomId);
+            localStorage.setItem(keptKey(this.roomId), toBase64(kept ? Y.mergeUpdates([kept, unsent]) : unsent));
+        } catch (error) {
+            console.error('Could not keep the unsent code:', error);
+        }
+    }
 
     destroy() {
         this.flush();
@@ -149,6 +189,8 @@ export class CodeSync {
         // Otherwise cursors that have not moved are ignored as old news after a reconnect
         for (const id of [...this.awareness.meta.keys()]) if (id !== this.awareness.clientID) this.awareness.meta.delete(id);
         this.setStatus('offline');
+        // Also what was sent just before, because it may not have arrived
+        this.keep();
     };
 
     private handleMessage = (event: MessageEvent) => {
@@ -159,12 +201,19 @@ export class CodeSync {
             switch (message.type) {
                 case 'code_sync': {
                     Y.applyUpdate(this.doc, fromBase64(message.update), this);
+                    this.confirmed = fromBase64(message.stateVector);
+                    const kept = this.keepsUnsent ? readKept(this.roomId) : null;
+                    if (kept) {
+                        this.edited = true;
+                        try { Y.applyUpdate(this.doc, kept, this); } catch (error) { console.error('Could not read the unsent code:', error); }
+                    }
                     for (const update of message.awareness) applyAwarenessUpdate(this.awareness, fromBase64(update), this);
                     clearTimeout(this.retryTimer);
                     // Everything typed so far that the server lacks, including edits still waiting in `pending`
                     this.pending = [];
                     const missing = Y.encodeStateAsUpdate(this.doc, fromBase64(message.stateVector));
                     if (missing.length > 2) this.send({ type: 'code_update', update: toBase64(missing) });
+                    if (kept) localStorage.removeItem(keptKey(this.roomId));
                     this.loaded = true;
                     this.setStatus('live');
                     // Others were told we left, so they ignore our state unless its clock moves on

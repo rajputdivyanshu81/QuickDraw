@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness';
@@ -45,6 +46,7 @@ const text = (doc: Y.Doc) => doc.getText('t');
 
 beforeEach(() => {
     vi.useFakeTimers();
+    localStorage.clear();
     server = new Y.Doc();
     text(server).insert(0, 'start');
     sync = new CodeSync('1', 'Tester');
@@ -158,4 +160,88 @@ it('sends what is waiting and says goodbye when closed', () => {
     vi.advanceTimersByTime(60000);
     expect(socket.sent).toHaveLength(count);
     sync = new CodeSync('1', 'Tester'); // for afterEach
+});
+
+const KEPT = 'quickdraw:unsent-code:1';
+/** Opens the room as a practice page does. */
+function practise() {
+    sync.destroy();
+    sync = new CodeSync('1', 'Tester', undefined, true);
+    return connect();
+}
+
+it('practice keeps edits made offline when the page is left, and joins them with newer code', () => {
+    practise().close();
+    text(sync.doc).insert(5, ' offline');
+    vi.advanceTimersByTime(100);
+    expect(localStorage.getItem(KEPT)).not.toBeNull();
+    // Typed just before leaving, so not even waiting to be sent
+    text(sync.doc).delete(0, 5);
+    text(sync.doc).insert(0, 'my');
+    sync.destroy();
+    expect(text(server).toString()).toBe('start');
+    text(server).insert(0, 'newer ');
+
+    sync = new CodeSync('1', 'Tester', undefined, true);
+    connect();
+    expect(text(sync.doc).toString()).toBe('newer my offline');
+    expect(text(server).toString()).toBe('newer my offline');
+    expect(localStorage.getItem(KEPT)).toBeNull();
+    // Old edits that come back once more change nothing
+    sync.destroy();
+    practise();
+    expect(text(server).toString()).toBe('newer my offline');
+});
+
+it('practice keeps what was sent into a connection that was already dead', () => {
+    const socket = practise();
+    socket.send = () => { };
+    text(sync.doc).insert(0, 'lost ');
+    vi.advanceTimersByTime(100);
+    expect(localStorage.length).toBe(0);
+    sync.leave();
+    expect(localStorage.length).toBe(1);
+    practise();
+    expect(text(server).toString()).toBe('lost start');
+});
+
+it('two windows that are offline keep the edits of both', () => {
+    practise().close();
+    const other = new CodeSync('1', 'Other window', undefined, true);
+    const socket = new FakeSocket(server);
+    other.attach(socket as unknown as WebSocket);
+    socket.close();
+    text(sync.doc).insert(0, 'one ');
+    text(other.doc).insert(5, ' two');
+    sync.destroy();
+    other.destroy();
+    practise();
+    expect(text(server).toString()).toBe('one start two');
+});
+
+it('keeps nothing without an edit, in a shared room, or after the server refused the code', () => {
+    practise().close();
+    sync.destroy();
+    expect(localStorage.length).toBe(0);
+
+    sync = new CodeSync('1', 'Tester');
+    connect().close();
+    text(sync.doc).insert(0, 'shared ');
+    sync.destroy();
+    expect(localStorage.length).toBe(0);
+
+    const socket = practise();
+    text(sync.doc).insert(0, 'too long ');
+    socket.reply({ type: 'code_error', reason: 'too_large' });
+    socket.close();
+    sync.destroy();
+    expect(localStorage.length).toBe(0);
+});
+
+it('unreadable kept edits do not stop the room from opening', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => { });
+    localStorage.setItem(KEPT, 'AAAA/');
+    practise();
+    expect([sync.status, text(sync.doc).toString()]).toEqual(['live', 'start']);
+    errors.mockRestore();
 });
