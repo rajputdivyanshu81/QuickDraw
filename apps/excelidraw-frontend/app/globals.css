@@ -2,23 +2,64 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * Colours for every page. The theme is on <html>. Call view also sets it on the room,
+ * because a shared screen is always light. landing.css changes some of these.
+ */
+:root, .qd [data-grade="theme"] {
+  color-scheme: dark;
+  --board: #0e2a2f;
+  --board-raised: #1a3f46;
+  --card: #14343a;
+  --field: #0a2125;
+  --line: #5e807f;
+  --rule: #2b525a;
+  --paper: #e6ede4;
+  --muted: #9db5b1;
+  --vermilion: #f0492e;
+  --on-accent: #08191c;
+  --marigold: #f2b134;
+  --warn: #ff8368;
+  --ink-teal: #8fd0cb;
+  --ink-red: #ff6a4d;
+  --slab: #061315;
+  --code-string: #7fc8a0;
+  --code-type: #8fc7e8;
+  --code-line: #14343a;
+  --code-selected: #2f6068;
+}
+[data-theme="light"], [data-theme="light"] .qd [data-grade="theme"] {
+  color-scheme: light;
+  --board: #e6ede4;
+  --board-raised: #d6e0d6;
+  --card: #f1f5ef;
+  --field: #ffffff;
+  --line: #6c8683;
+  --rule: #b7c7bc;
+  --paper: #0e2a2f;
+  --muted: #45605f;
+  --marigold: #7a5200;
+  --warn: #ad2a13;
+  --ink-teal: #0b6469;
+  --ink-red: #c4290f;
+  --slab: #9fb2a8;
+  --code-string: #1f6644;
+  --code-type: #1d5a7a;
+  --code-line: #dbe4da;
+  --code-selected: #bdd3c8;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  body {
+    background: var(--board);
+    color: var(--paper);
+    font-family: var(--font-archivo), system-ui, sans-serif;
   }
+  :focus-visible { outline: 2px solid var(--marigold); outline-offset: 2px; }
+  :is(input, textarea)::placeholder { color: var(--muted); }
 }
 
-body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
-}
+[data-theme="light"] .theme-dark-icon, html:not([data-theme="light"]) .theme-light-icon { display: none; }
 
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
@@ -29,3 +70,149 @@ body {
     scrollbar-width: none;
   }
 }
+
+/* The pieces every bar and panel in a room is made of */
+@layer components {
+  .rm-title { font-size: 17px; font-weight: 680; font-stretch: 112%; letter-spacing: -.01em; }
+
+  .rm-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-shrink: 0;
+    height: 36px; padding: 0 12px; border: 1px solid var(--line);
+    font-size: 14px; font-weight: 600; white-space: nowrap; transition: background-color .12s, color .12s;
+  }
+  .rm-btn-main { border-color: var(--vermilion); background: var(--vermilion); color: var(--on-accent); }
+  .rm-btn:disabled, .rm-icon:disabled { cursor: not-allowed; opacity: .45; }
+
+  .rm-icon {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex-shrink: 0;
+    min-width: 36px; height: 36px; font-size: 14px; font-weight: 600; white-space: nowrap; transition: background-color .12s, color .12s;
+  }
+  .rm-icon > svg, .rm-btn > svg { width: 18px; height: 18px; flex-shrink: 0; }
+
+  .rm-tab { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; height: 32px; padding: 0 12px; font-size: 14px; font-weight: 600; white-space: nowrap; color: var(--muted); }
+
+  .rm-field {
+    min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 0;
+    background: var(--board-raised); color: var(--paper); font-size: 14px;
+  }
+  .rm-field:disabled { opacity: .5; }
+
+  .rm-float { border: 1px solid var(--line); background: var(--board); color: var(--paper); box-shadow: 5px 5px 0 var(--slab); }
+  .rm-menu { display: grid; padding: 4px; }
+  .rm-menu button { display: flex; align-items: center; gap: 10px; padding: 9px 12px; font-size: 14px; font-weight: 500; text-align: left; white-space: nowrap; }
+  .rm-sep { flex-shrink: 0; align-self: stretch; width: 1px; margin: 12px 6px; background: var(--rule); }
+  .rm-link { font-weight: 600; text-decoration: underline; text-decoration-color: var(--vermilion); text-underline-offset: 4px; }
+
+  /* A strip of buttons above the board or the notes */
+  .rm-bar {
+    display: flex; align-items: center; gap: 2px; flex-shrink: 0; height: 49px; padding: 0 8px;
+    border-bottom: 1px solid var(--line); background: var(--board); overflow-x: auto; scrollbar-width: none;
+  }
+
+  /* At the left edge of the room, or along the top on a phone */
+  .rm-rail {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; flex-shrink: 0; width: 65px; padding: 6px 0;
+    border-right: 1px solid var(--line); background: var(--board); overflow-y: auto; scrollbar-width: none;
+  }
+  .rm-rail hr { flex-shrink: 0; width: 36px; margin: 4px 0; border: 0; border-top: 1px solid var(--rule); }
+  .rm-rail-item {
+    position: relative; display: grid; justify-items: center; align-content: center; gap: 4px; flex-shrink: 0;
+    width: 56px; height: 47px; font-size: 11px; font-weight: 600; line-height: 1; color: var(--muted); transition: background-color .12s, color .12s;
+  }
+  .rm-rail-item > svg { width: 20px; height: 20px; }
+  .rm-badge {
+    position: absolute; top: 3px; right: 8px; min-width: 17px; height: 17px; padding: 0 4px; background: var(--marigold); color: var(--board);
+    font-size: 11px; font-weight: 700; line-height: 17px; text-align: center;
+  }
+
+  /* Tools, two to a row beside the board, or in one line under it on a phone */
+  .rm-tools {
+    display: flex; flex-direction: column; flex-shrink: 0; width: 87px; padding: 7px;
+    border-right: 1px solid var(--line); background: var(--board); overflow-y: auto; scrollbar-width: none;
+  }
+  .rm-tools > div { display: grid; grid-template-columns: 36px 36px; flex-shrink: 0; }
+  .rm-tools > div + div { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  .rm-ink { display: grid; place-items: center; height: 34px; }
+  .rm-ink > span { width: 20px; height: 20px; }
+
+  /* Docked at the right edge. In a narrow room it lies over the board. */
+  .rm-panel {
+    display: flex; flex-direction: column; flex-shrink: 0; width: 344px; min-height: 0;
+    border-left: 1px solid var(--line); background: var(--board); color: var(--paper);
+  }
+  .rm-panel[hidden] { display: none; }
+  .rm-panel-head { display: flex; align-items: center; gap: 8px; flex-shrink: 0; height: 49px; padding: 0 6px 0 16px; border-bottom: 1px solid var(--line); }
+  .rm-panel-head > :last-child { margin-left: auto; }
+  .rm-said { max-width: 88%; padding: 9px 12px; background: var(--board-raised); font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .rm-said-mine { margin-left: auto; background: var(--paper); color: var(--board); }
+
+  @media (hover: hover) {
+    :is(.rm-btn, .rm-icon, .rm-rail-item):where(:hover:not(:disabled)), .rm-tab:where(button:hover), .rm-menu button:hover { background: var(--board-raised); }
+    :is(.rm-tab, .rm-rail-item):where(button:hover, a:hover) { color: var(--paper); }
+    .rm-btn-main:where(:hover:not(:disabled)) { border-color: var(--paper); background: var(--paper); color: var(--board); }
+    .rm-ink:hover > span { outline: 1px solid var(--line); outline-offset: 3px; }
+  }
+  .rm-ink[aria-pressed="true"] > span { outline: 2px solid var(--paper); outline-offset: 3px; }
+  /* What is chosen is printed the other way round */
+  :is(.rm-btn, .rm-icon, .rm-tab, .rm-rail-item):is([aria-pressed="true"], [aria-selected="true"], [aria-expanded="true"], [aria-current="step"]) {
+    background: var(--paper); color: var(--board);
+  }
+
+  /* Canvas measures the room, because the videos beside it make it narrower than the window */
+  :where(#room:is([data-width="phone"], [data-width="narrow"])) .rm-panel { position: absolute; inset: 0 0 0 auto; z-index: 61; width: min(344px, 100%); box-shadow: -5px 0 0 var(--slab); }
+  @media (max-width: 767px) {
+    .rm-rail { flex-direction: row; width: 100%; height: 55px; padding: 0 6px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+    .rm-rail hr { width: 1px; height: 28px; margin: 0 4px; border: 0; border-left: 1px solid var(--rule); }
+    .rm-tools { order: 2; flex-direction: row; width: 100%; padding: 6px; border-right: 0; border-top: 1px solid var(--line); overflow-x: auto; }
+    .rm-tools > div { display: flex; }
+    .rm-tools > div + div { margin: 0 0 0 6px; padding: 0 0 0 6px; border-top: 0; border-left: 1px solid var(--rule); }
+    .rm-ink { width: 34px; height: 36px; }
+    .rm-field { font-size: 16px; } /* smaller, and an iPhone zooms in on it */
+  }
+}
+
+/* The AI call. #room, because LiveKit sets its own colours in a file that loads later. */
+#room [data-lk-theme="default"] {
+  color-scheme: inherit;
+  --lk-bg: transparent; --lk-bg2: var(--board-raised); --lk-bg3: var(--rule); --lk-bg4: var(--rule); --lk-bg5: var(--rule);
+  --lk-fg: var(--paper); --lk-border-color: var(--rule); --lk-accent-bg: var(--paper); --lk-accent-fg: var(--board);
+  --lk-danger: var(--warn); --lk-danger2: var(--warn); --lk-danger3: var(--warn); --lk-danger-fg: var(--board);
+  --lk-va-bar-bg: var(--line); --lk-va-bar-border-radius: 0; --lk-border-radius: 0;
+  --lk-font-family: inherit; --lk-font-size: 14px; --lk-box-shadow: 5px 5px 0 var(--slab);
+}
+/* The list of microphones is as wide as the panel. By itself it opens past the edge of a phone. */
+#room .lk-agent-control-bar { position: relative; }
+#room .lk-button-group-menu { position: static; }
+#room .lk-device-menu { inset: auto 0 calc(100% + 4px) !important; width: auto; transform: none !important; border-radius: 0; }
+#room .lk-device-menu li { overflow: hidden; text-overflow: ellipsis; }
+
+/* In call view the text of the brief and the notes grows for people watching a shared screen */
+[data-paper-text] { zoom: var(--call-zoom, 1); }
+
+/*
+ * Saved notes. Browsers have written this HTML in many ways, and older notes carry the
+ * colours of an old theme, so it is styled by element and colours inside it are ignored.
+ */
+.notes { overflow-wrap: anywhere; line-height: 1.65; }
+.notes :where([class], [style]) { color: inherit !important; background: none !important; }
+.notes h1 { margin: 18px 0 10px; font-size: 1.75em; font-weight: 700; font-stretch: 116%; letter-spacing: -.02em; line-height: 1.2; }
+.notes h2 { margin: 16px 0 8px; font-size: 1.35em; font-weight: 700; font-stretch: 112%; letter-spacing: -.01em; line-height: 1.25; }
+.notes h3 { margin: 14px 0 6px; font-size: 1.1em; font-weight: 700; }
+.notes > :is(h1, h2, h3):first-child { margin-top: 0; }
+.notes :is(ul, ol) { margin: 8px 0; padding-left: 22px; }
+.notes ul { list-style: square; }
+.notes ol { list-style: decimal; }
+.notes li::marker { color: var(--muted); }
+.notes a { text-decoration: underline; text-underline-offset: 3px; }
+.notes :is(code, pre) { border: 1px solid var(--rule); background: var(--board-raised) !important; font-family: var(--font-geist-mono), ui-monospace, monospace; font-size: .9em; }
+.notes code { padding: 1px 6px; }
+.notes pre { display: block; margin: 12px 0; padding: 14px 16px; overflow-x: auto; line-height: 1.6; white-space: pre; }
+.notes pre code { padding: 0; border: 0; }
+/* The problem card. Only this part has the attribute until the whole text is locked. */
+.notes [contenteditable="false"] { margin-bottom: 24px; padding: 18px 20px 20px; border: 1px solid var(--line); background: var(--board-raised) !important; font-size: .9em; }
+.notes [contenteditable="false"] > div:first-child { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; color: var(--marigold) !important; font-weight: 600; }
+.notes [contenteditable="false"] h1 { margin: 0 0 6px; font-size: 1.5em; }
+.notes [contenteditable="false"] h3 { margin: 16px 0 4px; font: inherit; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.notes [contenteditable="false"] ul { margin: 4px 0; padding-left: 20px; list-style: square; }
+.notes [contenteditable="false"] :is(p, ul, li, span) { font: inherit; letter-spacing: 0; text-transform: none; }
+.notes [contenteditable="false"] span { padding: 0; border: 0; }

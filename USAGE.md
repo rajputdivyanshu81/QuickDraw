@@ -1,69 +1,85 @@
-# How to Use QuickDraw 🎨 ⚡
+# How to use QuickDraw
 
-Welcome to the QuickDraw usage guide! This document explains how to get the most out of your collaborative drawing experience with visual step-by-step instructions.
+Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. Everything is free.
 
----
+![The QuickDraw landing page](docs/images/landing.png)
 
-## 🚀 Quick Start
+## Draw with other people
 
-### 1. Welcome to DrawFlow
-Our landing page is designed to get you drawing in seconds. Click **"Create your first canvas"** to begin.
+1. Press **New room**. The board opens.
+2. Press **Share** and send the link. Anyone who signs in with it can draw with you.
+3. Pick a tool on the left. **Notes** and **Chat** are in the bar beside it.
+4. Press **Icons** above the board, or the I key, to search for icons such as client, server, AWS or Kubernetes. Click one to add it, or drag it to its place. Double-click an icon on the board to rename it.
+5. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
 
-![DrawFlow Landing Page](docs/images/landing.png)
+Your work saves by itself. Press **?** for the keyboard shortcuts.
 
-### 2. Sign Up/Sign In
-We use secure Clerk authentication. You can sign in with your email or use social providers like Google for instant access.
+## Change the screen
 
-![Clerk Sign-in Page](docs/images/signin.png)
+At the top of an ordinary room, choose **Board**, **HLD**, **LLD** or **DSA**. HLD, LLD and DSA add a problem and notes beside the board, and LLD and DSA add a code editor.
 
-### 3. Start Drawing
-Once inside a room, use the intuitive canvas tools at the top to sketch, write, or diagram. Your changes are synchronized instantly with everyone in the room.
+![A room with an HLD problem beside the board](docs/images/room-hld.png)
 
----
+Only your own view changes. To show others the same problem, choose it and then send them the link from **Share**.
 
-## 🎨 Core Features in Depth
+### Run your code
 
-### 1. Real-Time Collaborative Drawing & Chat
-Every stroke is broadcast in under 50ms. You can also use the **Group Chat** sidebar to coordinate with your team without leaving the canvas.
+On the **DSA** screen, choose one of the 150 problems and open **Code**. The function or class to fill in is already there, in Java, Python, C++ or TypeScript. You do not write a `main` part or read any input. **Starter code** gives you a fresh copy.
 
-![Group Chat Sidebar](docs/images/group_chat.png)
+- **Run** tries your code with the examples. To use your own test cases, change them in **Test cases and result**, one in each line.
+- **Submit** checks your code with all tests of the problem and says whether it is accepted. The tests check that the answers are right, not how fast the code is.
 
-### 2. AI Drawing Assistant
-QuickDraw isn't just a whiteboard; it's an AI-powered brainstorming tool.
-- **How to use**: Click the **AI Assistant** icon to open the chat sidebar.
-- **Capabilities**: Ask the AI (powered by Llama 3.3) to plan layouts, suggest ideas, or refine your workflow.
+With **Our own problem** there are no tests. Then Run starts the open file as a normal program, and you can give it some input.
 
-![AI Assistant Chat](docs/images/ai_assistant.png)
+Only the open file runs, and only you see the result.
 
-### 3. PowerPoint (PPT) Export
-Turn your whiteboard diagrams into professional presentations instantly.
-- **How to use**: Click the **"PPT"** button to open the PPT Builder.
-- **Capture Area**: Select the canvas areas you want as slides and click **"Generate PPT"**.
+Python and TypeScript run in your own browser. Java and C++ code, with its input, is sent to an outside service: [Compiler Explorer](https://godbolt.org), or [Wandbox](https://wandbox.org) when the first does not answer. It can be slow, and nobody promises that it is always up. Do not send it anything secret.
 
-![PPT Builder Sidebar](docs/images/ppt_builder.png)
+## Make a video call
 
----
+![Two people in a call beside the board](docs/images/room-call.png)
 
-## 🛠️ Advanced Tools
+1. Press **Call** in the bar on the left. Check your camera and microphone, then press **Join the call**.
+2. Others in the room see that a call has started and can join.
+3. To share your screen or move the videos, use the buttons under them.
+4. **Leave** takes only you out. **End** closes the call for everyone, and only the host has it.
 
-### Room Management
-- **Persistent States**: Your drawings are saved automatically to our robust database, ensuring your progress is never lost.
-- **Voice Collaboration**: Join the voice channel for high-bandwidth collaboration during live sessions.
+### Record it
 
----
+Only the host can record: the owner of the room, or an interviewer. Press the record button in the call. Everyone sees that the call is being recorded.
 
-## 💡 Best Practices
+A few minutes after you stop, the video is under **My interviews**, then **Recordings**. There you can watch, download, share or delete it. It is kept for 14 days. The board is only in the video if you share your screen.
 
-- **Descriptive Rooms**: Name your rooms based on projects (e.g., "Project-Alpha-Sprint-1").
-- **AI-Guided Structures**: Ask the AI for a "Sitemap structure" or "Flowchart logic" and use it as a reference while you draw.
-- **Layering**: Use different shapes and colors to signify different parts of your system architecture.
+## Interview someone
 
----
+![Interviews planned for the week](docs/images/interviews.png)
 
-## ❓ Troubleshooting
+1. Open **My interviews**. Press **Start a room now**, or **Schedule** to book a time.
+2. Send the candidate an invite link. QuickDraw does not send emails.
+   - After **Schedule** and **Book interview**, press **Copy link**.
+   - For a room you started at once, open the interview in **My interviews** and press **Create link**.
+   - **Share** in the room does not let a candidate in.
+   - If you entered the candidate's email when booking, they also see the interview under **My interviews** after they sign in with that email. They must have confirmed it.
+3. The candidate can join the call from 15 minutes before the start. They do not see the problem yet.
+4. Choose a question, then press **Start interview**. Now the candidate sees it and the timer runs.
+5. Use the interviewer panel for private notes, new requirements and the scorecard. You can open it in its own window.
+6. Press **Finish**, which appears in the last stage, **Extend**. To stop early, click **Extend** first. After you press **Finish**, the candidate can no longer change their work, and the report is ready to print.
 
-- **WebSocket Errors**: If you see a connection error, ensure your Vercel/Render environment variables are correctly synchronized (refer to the main README).
-- **Export Issues**: Ensure your browser permissions allow downloads to receive your `.pptx` file.
+If you use Meet or Zoom instead, choose **Open the room without video**.
 
----
-*Ready to build something amazing? Start drawing now!*
+## Practise alone
+
+Open **My interviews**, then **Practice**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
+
+The built-in LLD problems have more help: **I'm stuck** gives one small hint at a time, and after you finish you can read a model answer.
+
+## Use AI
+
+Open **AI settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback and the AI voice interviewer.
+
+## If something does not work
+
+- **"Can't reach the drawing server"**: check your connection and keep the tab open. It connects again by itself.
+- **Camera or microphone is blocked**: allow them in the site settings of your browser, then try again. You can also join without them.
+- **A recording is missing**: it can take a few minutes after you stop recording.
+- Anything else: [open an issue](https://github.com/rajputdivyanshu81/QuickDraw/issues).

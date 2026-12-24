@@ -15,11 +15,7 @@ Most routes require a `Authorization` header containing a Clerk JWT and are prot
 ## 🧠 AI & Utilities
 | Method | Endpoint | Description | Auth |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/ai-chat` | Proxies chat requests to Groq (Llama 3.3). | No |
+| `POST` | `/ai-chat` | Asks the AI assistant with the caller's own key. | Yes |
+| `POST` | `/ai/check` | Checks an AI key and model. | Yes |
 | `POST` | `/generate-ppt` | Generates a .pptx file from canvas captures. | No |
 
-## 💳 Payments (PayU)
-| Method | Endpoint | Description | Auth |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/create-payment` | Initiates a PayU payment transaction. | Yes |
-| `POST` | `/api/payment-callback` | Webhook for PayU payment status updates. | No |

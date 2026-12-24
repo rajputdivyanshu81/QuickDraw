@@ -1,0 +1,546 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
+
+const db = vi.hoisted(() => {
+    process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
+    return {
+        user: { upsert: vi.fn() },
+        room: { findUnique: vi.fn(), create: vi.fn() },
+        chat: { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+        roomMessage: { create: vi.fn() },
+        interview: { findUnique: vi.fn(), update: vi.fn() }
+    };
+});
+vi.mock('@repo/db/client', () => ({ prismaClient: db }));
+vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t, name: t }) }));
+
+const { wss } = await import('./index');
+
+interface Row { id: number; slug: string; adminId: string; visibility: string; members: { userId: string; role: string }[] }
+let rooms: Row[];
+const open: WebSocket[] = [];
+const pause = (ms = 60) => new Promise(r => setTimeout(r, ms));
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    rooms = [
+        { id: 1, slug: 'open', adminId: 'owner', visibility: 'LINK', members: [] },
+        { id: 2, slug: 'secret', adminId: 'owner', visibility: 'PRIVATE', members: [{ userId: 'cand', role: 'CANDIDATE' }] }
+    ];
+    db.room.findUnique.mockImplementation(async ({ where, select }: any) => {
+        await pause(15); // slow enough for events to overtake the join
+        const r = rooms.find(r => (where.id ? r.id === where.id : r.slug === where.slug));
+        return r ? { ...r, members: r.members.filter(m => m.userId === select.members.where.userId) } : null;
+    });
+    db.room.create.mockImplementation(async ({ data }: any) => {
+        const r = { id: 50, visibility: 'LINK', members: [], ...data };
+        rooms.push(r);
+        return r;
+    });
+    db.roomMessage.create.mockResolvedValue({ id: 9 });
+    db.chat.findFirst.mockResolvedValue({ id: 3 });
+});
+afterEach(async () => { clients.length = 0; open.splice(0).forEach(w => w.terminate()); await pause(); });
+afterAll(() => { wss.close(); });
+
+interface Client { got: any[]; ws: WebSocket; send(m: unknown): void }
+const clients: Client[] = [];
+const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 10 });
+
+async function connect(user: string): Promise<Client> {
+    const ws = new WebSocket(`ws://localhost:${process.env.PORT}?token=${user}`);
+    open.push(ws);
+    const got: any[] = [];
+    ws.on('message', d => got.push(JSON.parse(d.toString())));
+    await new Promise((ok, bad) => { ws.on('open', ok); ws.on('error', bad); });
+    const client = { got, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+    clients.push(client);
+    return client;
+}
+
+/** Sends a message everyone in the room gets, sender included, and waits for it. */
+let pings = 0;
+async function ping(c: Client, roomId: string | number) {
+    const message = `ping-${++pings}`;
+    c.send({ type: 'group_message', roomId, message });
+    await until(() => expect(c.got).toContainEqual(expect.objectContaining({ message })));
+}
+async function join(c: Client, roomId: string | number) {
+    c.send({ type: 'join_room', roomId });
+    await ping(c, roomId);
+}
+/** Waits until everything this client already sent has been handled. */
+async function settle(c: Client) {
+    await join(c, `lobby-${++pings}`);
+    await pause(40);
+}
+function reset() {
+    clients.forEach(c => { c.got.length = 0; });
+    vi.clearAllMocks();
+}
+const withoutPings = (c: Client) => c.got.filter(m => !String(m.message).startsWith('ping-'));
+
+const draw = (roomId: string | number, id = 'abc') =>
+    ({ type: 'chat', roomId, message: JSON.stringify({ shape: { id, type: 'rect' } }) });
+
+it('link room: a stranger can join and draw, and others see it', async () => {
+    const a = await connect('owner'), b = await connect('stranger');
+    await join(a, '1'); await join(b, '1');
+    b.send(draw('1'));
+    await until(() => expect(a.got).toContainEqual(expect.objectContaining({ type: 'chat', roomId: '1' })));
+    expect(db.chat.create).toHaveBeenCalledWith({ data: expect.objectContaining({ roomId: 1, userId: 'stranger' }) });
+});
+
+it('keeps a shape sent immediately after joining', async () => {
+    const a = await connect('owner');
+    a.send({ type: 'join_room', roomId: '1' });
+    a.send(draw('1'));
+    await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+});
+
+it('people who joined by id and by name share a room, each with their own key', async () => {
+    const a = await connect('owner'), b = await connect('friend');
+    await join(a, 1); await join(b, 'open');
+    a.send(draw(1));
+    await until(() => expect(b.got).toContainEqual(expect.objectContaining({ type: 'chat', roomId: 'open' })));
+});
+
+it('private room: a stranger is told no, and can get in after an invite', async () => {
+    const s = await connect('late');
+    s.send({ type: 'join_room', roomId: 'secret' });
+    await until(() => expect(s.got).toEqual([{ type: 'room_denied', roomId: 'secret', reason: 'denied' }]));
+    rooms[1]!.members.push({ userId: 'late', role: 'CANDIDATE' });
+    await join(s, 'secret');
+});
+
+const events = [
+    draw('2'),
+    { type: 'update_shape', roomId: '2', shape: { id: 'abc' } },
+    { type: 'delete_shape', roomId: '2', shapeId: 'abc' },
+    { type: 'group_message', roomId: '2', message: 'hi' },
+    { type: 'laser_pointer', roomId: '2', x: 1, y: 2 }
+];
+it.each(events)('$type stays inside the room', async (event) => {
+    const c = await connect('cand'), o = await connect('owner'), s = await connect('stranger');
+    await join(c, '2'); await join(o, '2');
+    await join(s, '1'); // a member of another room, not just someone with no room
+    s.send({ type: 'join_room', roomId: '2' });
+    await until(() => expect(s.got.at(-1)?.type).toBe('room_denied'));
+    reset();
+
+    s.send(event);
+    await settle(s);
+    expect(c.got).toEqual([]);
+    for (const f of [db.chat.create, db.chat.update, db.chat.deleteMany]) expect(f).not.toHaveBeenCalled();
+    expect(db.roomMessage.create.mock.calls.filter(([a]) => a.data.roomId === 2)).toEqual([]);
+
+    reset();
+    o.send(event);
+    await until(() => expect(c.got).toContainEqual(expect.objectContaining({ type: event.type, roomId: '2' })));
+    await settle(o);
+    expect(withoutPings(s)).toEqual([]);
+});
+
+it('only changes shapes in its own room', async () => {
+    const a = await connect('owner');
+    await join(a, '1');
+    const where = { roomId: 1, message: { contains: '"id":"abc"' } };
+    a.send({ type: 'delete_shape', roomId: '1', shapeId: 'abc' });
+    await until(() => expect(db.chat.deleteMany).toHaveBeenCalledWith({ where }));
+    a.send({ type: 'update_shape', roomId: '1', shape: { id: 'abc' } });
+    await until(() => expect(db.chat.findFirst).toHaveBeenCalledWith({ where }));
+});
+
+it('leaving stops both receiving and writing', async () => {
+    const a = await connect('owner'), b = await connect('friend');
+    await join(a, 1); await join(b, 1);
+    b.send({ type: 'leave_room', roomId: 1 });
+    await settle(b);
+    reset();
+    b.send(draw(1));
+    await settle(b);
+    expect(db.chat.create).not.toHaveBeenCalled();
+    a.send(draw(1));
+    await settle(a);
+    expect(withoutPings(b)).toEqual([]);
+});
+
+it('leaving while the join is still being checked wins', async () => {
+    const a = await connect('owner'), b = await connect('friend');
+    await join(a, 1);
+    b.send({ type: 'join_room', roomId: 1 });
+    b.send({ type: 'leave_room', roomId: 1 });
+    await settle(b);
+    reset();
+    a.send(draw(1));
+    await settle(a);
+    expect(withoutPings(b)).toEqual([]);
+});
+
+it('join, leave, join in quick succession ends up inside', async () => {
+    const a = await connect('owner');
+    a.send({ type: 'join_room', roomId: 1 });
+    a.send({ type: 'leave_room', roomId: 1 });
+    await join(a, 1);
+    await settle(a);
+    expect(a.got.filter(m => m.type === 'room_denied')).toEqual([]);
+    a.send(draw(1));
+    await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+});
+
+it('an older tab of the same user still saves', async () => {
+    const first = await connect('owner');
+    await join(first, '1');
+    const second = await connect('owner');
+    await join(second, '1');
+    first.send(draw('1'));
+    await until(() => expect(second.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
+    expect(db.chat.create).toHaveBeenCalledTimes(1);
+});
+
+it('every window of one person stays live', async () => {
+    const room = await connect('owner'), desk = await connect('owner'), friend = await connect('friend');
+    await join(room, '1'); await join(desk, '1'); await join(friend, '1');
+    reset();
+    friend.send(draw('1'));
+    for (const c of [room, desk]) await until(() => expect(c.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
+});
+
+describe('who is in the video call', () => {
+    const presence = (inCall: boolean, roomId: string | number = '1') => ({ type: 'call_presence', roomId, inCall });
+    const lists = (c: Client) => c.got.filter(m => m.type === 'call_people').map(m => m.people.map((p: any) => p.userId));
+    const owner = { userId: 'owner', name: 'owner' }, friend = { userId: 'friend', name: 'friend' };
+    async function inside(...names: string[]) {
+        const all = [];
+        for (const name of names) { const c = await connect(name); await join(c, '1'); all.push(c); }
+        reset();
+        return all as [Client, Client, Client];
+    }
+
+    it('tells everyone in the room, each with their own room key, and the sender once', async () => {
+        const [a, b] = await inside('owner', 'friend');
+        const named = await connect('third');
+        await join(named, 'open');
+        a.send(presence(true));
+        await until(() => expect(withoutPings(b)).toEqual([{ type: 'call_people', roomId: '1', people: [owner] }]));
+        await until(() => expect(named.got).toContainEqual({ type: 'call_people', roomId: 'open', people: [owner] }));
+        b.send(presence(true));
+        await until(() => expect(lists(a)).toEqual([['owner'], ['owner', 'friend']]));
+        expect(a.got.at(-1)).toEqual({ type: 'call_people', roomId: '1', people: [owner, friend] });
+        a.send(presence(false));
+        await until(() => expect(lists(b).at(-1)).toEqual(['friend']));
+        await settle(a);
+        expect(lists(a)).toEqual([['owner'], ['owner', 'friend'], ['friend']]);
+    });
+
+    it('always answers the sender, and bothers nobody when nothing changed', async () => {
+        const [a, b] = await inside('owner', 'friend');
+        a.send(presence(true));
+        await until(() => expect(lists(b)).toHaveLength(1));
+        b.send(presence(false)); // how a page that just opened asks
+        await until(() => expect(lists(b)).toEqual([['owner'], ['owner']]));
+        a.send(presence(true));
+        await until(() => expect(lists(a)).toEqual([['owner'], ['owner']]));
+        await settle(a);
+        expect(lists(b)).toHaveLength(2);
+    });
+
+    it('counts one person with two windows once, until the last one leaves', async () => {
+        const [first, second, other] = await inside('owner', 'owner', 'friend');
+        first.send(presence(true));
+        await until(() => expect(lists(other)).toEqual([['owner']]));
+        second.send(presence(true));
+        await until(() => expect(lists(second)).toEqual([['owner'], ['owner']]));
+        first.ws.close();
+        await pause(100);
+        await settle(other);
+        expect(lists(other)).toEqual([['owner']]);
+        second.ws.close();
+        await until(() => expect(lists(other)).toEqual([['owner'], []]));
+    });
+
+    it('ends when someone leaves the room, and does not come back by joining again', async () => {
+        const [a, b] = await inside('owner', 'friend');
+        b.send(presence(true));
+        await until(() => expect(lists(a)).toEqual([['friend']]));
+        b.send({ type: 'leave_room', roomId: '1' });
+        await until(() => expect(lists(a)).toEqual([['friend'], []]));
+        await join(b, '1');
+        a.send(presence(false));
+        await until(() => expect(lists(a)).toEqual([['friend'], [], []]));
+    });
+
+    it('ends when someone is removed', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        c.send(presence(true, '2'));
+        await until(() => expect(lists(o)).toEqual([['cand']]));
+        rooms[1]!.members = [];
+        o.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+        await until(() => expect(lists(o)).toEqual([['cand'], []]));
+        reset();
+        c.send(presence(true, '2'));
+        await settle(c);
+        expect(lists(o).concat(lists(c))).toEqual([]);
+    });
+
+    it('stays inside the room', async () => {
+        const [stranger] = await inside('stranger');
+        const o = await connect('owner');
+        await join(o, '2');
+        stranger.send(presence(true, '2'));
+        await settle(stranger);
+        expect(lists(o).concat(lists(stranger))).toEqual([]);
+        o.send(presence(true, '2'));
+        await until(() => expect(lists(o)).toEqual([['owner']]));
+        stranger.send(presence(false));
+        await until(() => expect(lists(stranger)).toEqual([[]]));
+    });
+});
+
+it('ignores the old voice messages of a browser that was not reloaded, and keeps it connected', async () => {
+    const old = await connect('owner'), other = await connect('friend');
+    await join(old, '1'); await join(other, '1');
+    reset();
+    for (const type of ['voice_query', 'voice_ready', 'voice_request', 'voice_left']) old.send({ type, roomId: '1' });
+    old.send({ type: 'voice_accept', roomId: '1', targetUserId: 'friend' });
+    old.send({ type: 'voice_signal', roomId: '1', targetUserId: 'friend', signal: { type: 'offer' } });
+    old.send(draw('1'));
+    await until(() => expect(other.got).toEqual([expect.objectContaining({ type: 'chat' })]));
+    expect(withoutPings(old).map(m => m.type)).toEqual(['chat']);
+    expect(old.ws.readyState).toBe(WebSocket.OPEN);
+});
+
+it('removing someone closes the room in all their windows', async () => {
+    const o = await connect('owner'), a = await connect('cand'), b = await connect('cand');
+    await join(o, '2'); await join(a, '2'); await join(b, 'secret');
+    // Still a member, so nothing happens. A candidate cannot ask for it either.
+    o.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+    await settle(o);
+    rooms[1]!.members = [];
+    a.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+    await settle(a);
+    expect(a.got.concat(b.got).filter(m => m.type === 'room_denied')).toEqual([]);
+
+    o.send({ type: 'member_removed', roomId: '2', userId: 'cand' });
+    await until(() => expect(a.got).toContainEqual({ type: 'room_denied', roomId: '2', reason: 'denied' }));
+    await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: 'secret', reason: 'denied' }));
+    reset();
+    a.send(draw('2'));
+    o.send(draw('2', 'xyz'));
+    await settle(a); await settle(o);
+    expect(db.chat.create).toHaveBeenCalledTimes(1);
+    expect(withoutPings(a)).toEqual([]);
+});
+
+it('a tab that closes while logging in does not replace the live one', async () => {
+    const live = await connect('owner'), friend = await connect('friend');
+    await join(live, '1'); await join(friend, '1');
+    let finish!: () => void;
+    db.user.upsert.mockImplementationOnce(() => new Promise<void>(r => { finish = r; }));
+    // Long enough later for the user to be saved again, which is the slow part of logging in
+    const later = Date.now() + 11 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    const dead = await connect('owner');
+    await until(() => expect(finish).toBeDefined()).finally(() => clock.mockRestore());
+    dead.ws.terminate();
+    await pause(100);
+    finish();
+    await pause(40);
+    friend.send(draw('1'));
+    await until(() => expect(live.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
+});
+
+it('creates a room for an unknown name but not an unknown number', async () => {
+    const a = await connect('owner');
+    a.send({ type: 'join_room', roomId: '999' });
+    await until(() => expect(a.got).toEqual([{ type: 'room_denied', roomId: '999', reason: 'missing' }]));
+    expect(db.room.create).not.toHaveBeenCalled();
+    await join(a, 'brand-new');
+    expect(db.room.create).toHaveBeenCalledWith({ data: { slug: 'brand-new', adminId: 'owner' } });
+});
+
+it('someone who only watches gets in despite a brief database error', async () => {
+    const a = await connect('owner'), b = await connect('friend');
+    await join(a, 1);
+    db.room.findUnique.mockRejectedValueOnce(new Error('db down'));
+    b.send({ type: 'join_room', roomId: 1 });
+    await pause(500);
+    await until(() => { a.send(draw(1)); expect(b.got.map(m => m.type)).toContain('chat'); });
+});
+
+it('says so when the room cannot be opened', async () => {
+    const a = await connect('owner');
+    for (let i = 0; i < 3; i++) db.room.findUnique.mockRejectedValueOnce(new Error('db down'));
+    a.send({ type: 'join_room', roomId: 1 });
+    await until(() => expect(a.got).toEqual([{ type: 'room_error', roomId: '1' }]));
+});
+
+it('refuses shapes that could not be erased or loaded, and keeps unknown shape fields', async () => {
+    const a = await connect('owner');
+    await join(a, '1');
+    reset();
+    for (const shapeId of ['%', 'a_c', '']) a.send({ type: 'delete_shape', roomId: '1', shapeId });
+    a.send(draw('1', 'a_b'));
+    a.send({ type: 'chat', roomId: '1', message: 'hello' });
+    a.send({ type: 'chat', roomId: '1', message: 'null' });
+    const shape = { id: 'abc', type: 'future', nested: { a: [1] } };
+    a.send({ type: 'update_shape', roomId: '1', shape });
+    await until(() => expect(db.chat.update).toHaveBeenCalled());
+    expect(db.chat.deleteMany).not.toHaveBeenCalled();
+    expect(db.chat.create).not.toHaveBeenCalled();
+    expect(JSON.parse(db.chat.update.mock.calls[0]![0].data.message)).toEqual({ shape });
+});
+
+it('survives a malformed frame from someone who is not logged in', async () => {
+    const bad = await connect('');
+    (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));
+    await pause(100);
+    await join(await connect('owner'), '1');
+});
+
+describe('interview stage and timer', () => {
+    let row: any;
+    beforeEach(() => {
+        row = { stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, revealedHints: 0, pausedSeconds: null };
+        db.interview.findUnique.mockImplementation(async () => row && { ...row });
+        db.interview.update.mockImplementation(async ({ data }: any) => ({ ...(row = { ...row, ...data }) }));
+    });
+    const states = (c: Client) => c.got.filter(m => m.type === 'interview_state');
+    const stage = (name: string, minutes?: number) => ({ type: 'interview_stage', roomId: '2', stage: name, minutes });
+
+    it('everyone sees the same stage and end time', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        o.send(stage('DIAGRAM', 15));
+        await until(() => expect(states(c)).toHaveLength(1));
+        await until(() => expect(states(o)).toEqual(states(c)));
+        const s = states(c)[0];
+        expect(s.stage).toBe('DIAGRAM');
+        expect(Date.parse(s.stageEndsAt) - Date.parse(s.serverNow)).toBe(15 * 60_000);
+        const started = s.startedAt;
+        o.send(stage('DONE', 5));
+        await until(() => expect(states(c)).toHaveLength(2));
+        expect(states(c)[1]).toMatchObject({ stage: 'DONE', stageEndsAt: null, startedAt: started });
+        expect(states(c)[1].endedAt).toBeTruthy();
+    });
+
+    it('pausing keeps the time that was left, and a second click changes nothing', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        const pauseTimer = (paused: boolean) => ({ type: 'interview_pause', roomId: '2', paused });
+        o.send(pauseTimer(true)); // no timer yet
+        o.send(stage('CODE', 10));
+        await until(() => expect(states(c).at(-1)?.stage).toBe('CODE'));
+        c.send(pauseTimer(true));
+        await settle(c);
+        expect(states(c).at(-1).pausedSeconds).toBeNull();
+
+        o.send(pauseTimer(true));
+        await until(() => expect(states(c).at(-1).stageEndsAt).toBeNull());
+        const left = states(c).at(-1).pausedSeconds;
+        expect(left).toBeGreaterThan(590);
+        o.send(pauseTimer(true));
+        await settle(o);
+        expect(states(c).at(-1).pausedSeconds).toBe(left);
+
+        o.send(pauseTimer(false));
+        await until(() => expect(states(c).at(-1).pausedSeconds).toBeNull());
+        const s = states(c).at(-1);
+        expect(Date.parse(s.stageEndsAt) - Date.parse(s.serverNow)).toBe(left * 1000);
+
+        o.send(pauseTimer(true));
+        o.send(stage('EXTEND', 5));
+        await until(() => expect(states(c).at(-1)).toMatchObject({ stage: 'EXTEND', pausedSeconds: null }));
+    });
+
+    it('finishing locks the work for the candidate only, and reopening unlocks it', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        o.send(stage('DONE'));
+        await until(() => expect(states(c)).toHaveLength(1));
+        c.send(draw('2')); // was on its way when the interviewer finished
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+        db.chat.create.mockClear();
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 6000);
+        const edits = [draw('2'), { type: 'update_shape', roomId: '2', shape: { id: 'abc' } }, { type: 'delete_shape', roomId: '2', shapeId: 'abc' }];
+        edits.forEach(c.send);
+        await settle(c);
+        for (const f of [db.chat.create, db.chat.update, db.chat.deleteMany]) expect(f).not.toHaveBeenCalled();
+        o.send(draw('2'));
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+
+        o.send(stage('CODE', 5));
+        await until(() => expect(states(c)).toHaveLength(2));
+        c.send(draw('2'));
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(2));
+        clock.mockRestore();
+    });
+
+    it('a cancelled interview does not start, and whoever pressed it is told', async () => {
+        row.cancelledAt = new Date();
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        o.send(stage('CLARIFY', 5));
+        await until(() => expect(states(o)).toHaveLength(1));
+        expect(states(o)[0]).toMatchObject({ startedAt: null, stageEndsAt: null });
+        await settle(c);
+        expect(states(c)).toHaveLength(0);
+        expect(db.interview.update).not.toHaveBeenCalled();
+    });
+
+    it('a candidate cannot read code that was prepared before the start', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        const sync = { type: 'code_sync', roomId: '2', stateVector: 'AA==' };
+        const code = (x: Client) => x.got.filter(m => m.type.startsWith('code_'));
+        o.send(sync); c.send(sync);
+        await until(() => expect(code(o).length).toBeGreaterThan(0));
+        await settle(c);
+        expect(code(c)).toEqual([]);
+        row.startedAt = new Date();
+        c.send(sync);
+        await until(() => expect(code(c).length).toBeGreaterThan(0));
+    });
+
+    it('a candidate who opens a finished interview cannot change it', async () => {
+        Object.assign(row, { startedAt: new Date(0), endedAt: new Date(0) });
+        rooms[1]!.id = 77; // not a room another test finished
+        const c = await connect('cand');
+        await join(c, 'secret');
+        c.send({ ...draw('2'), roomId: 'secret' });
+        await settle(c);
+        expect(db.chat.create).not.toHaveBeenCalled();
+    });
+
+    it('a candidate, or a guest in a link room, cannot change it', async () => {
+        const c = await connect('cand'), g = await connect('stranger');
+        await join(c, '2'); await join(g, '1');
+        c.send(stage('DONE'));
+        g.send({ ...stage('DONE'), roomId: '1' });
+        await settle(c); await settle(g);
+        expect(db.interview.update).not.toHaveBeenCalled();
+    });
+
+    it('a refresh from an interviewer reaches everyone, from a candidate only themselves', async () => {
+        const o = await connect('owner'), c = await connect('cand');
+        await join(o, '2'); await join(c, '2');
+        c.send({ type: 'interview_refresh', roomId: '2' });
+        await until(() => expect(states(c)).toHaveLength(1));
+        expect(states(o)).toHaveLength(0);
+        row.aiEnabled = true;
+        o.send({ type: 'interview_refresh', roomId: '2' });
+        await until(() => expect(states(c).at(-1).aiEnabled).toBe(true));
+        await until(() => expect(states(o)).toHaveLength(1));
+    });
+
+    it('does nothing in a room without an interview', async () => {
+        row = null;
+        const o = await connect('owner');
+        await join(o, '1');
+        o.send({ ...stage('CODE'), roomId: '1' });
+        await settle(o);
+        expect(db.interview.update).not.toHaveBeenCalled();
+    });
+});

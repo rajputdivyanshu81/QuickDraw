@@ -9,8 +9,7 @@
 | `update_shape` | `{ roomId: string, shape: object }` | Updates/Creates a shape on the canvas. |
 | `delete_shape` | `{ roomId: string, shapeId: string }` | Deletes a shape from the canvas. |
 | `laser_pointer` | `{ roomId: string, x: number, y: number }` | Broadcasts real-time cursor position. |
-| `voice_ready` | `{ roomId: string }` | Signals user is ready for WebRTC voice. |
-| `voice_signal` | `{ roomId: string, targetUserId: string, signal: object }` | Forwards WebRTC signaling data. |
+| `call_presence` | `{ roomId: string, inCall: boolean }` | Says whether this window is in the room's video call. Send it on opening a room too: the answer is always `call_people`. |
 
 ## 📤 Outgoing (Server -> Client)
 | Event Type | Payload | Description |
@@ -19,4 +18,6 @@
 | `update_shape` | `{ roomId: string, shape: object }` | Relayed shape update. |
 | `delete_shape` | `{ roomId: string, shapeId: string }` | Relayed shape deletion. |
 | `laser_pointer` | `{ userId: string, x: number, y: number }` | Real-time cursor of another user. |
-| `voice_left` | `{ userId: string, roomId: string }` | Notifies that a user disconnected. |
+| `call_people` | `{ roomId: string, people: { userId: string, name: string }[] }` | Who is in the video call. Goes to the sender of `call_presence`, and to the whole room when the list changed: also after someone leaves, disconnects or is removed. One person with two windows is listed once. |
+
+The calls themselves run at Stream, not over this socket. The old `voice_*` messages are gone. Browsers that were not reloaded still send them, and the server ignores them without closing the connection.

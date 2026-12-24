@@ -5,9 +5,9 @@ import { Search, X } from "lucide-react";
 import { PRACTICE_TRACKS, Difficulty, TrackId } from "@/config/practice-tracks";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
 
-export default function PracticeModal({ onClose }: { onClose: () => void }) {
+export default function PracticeModal({ round = "all", onClose }: { round?: TrackId | "all"; onClose: () => void }) {
     const dialogRef = useRef<HTMLDialogElement>(null);
-    const [trackId, setTrackId] = useState<TrackId | "all">("all");
+    const [trackId, setTrackId] = useState<TrackId | "all">(round);
     const [difficulty, setDifficulty] = useState<Difficulty | "all">("all");
     const [query, setQuery] = useState("");
     const { createRoom, isCreating, error } = useCreateRoom();
@@ -32,6 +32,7 @@ export default function PracticeModal({ onClose }: { onClose: () => void }) {
         <dialog
             ref={dialogRef}
             className="qd-modal"
+            data-grade="theme"
             aria-labelledby="modal-title"
             onCancel={(e) => { e.preventDefault(); onClose(); }}
             onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
@@ -65,6 +66,7 @@ export default function PracticeModal({ onClose }: { onClose: () => void }) {
                     </select>
                 </div>
 
+                <p className="qd-modal-count" role="status">{results.length} {results.length === 1 ? "problem" : "problems"}</p>
                 {error && <p role="alert" className="qd-error">{error}</p>}
 
                 <ul className="qd-modal-list">

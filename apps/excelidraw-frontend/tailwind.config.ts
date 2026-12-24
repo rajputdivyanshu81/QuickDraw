@@ -8,9 +8,23 @@ export default {
   ],
   theme: {
     extend: {
+      // From globals.css, where each theme sets them. They take no opacity, as in bg-board/50.
       colors: {
-        background: "var(--background)",
-        foreground: "var(--foreground)",
+        board: "var(--board)",
+        raised: "var(--board-raised)",
+        line: "var(--line)",
+        rule: "var(--rule)",
+        paper: "var(--paper)",
+        muted: "var(--muted)",
+        accent: "var(--vermilion)",
+        "on-accent": "var(--on-accent)",
+        marigold: "var(--marigold)",
+        warn: "var(--warn)",
+        live: "var(--ink-teal)",
+      },
+      fontFamily: {
+        mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
+        num: ["var(--font-martian)", "ui-monospace", "monospace"],
       },
     },
   },

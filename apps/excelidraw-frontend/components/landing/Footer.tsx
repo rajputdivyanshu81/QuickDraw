@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { CALL_URL, DOCS_URL, GITHUB_URL, X_URL } from "@/config/links";
+import { DOCS_URL, GITHUB_URL, X_URL } from "@/config/links";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
 import { Logo } from "./Logo";
 
@@ -11,13 +11,13 @@ export default function Footer() {
 
     return (
         <footer>
-            <div className="qd-closing">
+            <div className="qd-closing" data-grade="red">
                 <h2>The board is empty. Your move.</h2>
                 <div>
-                    <button type="button" className="qd-btn qd-btn-dark" disabled={isCreating} onClick={() => createRoom()}>
+                    <button type="button" className="qd-btn" disabled={isCreating} onClick={() => createRoom()}>
                         {isCreating ? "Creating…" : "Create a room"}
                     </button>
-                    <a href={CALL_URL} {...external}>Schedule a call</a>
+                    <Link href="/interviews/schedule">Schedule a call</Link>
                 </div>
                 {error && <p role="alert">{error}</p>}
             </div>

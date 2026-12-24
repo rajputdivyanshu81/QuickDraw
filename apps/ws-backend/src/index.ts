@@ -1,9 +1,14 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
+import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { syncUser } from "@repo/db/user-sync";
+import { canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
+import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
+import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
-const wss = new WebSocketServer({ port });
+export const wss = new WebSocketServer({ port });
 
 console.log("WebSocket Server starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
@@ -11,12 +16,95 @@ console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
 
 interface User {
   ws: WebSocket,
-  rooms: string[],
+  /** Rooms this connection was let into: room id -> the id or slug it joined with. */
+  rooms: Map<number, string>,
   userId: string,
-  name: string
+  name: string,
+  /** Rooms where this window is in the video call. */
+  inCall: Set<number>,
+  /** Closes the room for this window if the person may no longer be there. */
+  recheck(roomId: number): Promise<void>
 }
 
+/** One entry per open window. The same person may have several. */
 const users: User[] = [];
+
+// A laptop that lost its network never says goodbye.
+const HEARTBEAT_MS = 30_000;
+const silent = new WeakSet<WebSocket>();
+const heartbeat = setInterval(() => {
+  for (const client of wss.clients) {
+    if (silent.has(client)) { client.terminate(); continue; }
+    silent.add(client);
+    client.ping();
+  }
+}, HEARTBEAT_MS);
+heartbeat.unref();
+wss.on('close', () => clearInterval(heartbeat));
+
+const codeRooms = new CodeRooms(prismaClient);
+
+/** When the work locks (ms), for interviews a candidate has open. After that they may only look. */
+const workLocks = new Map<number, number>();
+const WORK_EVENTS: readonly ClientMessage["type"][] = ["chat", "update_shape", "delete_shape", "code_update"];
+
+function setWorkLock(roomId: number, at: Date | null) {
+  if (at) workLocks.set(roomId, at.getTime());
+  else workLocks.delete(roomId);
+}
+
+let stopping: Promise<void> | undefined;
+/** Disconnects everyone and saves code that is still only in memory. */
+export function shutdown(): Promise<void> {
+  stopping ??= (async () => {
+    wss.close();
+    for (const client of wss.clients) client.close(1001);
+    await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);
+  })();
+  return stopping;
+}
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => void shutdown().finally(() => process.exit(0)));
+}
+
+const interviewState = {
+  stage: true, stageEndsAt: true, startedAt: true, endedAt: true, aiEnabled: true, revealedHints: true, pausedSeconds: true
+} as const;
+
+/** Sends to everyone in the room. Each client gets back the room key it joined with. */
+function broadcast(roomId: number, payload: Record<string, unknown>, except?: WebSocket, exceptUserId?: string) {
+  for (const user of users) {
+    const key = user.rooms.get(roomId);
+    if (key === undefined || user.ws === except || user.userId === exceptUserId) continue;
+    user.ws.send(JSON.stringify({ ...payload, roomId: key }));
+  }
+}
+
+/** Who is in the room's video call. Someone with two windows in it counts once. */
+function peopleInCall(roomId: number) {
+  const people = new Map<string, { userId: string, name: string }>();
+  for (const { inCall, rooms, userId, name } of users) {
+    if (inCall.has(roomId) && rooms.has(roomId) && !people.has(userId)) people.set(userId, { userId, name });
+  }
+  return [...people.values()];
+}
+
+/** Makes a change to who is in the call, and tells the room if that changed the list. */
+function changeCall(roomId: number, change: () => void): boolean {
+  const list = () => JSON.stringify(peopleInCall(roomId).map(p => p.userId).sort());
+  const before = list();
+  change();
+  if (list() === before) return false;
+  broadcast(roomId, { type: "call_people", people: peopleInCall(roomId) });
+  return true;
+}
+
+function leaveRoom(roomId: number, user: User) {
+  changeCall(roomId, () => {
+    user.rooms.delete(roomId);
+    user.inCall.delete(roomId);
+  });
+}
 
 async function checkUser(token: string): Promise<{ userId: string, email: string, name: string } | null> {
   const secretKey = process.env.CLERK_SECRET_KEY;
@@ -42,6 +130,10 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
 }
 
 wss.on('connection', async function connection(ws, request) {
+  // Without a listener, one malformed frame from anyone ends the whole process.
+  ws.on('error', (e) => console.warn("WS connection error:", e.message));
+  ws.on('pong', () => silent.delete(ws));
+
   const url = request.url;
   if (!url) {
     return;
@@ -69,61 +161,87 @@ wss.on('connection', async function connection(ws, request) {
 
   const userId = userData.userId;
 
-  try {
-    await prismaClient.user.upsert({
-      where: { id: userId },
-      update: {
-        email: userData.email,
-        name: userData.name
-      },
-      create: {
-        id: userId,
-        email: userData.email,
-        name: userData.name,
-        password: ""
-      }
-    });
+  const joined = new Map<string, Promise<RoomAccess> | null>();
 
-    // Remove any stale connection for this user from registry
-    const existingUserIndex = users.findIndex(u => u.userId === userId);
-    if (existingUserIndex !== -1) {
-      console.log(`Replacing stale connection for user: ${userId}`);
-      users.splice(existingUserIndex, 1);
+  /**
+   * Access for a room this connection asked to join, or null. Events that arrive
+   * while the join is still being checked wait for it. A failed lookup is retried
+   * on the next event.
+   */
+  async function accessFor(key: string): Promise<Extract<RoomAccess, { status: 'ok' }> | null> {
+    if (!joined.has(key)) return null;
+    let pending = joined.get(key);
+    if (!pending) {
+      pending = openRoom(key);
+      joined.set(key, pending);
     }
+    let access: RoomAccess;
+    try {
+      access = await pending;
+    } catch (e) {
+      if (joined.get(key) === pending) joined.set(key, null);
+      throw e;
+    }
+    if (access.status !== "ok" || joined.get(key) !== pending) return null;
+    users.find(u => u.ws === ws)?.rooms.set(access.roomId, key);
+    return access;
+  }
+
+  /** Opening an unknown name creates that room. Unknown numeric ids do not. */
+  async function openRoom(key: string): Promise<RoomAccess> {
+    const access = await getRoomAccess(prismaClient, userId, key);
+    if (access.status === "ok" && access.role === "CANDIDATE") {
+      const times = await prismaClient.interview.findUnique({ where: { roomId: access.roomId }, select: interviewTimes });
+      setWorkLock(access.roomId, times && workLocksAt(times));
+    }
+    const parsed = parseRoomKey(key);
+    if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
+    try {
+      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId } });
+      return { status: "ok", roomId: room.id, role: "OWNER" };
+    } catch {
+      // Someone else may have created it at the same moment
+      return getRoomAccess(prismaClient, userId, key);
+    }
+  }
+
+  async function recheck(roomId: number) {
+    for (const [key, pending] of [...joined]) {
+      const known = await pending?.catch(() => null);
+      if (known?.status !== "ok" || known.roomId !== roomId) continue;
+      const now = await getRoomAccess(prismaClient, userId, String(roomId));
+      if (now.status === "ok" || joined.get(key) !== pending) continue;
+      joined.delete(key);
+      codeRooms.leave(ws, key);
+      const user = users.find(u => u.ws === ws);
+      if (user) leaveRoom(roomId, user);
+      ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: now.status }));
+    }
+  }
+
+  try {
+    await syncUser(prismaClient, { id: userId, email: userData.email, name: userData.name });
+
+    // Closed while logging in, so its close event will not remove it again
+    if (ws.readyState !== WebSocket.OPEN) return;
 
     users.push({
       userId,
-      rooms: [],
+      rooms: new Map(),
       ws,
-      name: userData.name
+      name: userData.name,
+      inCall: new Set(),
+      recheck
     });
 
     ws.on('close', () => {
+      codeRooms.leave(ws);
       const index = users.findIndex(u => u.ws === ws);
       if (index !== -1) {
         const user = users[index];
         if (user) {
-          const uId = user.userId;
-          const uRooms = [...user.rooms];
-          console.log(`User registry cleanup: ${uId} disconnected`);
+          user.inCall.forEach(roomId => leaveRoom(roomId, user));
           users.splice(index, 1);
-
-          // Notify others in rooms that this user left voice
-          uRooms.forEach(room => {
-            users.forEach(other => {
-              if (other.rooms.includes(room)) {
-                try {
-                  other.ws.send(JSON.stringify({
-                    type: "voice_left",
-                    userId: uId,
-                    roomId: room
-                  }));
-                } catch (e) {
-                  // Ignore send errors for disconnected peers
-                }
-              }
-            });
-          });
         }
       }
     });
@@ -154,364 +272,192 @@ wss.on('connection', async function connection(ws, request) {
     }
 
     try {
-      await processParsedMessage(parsedData);
+      const result = ClientMessageSchema.safeParse(parsedData);
+      if (!result.success) {
+        console.warn("Ignored invalid WS message from", userId, result.error.issues[0]?.path.join("."));
+        // Edits that build on a refused one would be lost too, so the editor has to know
+        if (parsedData?.type === "code_update" && typeof parsedData.roomId === "string") {
+          const reason = result.error.issues.some(i => i.message === "too_large") ? "too_large" : "invalid";
+          ws.send(JSON.stringify({ type: "code_error", roomId: parsedData.roomId, reason }));
+        }
+        return;
+      }
+      await processMessage(result.data);
     } catch (e) {
       console.error("Error processing WS message:", e);
     }
   }
 
-  async function processParsedMessage(parsedData: any) {
-
-    async function resolveRoomId(idOrSlug: string, autoCreate = false): Promise<number | null> {
-      const id = Number(idOrSlug);
-      if (!isNaN(id)) {
-        const room = await prismaClient.room.findUnique({ where: { id } });
-        if (room) return room.id;
-
-        if (autoCreate) {
-          try {
-            const newRoom = await prismaClient.room.create({
-              data: {
-                id,
-                slug: `${id}-${Math.random().toString(36).substring(2, 6)}`,
-                adminId: userId
-              }
-            });
-            return newRoom.id;
-          } catch (e) {
-            // Might have been created by another parallel request
-            const retry = await prismaClient.room.findUnique({ where: { id } });
-            return retry ? retry.id : null;
-          }
-        }
-        return null;
-      }
-
-      const room = await prismaClient.room.findFirst({
-        where: { slug: idOrSlug }
-      });
-      if (room) return room.id;
-
-      if (autoCreate) {
+  async function processMessage(event: ClientMessage) {
+    if (event.type === "join_room") {
+      if (!joined.has(event.roomId)) joined.set(event.roomId, null);
+      // Someone who only watches sends nothing else, so a failed lookup is retried here.
+      for (let attempt = 1; ; attempt++) {
         try {
-          const newRoom = await prismaClient.room.create({
-            data: {
-              slug: idOrSlug,
-              adminId: userId
-            }
-          });
-          return newRoom.id;
+          await accessFor(event.roomId);
+          break;
         } catch (e) {
-          const retry = await prismaClient.room.findFirst({ where: { slug: idOrSlug } });
-          return retry ? retry.id : null;
-        }
-      }
-      return null;
-    }
-
-    /** Moved to handleMessage helper **/
-
-    if (parsedData.type === "join_room") {
-      const user = users.find(x => x.ws === ws);
-      const roomIdToJoin = parsedData.roomId.toString();
-      console.log(`User ${user?.userId} joining room: ${roomIdToJoin}`);
-      if (user && !user.rooms.includes(roomIdToJoin)) {
-        user.rooms.push(roomIdToJoin);
-        // Ensure room exists
-        await resolveRoomId(roomIdToJoin, true);
-      }
-    }
-
-    if (parsedData.type === "leave_room") {
-      const user = users.find(x => x.ws === ws);
-      if (user) {
-        user.rooms = user.rooms.filter(x => x !== parsedData.roomId);
-      }
-    }
-
-    console.log("-----------------------------------");
-    console.log("WebSocket message received:", parsedData.type, "from", userId);
-
-    if (parsedData.type === "chat") {
-      const roomIdStr = parsedData.roomId;
-      const message = parsedData.message;
-      const roomId = await resolveRoomId(roomIdStr, true);
-
-      console.log(`Received chat for room: ${roomIdStr} (ID: ${roomId})`);
-
-      if (roomId) {
-        try {
-          await prismaClient.chat.create({
-            data: {
-              roomId,
-              message,
-              userId
-            }
-          });
-          console.log(`Saved chat to DB for room ID: ${roomId}`);
-
-          console.log(`Broadcasting to ${users.length} users...`);
-          users.forEach(user => {
-            console.log(`User ${user.userId} rooms: ${user.rooms.join(', ')}`);
-            if (user.rooms.includes(roomIdStr.toString())) {
-              console.log(`Sending message to user ${user.userId}`);
-              user.ws.send(JSON.stringify({
-                type: "chat",
-                message: message,
-                roomId: roomIdStr
-              }))
-            }
-          });
-        } catch (e) {
-          console.error("Chat creation failed:", e);
-        }
-      } else {
-        console.error(`Could not resolve room ID for: ${roomIdStr}`);
-      }
-    }
-
-    if (parsedData.type === "delete_shape") {
-      const roomIdStr = parsedData.roomId;
-      const shapeId = parsedData.shapeId;
-      if (!roomIdStr || !shapeId) return;
-
-      const roomId = await resolveRoomId(roomIdStr);
-
-      if (roomId) {
-        await prismaClient.chat.deleteMany({
-          where: {
-            roomId,
-            message: {
-              contains: `"id":"${shapeId}"`
-            }
+          if (attempt === 3) {
+            ws.send(JSON.stringify({ type: "room_error", roomId: event.roomId }));
+            throw e;
           }
-        });
-
-        users.forEach(user => {
-          if (user.rooms.includes(roomIdStr.toString())) {
-            user.ws.send(JSON.stringify({
-              type: "delete_shape",
-              shapeId,
-              roomId: roomIdStr.toString()
-            }))
-          }
-        })
+          await new Promise(resolve => setTimeout(resolve, attempt * 300));
+        }
       }
-    }
-
-    if (parsedData.type === "update_shape") {
-      const roomIdStr = parsedData.roomId;
-      const shape = parsedData.shape;
-      if (!roomIdStr || !shape || !shape.id) return;
-
-      const roomId = await resolveRoomId(roomIdStr);
-
-      if (roomId) {
-        const existingChat = await prismaClient.chat.findFirst({
-          where: {
-            roomId,
-            message: {
-              contains: `"id":"${shape.id}"`
-            }
-          }
-        });
-
-        if (existingChat) {
-          await prismaClient.chat.update({
-            where: {
-              id: existingChat.id
-            },
-            data: {
-              message: JSON.stringify({ shape })
-            }
-          });
-        }
-
-        users.forEach(user => {
-          if (user.rooms.includes(roomIdStr.toString())) {
-            user.ws.send(JSON.stringify({
-              type: "update_shape",
-              shape,
-              roomId: roomIdStr.toString()
-            }))
-          }
-        })
+      const latest = joined.get(event.roomId);
+      const status = (await latest)?.status;
+      if (status && status !== "ok" && joined.get(event.roomId) === latest) {
+        joined.delete(event.roomId); // so asking again after an invite is checked afresh
+        ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason: status }));
       }
-    }
-    if (parsedData.type === "group_message") {
-      const roomIdStr = parsedData.roomId;
-      const message = parsedData.message;
-      console.log(`Processing group_message for room ${roomIdStr}: ${message}`);
-
-      const roomId = await resolveRoomId(roomIdStr, true);
-      console.log(`Resolved roomId: ${roomId}`);
-
-      if (roomId) {
-        try {
-          // Ensure roomMessage is defined in PrismaClient (after restart)
-          console.log("Checking prismaClient.roomMessage...");
-          if (!prismaClient.roomMessage) {
-            console.error("CRITICAL: prismaClient.roomMessage is undefined! Please restart the backend.");
-            return;
-          }
-
-          console.log("Saving message to DB...");
-          const savedMessage = await prismaClient.roomMessage.create({
-            data: {
-              roomId,
-              message,
-              userId
-            }
-          });
-          console.log("Message saved to DB:", savedMessage.id);
-
-          // Find sender's name
-          const sender = users.find(u => u.userId === userId);
-          const senderName = sender ? sender.name : "Unknown User";
-
-          let broadcastCount = 0;
-          users.forEach(user => {
-            if (user.rooms.includes(roomIdStr.toString())) {
-              user.ws.send(JSON.stringify({
-                type: "group_message",
-                message: message,
-                userId: userId,
-                name: senderName,
-                id: savedMessage.id,
-                roomId: roomIdStr
-              }));
-              broadcastCount++;
-            }
-          });
-          console.log(`Broadcasted to ${broadcastCount} users`);
-        } catch (e) {
-          console.error("Group message creation failed:", e);
-        }
-      } else {
-        console.error("Could not resolve roomId for group_message:", roomIdStr);
-      }
+      return;
     }
 
-    if (parsedData.type === "voice_query") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      console.log(`Voice query in room: ${roomIdStr}`);
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr)) {
-          user.ws.send(JSON.stringify({
-            type: "voice_query",
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
-
-    if (parsedData.type === "voice_ready") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      console.log(`User ${userId} ready for voice in room ${roomIdStr}`);
-      // Broadcast to others in the room that this user is ready for voice
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr)) {
-          user.ws.send(JSON.stringify({
-            type: "voice_ready",
-            userId: userId,
-            name: users.find(u => u.ws === ws)?.name || "Unknown",
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
-
-    if (parsedData.type === "voice_signal") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      const targetUserId = parsedData.targetUserId;
-      const signal = parsedData.signal;
-
-      console.log(`Voice signal [${signal.type || 'candidate'}] from ${userId} to ${targetUserId} in room ${roomIdStr}`);
-
-      // Forward signaling data to a specific user
-      const targetUser = users.find(u => u.userId === targetUserId && u.rooms.includes(roomIdStr));
-      if (targetUser) {
-        console.log(`Routing signal to ${targetUserId}`);
-        targetUser.ws.send(JSON.stringify({
-          type: "voice_signal",
-          senderId: userId,
-          senderName: users.find(u => u.ws === ws)?.name || "User",
-          signal,
-          roomId: roomIdStr
-        }));
-      } else {
-        const roomPeers = users.filter(u => u.rooms.includes(roomIdStr)).map(u => u.userId);
-        console.warn(`Signaling target ${targetUserId} not found in room ${roomIdStr}. Participants:`, roomPeers);
-      }
-    }
-
-    if (parsedData.type === "voice_left") {
-      const roomIdStr = parsedData.roomId;
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr.toString())) {
-          user.ws.send(JSON.stringify({
-            type: "voice_left",
-            userId: userId,
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
-
-    if (parsedData.type === "voice_request") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      console.log(`Voice request from ${userId} in room ${roomIdStr}`);
-      // Forward request to all current voice participants in the room
-      users.forEach(user => {
-        if (user.ws !== ws && user.rooms.includes(roomIdStr)) {
-          console.log(`Forwarding voice request to participant: ${user.userId}`);
-          user.ws.send(JSON.stringify({
-            type: "voice_request",
-            userId: userId,
-            name: users.find(u => u.ws === ws)?.name || "User",
-            roomId: roomIdStr
-          }));
-        }
-      });
-    }
-
-    if (parsedData.type === "voice_accept") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      const targetUserId = parsedData.targetUserId;
-      console.log(`Voice accept from ${userId} for ${targetUserId} in room ${roomIdStr}`);
-
-      const targetUser = users.find(u => u.userId === targetUserId && u.rooms.includes(roomIdStr));
-      if (targetUser) {
-        console.log(`Forwarding voice accept to ${targetUserId}`);
-        targetUser.ws.send(JSON.stringify({
-          type: "voice_accept",
-          roomId: roomIdStr
-        }));
-      } else {
-        console.warn(`Target user ${targetUserId} not found for voice_accept in room ${roomIdStr}`);
-      }
-    }
-
-    if (parsedData.type === "laser_pointer") {
-      const roomIdStr = parsedData.roomId?.toString() || "";
-      const x = parsedData.x;
-      const y = parsedData.y;
+    if (event.type === "leave_room") {
+      joined.delete(event.roomId);
+      codeRooms.leave(ws, event.roomId);
       const user = users.find(u => u.ws === ws);
-
-      users.forEach(u => {
-        if (u.ws !== ws && u.rooms.includes(roomIdStr)) {
-          u.ws.send(JSON.stringify({
-            type: "laser_pointer",
-            userId: user?.userId || "anon",
-            name: user?.name || "User",
-            x,
-            y,
-            roomId: roomIdStr
-          }));
-        }
+      user?.rooms.forEach((key, id) => {
+        if (key === event.roomId) leaveRoom(id, user);
       });
+      return;
+    }
+
+    // Nothing below runs for a room this connection was not let into.
+    const access = await accessFor(event.roomId);
+    if (!access) {
+      console.warn(`Ignored ${event.type} from ${userId}: not in room ${event.roomId}`);
+      return;
+    }
+    const { roomId } = access;
+    if (access.role === "CANDIDATE" && WORK_EVENTS.includes(event.type) && Date.now() >= (workLocks.get(roomId) ?? Infinity)) return;
+    const name = userData?.name || "User";
+    const self = users.find(u => u.ws === ws);
+
+    switch (event.type) {
+      case "chat":
+        await prismaClient.chat.create({ data: { roomId, message: event.message, userId } });
+        broadcast(roomId, { type: "chat", message: event.message });
+        return;
+
+      case "delete_shape":
+        await prismaClient.chat.deleteMany({
+          where: { roomId, message: { contains: `"id":"${event.shapeId}"` } }
+        });
+        broadcast(roomId, { type: "delete_shape", shapeId: event.shapeId });
+        return;
+
+      case "update_shape": {
+        const existing = await prismaClient.chat.findFirst({
+          where: { roomId, message: { contains: `"id":"${event.shape.id}"` } }
+        });
+        if (existing) {
+          await prismaClient.chat.update({
+            where: { id: existing.id },
+            data: { message: JSON.stringify({ shape: event.shape }) }
+          });
+        }
+        broadcast(roomId, { type: "update_shape", shape: event.shape });
+        return;
+      }
+
+      case "group_message": {
+        const saved = await prismaClient.roomMessage.create({
+          data: { roomId, message: event.message, userId }
+        });
+        broadcast(roomId, { type: "group_message", message: event.message, userId, name, id: saved.id });
+        return;
+      }
+
+      case "call_presence": {
+        if (!self) return;
+        const changed = changeCall(roomId, () => {
+          if (event.inCall) self.inCall.add(roomId);
+          else self.inCall.delete(roomId);
+        });
+        // The sender always gets an answer, because a page that just opened asks this way
+        if (!changed) ws.send(JSON.stringify({ type: "call_people", roomId: event.roomId, people: peopleInCall(roomId) }));
+        return;
+      }
+
+      case "laser_pointer":
+        broadcast(roomId, { type: "laser_pointer", userId, name, x: event.x, y: event.y }, ws);
+        return;
+
+      case "interview_stage": {
+        if (!canControlInterview(access.role)) return;
+        const found = await prismaClient.interview.findUnique({ where: { roomId }, select: { ...interviewState, cancelledAt: true } });
+        if (!found) return;
+        const { cancelledAt, ...current } = found;
+        const now = new Date();
+        if (cancelledAt) {
+          // Starting would show the problem while nobody can join the call. The page already shows it as started.
+          ws.send(JSON.stringify({ type: "interview_state", ...current, roomId: event.roomId, serverNow: now }));
+          return;
+        }
+        const done = event.stage === "DONE";
+        const state = await prismaClient.interview.update({
+          where: { roomId },
+          data: {
+            stage: event.stage,
+            stageEndsAt: event.minutes && !done ? new Date(now.getTime() + event.minutes * 60_000) : null,
+            pausedSeconds: null,
+            startedAt: current.startedAt ?? now,
+            endedAt: done ? now : null
+          },
+          select: interviewState
+        });
+        setWorkLock(roomId, workLocksAt(state));
+        broadcast(roomId, { type: "interview_state", ...state, serverNow: now });
+        return;
+      }
+
+      case "interview_pause": {
+        if (!canControlInterview(access.role)) return;
+        const current = await prismaClient.interview.findUnique({ where: { roomId }, select: interviewState });
+        if (!current || current.endedAt) return;
+        const now = new Date();
+        const { stageEndsAt, pausedSeconds } = current;
+        // Below zero when the stage already ran over, so carrying on keeps showing that.
+        const data = event.paused
+          ? stageEndsAt && { stageEndsAt: null, pausedSeconds: Math.round((stageEndsAt.getTime() - now.getTime()) / 1000) }
+          : pausedSeconds !== null && { stageEndsAt: new Date(now.getTime() + pausedSeconds * 1000), pausedSeconds: null };
+        // A second click, or another interviewer's, changes nothing
+        const state = data ? await prismaClient.interview.update({ where: { roomId }, data, select: interviewState }) : current;
+        setWorkLock(roomId, workLocksAt(state));
+        broadcast(roomId, { type: "interview_state", ...state, serverNow: now });
+        return;
+      }
+
+      case "member_removed":
+        if (!canControlInterview(access.role)) return;
+        await Promise.all(users.filter(u => u.userId === event.userId).map(u => u.recheck(roomId)));
+        return;
+
+      case "interview_refresh": {
+        const state = await prismaClient.interview.findUnique({ where: { roomId }, select: interviewState });
+        if (!state) return;
+        const payload = { type: "interview_state", ...state, serverNow: new Date() };
+        if (canControlInterview(access.role)) broadcast(roomId, payload, ws);
+        ws.send(JSON.stringify({ ...payload, roomId: event.roomId }));
+        return;
+      }
+
+      case "code_sync":
+        // The tab may have closed or left while access was being checked
+        // An interviewer may have prepared code, which is part of the problem
+        if (await loadCandidatePhase(prismaClient, access.role, roomId) === "waiting") return;
+        if (ws.readyState !== WebSocket.OPEN || !joined.has(event.roomId)) return;
+        await codeRooms.sync(ws, roomId, event.roomId, event.stateVector);
+        return;
+
+      case "code_update":
+        codeRooms.update(ws, roomId, event.roomId, event.update);
+        return;
+
+      case "code_awareness":
+        codeRooms.awareness(ws, roomId, event.update);
+        return;
     }
   }
-
-
 });

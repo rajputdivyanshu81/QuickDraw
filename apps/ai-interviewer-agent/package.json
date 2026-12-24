@@ -1,25 +1,30 @@
 {
   "name": "ai-interviewer-agent",
   "version": "1.0.0",
-  "description": "LiveKit AI Voice Agent for HLD Interviews",
+  "description": "LiveKit AI Voice Agent for HLD and LLD Interviews",
   "main": "dist/agent.js",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/agent.ts dev",
     "build": "tsc",
-    "start": "node dist/agent.js start"
+    "start": "node dist/agent.js start",
+    "lint": "tsc --noEmit",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@livekit/agents": "latest",
-    "@livekit/agents-plugin-openai": "latest",
-    "@livekit/agents-plugin-deepgram": "latest",
-    "@livekit/rtc-node": "latest",
+    "@livekit/agents": "1.6.1",
+    "@livekit/agents-plugin-anthropic": "1.6.1",
+    "@livekit/agents-plugin-openai": "1.6.1",
+    "@livekit/agents-plugin-deepgram": "1.6.1",
+    "@livekit/rtc-node": "0.13.33",
     "dotenv": "^16.4.7",
-    "livekit-server-sdk": "latest"
+    "livekit-server-sdk": "2.17.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "tsx": "^4.19.2",
-    "typescript": "^5.0.0"
+    "typescript": "^5.0.0",
+    "vitest": "^4.1.12"
   }
 }

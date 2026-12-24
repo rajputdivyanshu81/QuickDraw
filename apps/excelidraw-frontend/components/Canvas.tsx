@@ -1,33 +1,78 @@
 "use client";
-import {useEffect, useRef, useState, useMemo} from "react";
-import { initDraw } from "@/draw";
-import { Toolbar, Tool } from "./Toolbar";
-import { Sidebar } from "./Sidebar";
-import jsPDF from "jspdf";
-import { useSearchParams, useRouter } from "next/navigation";
-
-import { Undo, Redo, MessageSquare, FileText, SplitSquareHorizontal, File, PenTool, Sparkles, Home, Share2, Check } from "lucide-react";
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo} from "react";
+import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
+import { useTheme } from "next-themes";
+import { useAuth } from "@clerk/nextjs";
+import { MessageSquare } from "lucide-react";
+import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
+import { DARK_SHEET, LIGHT_SHEET } from "@/draw/ink";
+import type { ClassKind, Relation } from "@/draw/uml";
+import { AssistantPanel } from "./AssistantPanel";
+import { BoardBar } from "./BoardBar";
 import { ChatSidebar } from "./ChatSidebar";
-import { PPTBuilder } from "./PPTBuilder";
-import { VoiceChat } from "./VoiceChat";
 import { DocumentEditor } from "./DocumentEditor";
+import { IconPanel } from "./IconPanel";
+import { NoticeArea } from "./Notice";
+import { PPTBuilder, type Slide } from "./PPTBuilder";
+import { ProblemPanel } from "./ProblemPanel";
+import { RoomRail, type RoomView } from "./RoomRail";
+import { ScreenBar } from "./ScreenBar";
 import { Timer } from "./Timer";
+import { Toolbar, type Tool } from "./Toolbar";
 import { VoiceInterviewer } from "./VoiceInterviewer";
+import { MARGIN as SEQUENCE_EDITOR_GAP, MAX_HEIGHT as SEQUENCE_EDITOR_HEIGHT, SequenceEditor } from "./SequenceEditor";
+import { UmlEditor } from "./UmlEditor";
+import { UmlOptions } from "./UmlOptions";
+import { CallButton } from "./call/CallButton";
+import { useRoomCall } from "./call/call-context";
+import { BriefPanel } from "./interview/BriefPanel";
+import { RevealButton } from "./interview/FollowUps";
+import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
+import { RequirementStrip } from "./interview/RequirementStrip";
+import { StageBar } from "./interview/StageBar";
+import { WaitingPanel } from "./interview/WaitingPanel";
+import type { InterviewStatus } from "@/hooks/useInterviews";
+import { useInterviewStage } from "@/hooks/useInterviewStage";
+import { canControl } from "@/lib/interviews-api";
+import { ICON_DRAG, type BoardIcon } from "@/lib/board-icons";
+import { diagramToCode } from "@/lib/diagram-to-code";
+import { diagramToText } from "@/lib/diagram-to-text";
+import { aiFits, readScreen, tabLabel, tabsFor, textName, writeScreen, type Round, type Screen, type ScreenChoice, type TextTab } from "@/lib/room-screen";
+import { isTyping, shortcutFor, viewKeys, type PanelView } from "@/lib/shortcuts";
+import { ShortcutHelp } from "./ShortcutHelp";
+import { PointerRing } from "./PointerRing";
+import { useCallView } from "@/hooks/useCallView";
+import { LLD_PROBLEMS } from "@/config/lld-problems";
+
+const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor), {
+    ssr: false,
+    loading: () => <p className="p-4 text-muted">Loading code...</p>,
+});
+
+/** The panels at the right. Only one is open at a time, so the board keeps its room. */
+type SidePanelName = "icons" | "tools" | "chat" | "slides" | "assistant";
+/** The smallest and largest part of the width that the text can take, in percent. */
+const SPLIT = { min: 20, max: 80 };
+
+const NOTE_HEADINGS = ["In scope", "Out of scope", "Rules and assumptions", "Errors and edge cases", "Scenarios to check"] as const;
 
 export function Canvas({
     roomId,
     socket,
-    token
+    token,
+    interviewStatus: status
     }: {
     socket: WebSocket;
     roomId: string;
     token: string;
+    interviewStatus: InterviewStatus;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
+    const boardRef = useRef<HTMLDivElement>(null);
     const [selectedTool, setSelectedTool] = useState<Tool>("rect");
     const [selectedColor, setSelectedColor] = useState<string>("black");
     const [zoom, setZoom] = useState<number>(1);
-    const [chatOpen, setChatOpen] = useState(false);
     const myUserInfo = useMemo(() => {
         if (!token) return { userId: "anon", name: "Guest" };
         try {
@@ -47,88 +92,188 @@ export function Canvas({
         }
     }, [token]);
 
-    useEffect(() => {
-        console.log("Canvas MyUserInfo:", myUserInfo);
-    }, [myUserInfo]);
-
-    const searchParams = useSearchParams();
-    const router = useRouter();
-    const problemId = searchParams.get("problemId");
-
-    const [copied, setCopied] = useState(false);
-    const handleCopyLink = () => {
-        navigator.clipboard.writeText(window.location.href);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-    };
-
-    const [viewMode, setViewMode] = useState<"canvas" | "document" | "both">(problemId ? "both" : "canvas");
-    const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+    const [dimensions, setDimensions] = useState({ width: 0, height: 0, ratio: 1 });
     const [splitRatio, setSplitRatio] = useState(50);
-    const [isResizingSplit, setIsResizingSplit] = useState(false);
 
-    useEffect(() => {
-        const updateDimensions = () => {
-            const navHeight = viewMode === "both" ? 56 : 0;
-            if (viewMode === "canvas") {
-                setDimensions({ width: window.innerWidth, height: window.innerHeight - navHeight });
-            } else if (viewMode === "document") {
-                setDimensions({ width: 0, height: window.innerHeight });
-            } else {
-                const canvasPercentage = 100 - splitRatio;
-                setDimensions({ 
-                    width: (window.innerWidth * canvasPercentage) / 100, 
-                    height: window.innerHeight - navHeight 
-                });
-            }
-        };
-        updateDimensions();
-        window.addEventListener("resize", updateDimensions);
-        return () => window.removeEventListener("resize", updateDimensions);
-    }, [viewMode, splitRatio]);
+    // Ordinary rooms have no interview, so all of this stays empty for them.
+    const { details, refresh: refreshInterview, patch: patchInterview } = status;
+    const interview = details?.interview;
+    const { live, setStage, setPaused, announce } = useInterviewStage(roomId, socket, interview);
+    const track = interview?.track;
+    // The server enforces this. A candidate sees nothing of the problem before the start.
+    const isCandidate = interview?.role === "CANDIDATE";
+    const waiting = isCandidate && !interview.startedAt;
+    const canUsePanel = !!interview && canControl(interview.role);
 
-    const [backgroundColor, setBackgroundColor] = useState<string>("#ffffff");
+    // What this person has beside the board. An interview with a round decides it for everyone.
+    const searchParams = useSearchParams();
+    const [choice, setChoice] = useState(() => readScreen(searchParams));
+    /** Kept while they look at another screen. Only the one in view is in the address. */
+    const [problems, setProblems] = useState<Partial<Record<Screen, string | null>>>({ [choice.screen]: choice.problemId });
+    const choose = (next: ScreenChoice) => {
+        setChoice(next);
+        setProblems((all) => ({ ...all, [next.screen]: next.problemId }));
+        // An interviewer may send this address to the candidate
+        const kept = canUsePanel && interview?.mode === "company" ? { ...next, problemId: null } : next;
+        window.history.replaceState(null, "", `${window.location.pathname}${writeScreen(window.location.search, kept)}${window.location.hash}`);
+    };
+    // Not before the server has answered, or the switch would show for a moment in every interview
+    const canSwitch = !waiting && !track && (!!interview || status.refused);
+    const { screen } = choice;
+    const isLldScreen = track ? track === "LLD" : screen === "lld";
+    const tabs = tabsFor(track, screen);
 
-    const drawerRef = useRef<{ 
-        updateTool: (t: Tool) => void, 
-        updateColor: (c: string) => void, 
-        updateBackgroundColor: (c: string) => void,
-        resetView: () => void, 
-        undo: () => void,
-        redo: () => void,
-        insertImage: (data: string, x: number, y: number, width: number, height: number) => void,
-        cleanup: () => void,
-        camera: { x: number, y: number, scale: number }
-    } | null>(null);
-
-
-    const handleResizerMouseDown = (e: React.MouseEvent) => {
-        setIsResizingSplit(true);
-        e.preventDefault();
+    // Each screen remembers how it was left
+    const layout = track || waiting ? "interview" : screen;
+    const [views, setViews] = useState<Record<Screen | "interview", RoomView>>({ board: "canvas", hld: "both", lld: "both", dsa: "both", interview: "both" });
+    const viewMode = views[layout];
+    const setViewMode = (view: RoomView) => setViews((all) => ({ ...all, [layout]: view }));
+    const [openTabs, setOpenTabs] = useState<Partial<Record<Screen | "interview", TextTab>>>({});
+    // The question can still change to another round, which may not have the tab that was open
+    const tab = tabs.find((name) => name === openTabs[layout]) ?? tabs[0]!;
+    const setTab = (name: TextTab) => setOpenTabs((all) => ({ ...all, [layout]: name }));
+    const switchScreen = (to: Screen) => {
+        choose({ screen: to, problemId: problems[to] ?? null });
+        // Otherwise it would look like the board after "Board only"
+        if (to !== "board") setViews((all) => ({ ...all, [to]: "both" }));
     };
 
+    // Opened when first needed. After that only hidden, so nothing typed is lost and the code keeps syncing.
+    const needsNotes = !waiting && (tabs.length > 1 || viewMode !== "canvas");
+    const needsCode = !waiting && tabs.includes("Code");
+    const [opened, setOpened] = useState({ notes: false, code: false });
+    if ((needsNotes && !opened.notes) || (needsCode && !opened.code)) {
+        setOpened({ notes: opened.notes || needsNotes, code: opened.code || needsCode });
+    }
+
+    // Tell the others in the room at once, instead of when they next ask
+    const panelStatus = {
+        ...status,
+        patch: (change: Parameters<typeof patchInterview>[0]) => {
+            patchInterview(change);
+            announce();
+        },
+    };
+    const [panel, setPanel] = useState<SidePanelName | null>(null);
+    const closePanel = () => setPanel(null);
+    const toggle = (name: SidePanelName) => ({ open: panel === name, onToggle: () => setPanel(panel === name ? null : name) });
+    const [unread, setUnread] = useState(0);
+    // The self-check and the model answer are in the panel
+    const practiceDone = canUsePanel && interview.mode === "solo" && !!live?.endedAt;
+    useEffect(() => { if (practiceDone) setPanel("tools"); }, [practiceDone]);
+    // The question is chosen in the panel
+    const needsQuestion = canUsePanel && interview.mode === "company" && !track && !interview.cancelledAt && !interview.endedAt;
+    useEffect(() => { if (needsQuestion) setPanel("tools"); }, [needsQuestion]);
+
+    // The videos beside the room make it narrower than the window, so breakpoints of the window do not fit
+    const roomRef = useRef<HTMLDivElement>(null);
+    const [roomWidth, setRoomWidth] = useState<"phone" | "narrow" | "wide">("wide");
+    useLayoutEffect(() => {
+        const room = roomRef.current!;
+        const measure = () => setRoomWidth(room.clientWidth < 768 ? "phone" : room.clientWidth < 1280 ? "narrow" : "wide");
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(room);
+        return () => observer.disconnect();
+    }, []);
+    const stacked = roomWidth === "phone";
+
     useEffect(() => {
-        const handleMouseMove = (e: MouseEvent) => {
-            if (!isResizingSplit) return;
-            const newRatio = (e.clientX / window.innerWidth) * 100;
-            // Constrain between 20% and 80% to prevent squishing layout
-            setSplitRatio(Math.max(20, Math.min(80, newRatio)));
+        const board = boardRef.current;
+        if (!board) return;
+        const updateDimensions = () => {
+            // Hidden while only the document shows. Keep the last size until it comes back.
+            if (!board.clientWidth || !board.clientHeight) return;
+            // One canvas pixel per screen pixel. Anything else is stretched and looks blurry.
+            const ratio = Math.min(window.devicePixelRatio || 1, 3);
+            const fit = (size: number) => Math.round(size * ratio) / ratio;
+            const width = fit(board.clientWidth), height = fit(board.clientHeight);
+            setDimensions((old) => old.width === width && old.height === height && old.ratio === ratio ? old : { width, height, ratio });
         };
-
-        const handleMouseUp = () => {
-            setIsResizingSplit(false);
-        };
-
-        if (isResizingSplit) {
-            window.addEventListener("mousemove", handleMouseMove);
-            window.addEventListener("mouseup", handleMouseUp);
-        }
-
+        const observer = new ResizeObserver(updateDimensions);
+        observer.observe(board);
+        window.addEventListener("resize", updateDimensions); // zooming changes the ratio
         return () => {
-            window.removeEventListener("mousemove", handleMouseMove);
-            window.removeEventListener("mouseup", handleMouseUp);
+            observer.disconnect();
+            window.removeEventListener("resize", updateDimensions);
         };
-    }, [isResizingSplit]);
+    }, []);
+
+    const [classKind, setClassKind] = useState<ClassKind>("class");
+    const [relation, setRelation] = useState<Relation>("association");
+    const [umlTarget, setUmlTarget] = useState<UmlTarget | null>(null);
+    const closeUmlEditor = useCallback(() => setUmlTarget(null), []);
+    const [sequenceTarget, setSequenceTarget] = useState<SequenceTarget | null>(null);
+    const drawerRef = useRef<Awaited<ReturnType<typeof initDraw>> | null>(null);
+    // The classes on the board when the editor opened, offered while typing
+    const boardClasses = useMemo(
+        () => sequenceTarget ? drawerRef.current?.shapes().filter((s) => s.type === "class") ?? [] : [],
+        [sequenceTarget]
+    );
+
+    const { getToken } = useAuth();
+    const getTokenRef = useRef(getToken);
+    getTokenRef.current = getToken;
+
+    // For what follows the interview and not the screen
+    const isLld = track === "LLD";
+    // The server enforces this too. After the end a candidate can only look.
+    const locked = isCandidate && (!!live?.endedAt
+        || (!!interview.workLocksAt && Date.parse(interview.workLocksAt) <= Date.now()));
+    const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
+    // With our own video nobody needs to share this window
+    const call = useRoomCall();
+    const callView = useCallView(!!interview, isCandidate && interview.mode === "company" && (!call.available || call.external));
+    // A shared screen is always light
+    const { resolvedTheme } = useTheme();
+    const light = callView.on || resolvedTheme === "light";
+    /** Color of the board, or null to follow the theme. Then exports and slides are on white. */
+    const [sheet, setSheet] = useState<string | null>(null);
+    const sheetColor = sheet ?? (light ? LIGHT_SHEET : DARK_SHEET);
+    const pictureColor = sheet ?? "#ffffff";
+    // No typing to the AI in an interview where the interviewer left it off
+    const noAi = isCandidate && interview.mode === "company" && !aiEnabled;
+    const [diagramText, setDiagramText] = useState("");
+    const [codeText, setCodeText] = useState("");
+
+    // The socket says that something changed. The text of a follow-up comes over HTTP.
+    const outdated = !!live && !!interview
+        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled
+            || !live.startedAt !== !interview.startedAt || !live.endedAt !== !interview.endedAt);
+    useEffect(() => {
+        if (outdated) void refreshInterview();
+    }, [outdated, refreshInterview]);
+
+    // Marks the Brief tab when a requirement appears while another tab is open
+    const followUpsShown = interview?.followUps.length ?? 0;
+    const [followUpsSeen, setFollowUpsSeen] = useState(0);
+    const briefOpen = tab === "Brief" && viewMode !== "canvas";
+    useEffect(() => {
+        if (briefOpen) setFollowUpsSeen(followUpsShown);
+    }, [briefOpen, followUpsShown]);
+
+    const inInterview = !!interview;
+    const [helpOpen, setHelpOpen] = useState(false);
+    const showView = useRef((_: PanelView) => {});
+    showView.current = (view) => {
+        if (view === "Board") return setViewMode("canvas");
+        if (view === "Split") return setViewMode("both");
+        if (waiting || !tabs.includes(view)) return;
+        setTab(view);
+        if (viewMode === "canvas") setViewMode("both");
+    };
+
+    const toggleIcons = useRef(() => {});
+    toggleIcons.current = () => {
+        if (locked) return;
+        if (viewMode === "document") {
+            setViewMode("both");
+            setPanel("icons");
+        } else toggle("icons").onToggle();
+    };
+
+    const workspaceRef = useRef<HTMLDivElement>(null);
+    const resizeSplit = (percent: number) => setSplitRatio(Math.max(SPLIT.min, Math.min(SPLIT.max, percent)));
 
     useEffect(() => {
         if (drawerRef.current) {
@@ -137,24 +282,30 @@ export function Canvas({
     }, [selectedTool]);
 
     useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                drawerRef.current?.resetView();
-            } else if ((e.ctrlKey || e.metaKey) && e.key === "z") {
-                if (e.shiftKey) {
-                    drawerRef.current?.redo();
-                } else {
-                    drawerRef.current?.undo();
-                }
-                e.preventDefault();
-            } else if ((e.ctrlKey || e.metaKey) && e.key === "y") {
-                drawerRef.current?.redo();
-                e.preventDefault();
-            }
+        const press = (e: KeyboardEvent) => {
+            const shortcut = shortcutFor(e, isTyping(document.activeElement));
+            // Panels keep their keys from reaching the board. Only switching panels works everywhere.
+            if (!shortcut || ("view" in shortcut) !== (e.eventPhase === Event.CAPTURING_PHASE)) return;
+            const board = drawerRef.current;
+            if ("view" in shortcut) showView.current(shortcut.view);
+            else if ("tool" in shortcut) setSelectedTool(shortcut.tool);
+            else if (shortcut.action === "undo") board?.undo();
+            else if (shortcut.action === "redo") board?.redo();
+            else if (shortcut.action === "fit") board?.fitToBoard();
+            else if (shortcut.action === "help") setHelpOpen(true);
+            else if (shortcut.action === "icons") toggleIcons.current();
+            // Moving the board by accident would confuse people watching a shared screen
+            else if (inInterview) setSelectedTool("select");
+            else board?.resetView();
+            e.preventDefault();
         };
-        window.addEventListener("keydown", handleKeyDown);
-        return () => window.removeEventListener("keydown", handleKeyDown);
-    }, []);
+        window.addEventListener("keydown", press, true);
+        window.addEventListener("keydown", press);
+        return () => {
+            window.removeEventListener("keydown", press, true);
+            window.removeEventListener("keydown", press);
+        };
+    }, [inInterview]);
 
     useEffect(() => {
         if (drawerRef.current) {
@@ -163,68 +314,63 @@ export function Canvas({
     }, [selectedColor]);
 
     useEffect(() => {
-        if (drawerRef.current) {
-            drawerRef.current.updateBackgroundColor(backgroundColor);
+        drawerRef.current?.updateClassKind(classKind);
+        drawerRef.current?.updateRelation(relation);
+    }, [classKind, relation]);
+
+    // Read when the board is set up, which must not happen again because of a new color
+    const colorsRef = useRef([sheetColor, pictureColor] as const);
+    colorsRef.current = [sheetColor, pictureColor];
+    useEffect(() => {
+        drawerRef.current?.updateBackgroundColor(sheetColor, pictureColor);
+    }, [sheetColor, pictureColor]);
+
+    const lockedRef = useRef(locked);
+    lockedRef.current = locked;
+    useEffect(() => {
+        drawerRef.current?.setReadOnly(locked);
+        if (locked) {
+            setUmlTarget(null);
+            setSequenceTarget(null);
+            setPanel((open) => open === "icons" ? null : open);
         }
-    }, [backgroundColor]);
+    }, [locked]);
 
-    const [pptOpen, setPptOpen] = useState(false);
-    const [slides, setSlides] = useState<{
-        id: string;
-        image: string;
-        elements: any[];
-        pencilImage: string | null;
-        width: number;
-        height: number;
-        bgColor: string;
-    }[]>([]);
-
-    const handleCapture = (captureData: {
-        image: string; elements: any[]; pencilImage: string | null;
-        width: number; height: number; bgColor: string;
-    }) => {
-        setSlides(prev => [...prev, { id: Math.random().toString(36), ...captureData }]);
-        // Optional: switch back to select tool or keep capturing?
-        // drawerRef.current?.updateTool("select");
-        // For smoother UX, let's keep capturing but maybe show a toast?
+    const [slides, setSlides] = useState<Slide[]>([]);
+    const handleCapture = (captured: Omit<Slide, "id">) => {
+        setSlides(prev => [...prev, { id: Math.random().toString(36), ...captured }]);
     };
+    useEffect(() => {
+        if (panel !== "slides") setSelectedTool((tool) => tool === "ppt-capture" ? "select" : tool);
+    }, [panel]);
 
-    const handleDeleteSlide = (id: string) => {
-        setSlides(prev => prev.filter(s => s.id !== id));
-    };
-
-    const handleDownload = (format: "png" | "pdf") => {
-        console.log("Canvas handleDownload triggered with format:", format);
-        if (!canvasRef.current) {
-            console.error("Canvas ref is missing");
+    const handleExport = async (format: "png" | "pdf") => {
+        const picture = drawerRef.current?.picture();
+        if (!picture) return;
+        const name = `quickdraw-board-${Date.now()}.${format}`;
+        if (format === "png") {
+            const link = document.createElement("a");
+            link.download = name;
+            link.href = picture;
+            link.click();
             return;
         }
-        
-        try {
-            if (format === "png") {
-                console.log("Generating PNG...");
-                const link = document.createElement("a");
-                link.download = `drawflow-export-${Date.now()}.png`;
-                link.href = canvasRef.current.toDataURL("image/png");
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-                console.log("PNG download triggered successfully");
-            } else {
-                console.log("Generating PDF...");
-                const pdf = new jsPDF("l", "px", [dimensions.width, dimensions.height]);
-                const imgData = canvasRef.current.toDataURL("image/png");
-                pdf.addImage(imgData, "PNG", 0, 0, dimensions.width, dimensions.height);
-                pdf.save(`drawflow-export-${Date.now()}.pdf`);
-                console.log("PDF download triggered successfully");
-            }
-        } catch (error) {
-            console.error("Download failed inside handleDownload:", error);
-        }
+        const { width, height } = dimensions;
+        const { default: JsPdf } = await import("jspdf");
+        const pdf = new JsPdf(width > height ? "l" : "p", "px", [width, height]);
+        pdf.addImage(picture, "PNG", 0, 0, width, height, undefined, "FAST");
+        pdf.save(name);
     };
 
+    // Changing the size clears the canvas. Draw it again before anyone sees that.
+    useLayoutEffect(() => {
+        drawerRef.current?.redraw();
+    }, [dimensions]);
+
+    const measured = dimensions.width > 0;
     useEffect(() => {
-        if (canvasRef.current && dimensions.width > 0 && token) {
+        if (canvasRef.current && measured && token) {
+            let closed = false;
             const setup = async () => {
                 const drawer = await initDraw(
                     canvasRef.current!, 
@@ -233,19 +379,33 @@ export function Canvas({
                     selectedTool, 
                     token, 
                     (scale) => setZoom(scale),
-                    backgroundColor,
-                    handleCapture // Pass capture callback
+                    colorsRef.current[0],
+                    handleCapture, // Pass capture callback
+                    // A double click asks twice. The second must not reset what was typed.
+                    (target) => "clientX" in target
+                        ? setUmlTarget(prev => prev?.shape.id === target.shape.id ? prev : target)
+                        : setSequenceTarget(prev => prev?.shape.id === target.shape.id ? prev : target),
+                    {
+                        getToken: () => getTokenRef.current(),
+                        onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
+                    }
                 );
-                if (drawer) {
+                if (closed) {
+                    drawer?.cleanup();
+                } else if (drawer) {
                     drawerRef.current = drawer;
                     drawer.updateTool(selectedTool);
                     drawer.updateColor(selectedColor);
-                    drawer.updateBackgroundColor(backgroundColor);
+                    drawer.updateClassKind(classKind);
+                    drawer.updateRelation(relation);
+                    drawer.updateBackgroundColor(...colorsRef.current);
+                    drawer.setReadOnly(lockedRef.current);
                 }
             };
             setup();
             
             return () => {
+                closed = true;
                 if (drawerRef.current) {
                     drawerRef.current.cleanup();
                     drawerRef.current = null;
@@ -253,7 +413,7 @@ export function Canvas({
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [canvasRef, roomId, socket, dimensions, token]); 
+    }, [canvasRef, roomId, socket, measured, token]); 
 
     const handleImageUpload = (file: File) => {
         const reader = new FileReader();
@@ -268,9 +428,9 @@ export function Canvas({
                 
                 const { x: camX, y: camY, scale } = drawerRef.current.camera;
                 
-                // Calculate world coordinates for the center of the screen
-                const centerX = (window.innerWidth / 2 - camX) / scale;
-                const centerY = (window.innerHeight / 2 - camY) / scale;
+                // The middle of what the board shows
+                const centerX = (dimensions.width / 2 - camX) / scale;
+                const centerY = (dimensions.height / 2 - camY) / scale;
                 
                 // Scale image if too large
                 let width = img.width;
@@ -289,219 +449,297 @@ export function Canvas({
         reader.readAsDataURL(file);
     };
 
+    const addIcon = (icon: Pick<BoardIcon, "name" | "path" | "line">, at?: { clientX: number; clientY: number }) => {
+        if (!drawerRef.current?.insertIcon(icon, at)) return;
+        // So that it can be moved at once
+        setSelectedTool("select");
+        const board = canvasRef.current!.getBoundingClientRect(), panelWidth = 344;
+        const middle = board.left + board.width / 2;
+        // In a narrow room the panel lies over the board. Show what was added if it is under it.
+        if (roomWidth !== "wide" && middle + 60 > roomRef.current!.getBoundingClientRect().right - panelWidth) closePanel();
+    };
+
+    /** Where an editor may open over the board. */
+    const boardArea = () => {
+        const board = canvasRef.current?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+        return { left: board.left + 8, top: board.top + 8, right: board.right - 8, bottom: board.bottom - 8 };
+    };
+
+    const keepSequenceVisible = (id: string) => {
+        const area = boardArea();
+        drawerRef.current?.showAbove(id, area.bottom - SEQUENCE_EDITOR_GAP - Math.min(SEQUENCE_EDITOR_HEIGHT, (area.bottom - area.top) * 0.4));
+    };
+    useEffect(() => {
+        if (sequenceTarget) keepSequenceVisible(sequenceTarget.shape.id);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sequenceTarget]);
+
+    const panelOf = (name: TextTab) => ({
+        id: `panel-${name}`,
+        hidden: tab !== name,
+        className: "h-full",
+        ...(tabs.length > 1 && { role: "tabpanel", "aria-labelledby": `tab-${name}` }),
+    });
+
+    // In a company interview the question can change until the start, and a tab that has not heard of it would
+    // write the old brief back. `startedAt` comes in the same answer as `problemId`, so then it is the right one.
+    // Not `live`, which the socket tells first.
+    const briefInNotes = track === "HLD" && (interview?.mode === "solo" || interview?.startedAt) ? interview?.problemId ?? undefined : undefined;
+
+    const problem = interview?.question ?? LLD_PROBLEMS.find((p) => p.id === interview?.problemId);
+
     return (
-        <div className="flex w-screen h-screen overflow-hidden bg-[#121212]">
-            {/* View Mode Toggle (Top Left - Vertical Layout to prevent Toolbar overlap) */}
-            <div className="absolute top-4 left-4 z-[60] flex flex-col bg-[#1e1e1e] border border-[#2a2a2a] rounded-xl p-1 shadow-xl gap-1 bg-[#1e1e1e]/90 backdrop-blur">
-                <button 
-                    onClick={() => router.push("/")}
-                    className="p-2 rounded-lg flex items-center justify-center transition-colors text-gray-400 hover:text-indigo-400 hover:bg-[#2a2a2a]/50"
-                    title="Back to Dashboard"
-                >
-                    <Home className="w-5 h-5" />
-                </button>
-                <button 
-                    onClick={handleCopyLink}
-                    className="p-2 rounded-lg flex items-center justify-center transition-colors text-gray-400 hover:text-emerald-400 hover:bg-[#2a2a2a]/50"
-                    title={copied ? "Link Copied!" : "Copy Share Link"}
-                >
-                    {copied ? <Check className="w-5 h-5 text-emerald-400 animate-pulse" /> : <Share2 className="w-5 h-5" />}
-                </button>
-                <div className="h-px bg-[#2a2a2a] mx-1" />
-                <button 
-                    onClick={() => setViewMode("document")}
-                    className={`p-2 rounded-lg flex items-center justify-center transition-colors ${viewMode === "document" ? "bg-[#2a2a2a] text-indigo-400 border border-[#3a3a3a]" : "text-gray-400 hover:text-gray-200"}`}
-                    title="Document Only"
-                >
-                    <File className="w-5 h-5" />
-                </button>
-                <button 
-                    onClick={() => setViewMode("both")}
-                    className={`p-2 rounded-lg flex items-center justify-center transition-colors ${viewMode === "both" ? "bg-[#2a2a2a] text-indigo-400 border border-[#3a3a3a]" : "text-gray-400 hover:text-gray-200"}`}
-                    title="Split View"
-                >
-                    <SplitSquareHorizontal className="w-5 h-5" />
-                </button>
-                <button 
-                    onClick={() => setViewMode("canvas")}
-                    className={`p-2 rounded-lg flex items-center justify-center transition-colors ${viewMode === "canvas" ? "bg-[#2a2a2a] text-indigo-400 border border-[#3a3a3a]" : "text-gray-400 hover:text-gray-200"}`}
-                    title="Canvas Only"
-                >
-                    <PenTool className="w-5 h-5" />
-                </button>
-                <div className="h-px bg-[#2a2a2a] mx-1" />
-                <VoiceInterviewer roomId={roomId} inline={true} />
-            </div>
-
-            {/* Document Panel */}
-            {viewMode !== "canvas" && (
-                <div 
-                    style={{ width: viewMode === "both" ? `${splitRatio}%` : "100%" }}
-                    className={`h-full shrink-0 overflow-hidden ${isResizingSplit ? "pointer-events-none select-none" : ""}`}
-                >
-                    <DocumentEditor roomId={roomId} />
-                </div>
+        // The editors that open over the board are added to #room, so they get its colors too
+        <div
+            ref={roomRef}
+            id="room"
+            data-width={roomWidth}
+            data-theme={callView.on ? "light" : undefined}
+            style={{ "--call-zoom": callView.on ? callView.size / 16 : undefined } as React.CSSProperties}
+            className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-board text-paper"
+        >
+            {callView.on && <PointerRing />}
+            {live && interview && (
+                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onStage={setStage} onPause={setPaused}
+                    confirmStart={interview.mode === "company"} locked={locked} callView={callView}
+                    reveal={canUsePanel && (
+                        <RevealButton
+                            roomId={roomId}
+                            interview={interview}
+                            refresh={refreshInterview}
+                            onRevealed={(change) => {
+                                panelStatus.patch(change);
+                                // Show it to whoever clicked
+                                setTab("Brief");
+                                if (viewMode === "canvas") setViewMode("both");
+                            }}
+                        />
+                    )}
+                    tools={canUsePanel ? { label: panelTitle(interview.mode), ...toggle("tools") } : undefined}
+                />
             )}
+            {canSwitch && <ScreenBar screen={screen} onScreen={switchScreen} />}
+            {details && interview && !live?.endedAt && <RequirementStrip key={String(waiting)} followUps={interview.followUps} large={callView.on} />}
 
-            {/* Resizer Handle */}
-            {viewMode === "both" && (
-                <div 
-                    onMouseDown={handleResizerMouseDown}
-                    className="w-1.5 hover:w-2 h-full cursor-col-resize bg-[#1e1e1e] hover:bg-indigo-600 border-x border-[#121212] z-50 flex items-center justify-center transition-all shrink-0 select-none group"
-                >
-                    <div className="w-[2px] h-8 bg-gray-700 group-hover:bg-white rounded transition-colors" />
-                </div>
-            )}
+            <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
+                <RoomRail
+                    view={viewMode}
+                    onView={setViewMode}
+                    textLabel={textName(tabs)}
+                    onHelp={() => setHelpOpen(true)}
+                    themed={!callView.on}
+                    // In call view only the AI call goes away from sight, so a running one is not cut off
+                    ai={<div className={callView.on && !aiEnabled ? "hidden" : "contents"}>
+                        <VoiceInterviewer
+                            roomId={roomId}
+                            aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
+                            bringsKey={interview?.mode !== "company" || canControl(interview.role)}
+                            offered={waiting || aiFits(track, screen)}
+                            {...(isLld && { diagramText, codeText })}
+                        />
+                    </div>}
+                    talk={<>
+                        {/* People watching a shared screen should not read the chat */}
+                        {!callView.on && <button type="button" title="Toggle Room Chat" aria-pressed={panel === "chat"} onClick={toggle("chat").onToggle} className="rm-rail-item">
+                            <MessageSquare />Chat{unread > 0 && <span className="rm-badge" aria-label={`${unread} new`}>{unread}</span>}
+                        </button>}
+                        <CallButton />
+                        {!(live && interview) && <Timer />}
+                    </>}
+                />
 
-            {/* Canvas Panel */}
-            {viewMode !== "document" && (
-                <div 
-                    style={{ width: viewMode === "both" ? `${100 - splitRatio}%` : "100%" }}
-                    className={`relative h-full flex flex-col shrink-0 overflow-hidden ${isResizingSplit ? "pointer-events-none select-none" : ""}`}
-                >
-                    
-                    {/* Whiteboard Header Navbar (only in split screen) */}
-                    {viewMode === "both" && (
-                        <div className="w-full h-14 bg-[#1e1e1e] border-b border-[#2a2a2a] flex items-center justify-between px-4 z-[45] shrink-0">
-                            {/* Left Side: Background Color Picker & Undo/Redo */}
-                            <div className="flex items-center gap-3">
-                                <Sidebar 
-                                    selectedBgColor={backgroundColor} 
-                                    onBgColorSelect={setBackgroundColor} 
-                                    inline={true}
-                                />
-                                <div className="w-px h-5 bg-[#2a2a2a]" />
-                                <div className="flex bg-[#2a2a2a]/60 border border-[#2a2a2a] rounded-lg p-0.5">
-                                    <button 
-                                        onClick={() => drawerRef.current?.undo()} 
-                                        className="p-1.5 hover:bg-[#2a2a2a] text-gray-400 hover:text-white rounded transition-colors" 
-                                        title="Undo (Ctrl+Z)"
-                                    >
-                                        <Undo className="w-4 h-4" />
-                                    </button>
-                                    <div className="w-px h-4 bg-[#2a2a2a] my-auto" />
-                                    <button 
-                                        onClick={() => drawerRef.current?.redo()} 
-                                        className="p-1.5 hover:bg-[#2a2a2a] text-gray-400 hover:text-white rounded transition-colors" 
-                                        title="Redo (Ctrl+Y)"
-                                    >
-                                        <Redo className="w-4 h-4" />
-                                    </button>
+                {/* The text and the board. One above the other on a phone. */}
+                <div ref={workspaceRef} className={`flex min-h-0 min-w-0 flex-1 ${stacked ? "flex-col" : "flex-row"}`}>
+                    {/* Hidden, not removed, and the same parts in every screen, so switching loses nothing */}
+                    <div
+                        style={{ width: viewMode === "both" && !stacked ? `${splitRatio}%` : "100%" }}
+                        className={`min-h-0 min-w-0 shrink-0 overflow-hidden ${
+                            viewMode === "canvas" ? "hidden" : viewMode === "both" && stacked ? "h-1/2 border-b border-line" : "h-full"}`}
+                    >
+                        {waiting ? <WaitingPanel interview={interview} /> : (
+                            <div className="flex h-full flex-col">
+                                {tabs.length > 1 && (
+                                    <div role="tablist" aria-label={track ? "Interview" : "Beside the board"} className="rm-bar">
+                                        {tabs.map((name, i) => (
+                                            <button
+                                                key={name}
+                                                type="button"
+                                                role="tab"
+                                                id={`tab-${name}`}
+                                                aria-selected={tab === name}
+                                                aria-controls={`panel-${name}`}
+                                                tabIndex={tab === name ? 0 : -1}
+                                                onClick={() => setTab(name)}
+                                                onKeyDown={(e) => {
+                                                    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? tabs.length - 1 : 0;
+                                                    if (!step) return;
+                                                    const target = tabs[(i + step) % tabs.length]!;
+                                                    setTab(target);
+                                                    document.getElementById(`tab-${target}`)?.focus();
+                                                }}
+                                                className="rm-tab !h-9"
+                                            >
+                                                {tabLabel(name, !!track)}
+                                                {name === "Brief" && followUpsShown > followUpsSeen && (
+                                                    <span className="bg-marigold px-1.5 py-0.5 text-xs text-board">New</span>
+                                                )}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                {/* The board listens on window for Ctrl+Z, Delete and Space */}
+                                <div className="min-h-0 flex-1" onKeyDown={(e) => e.stopPropagation()}>
+                                    <div {...panelOf("Brief")}>
+                                        {tabs.includes("Brief") && (track
+                                            ? <BriefPanel problem={problem} followUps={interview!.followUps} />
+                                            : <ProblemPanel
+                                                round={screen as Round}
+                                                problemId={choice.problemId}
+                                                canShare={interview?.mode !== "company"}
+                                                onProblem={(problemId) => choose({ screen, problemId })}
+                                                onNotes={() => {
+                                                    setTab("Notes");
+                                                    // The button that was pressed is gone
+                                                    document.getElementById("tab-Notes")?.focus();
+                                                }}
+                                            />)}
+                                    </div>
+                                    <div {...panelOf("Notes")}>
+                                        {opened.notes && (
+                                            <DocumentEditor
+                                                key={roomId}
+                                                roomId={roomId}
+                                                problemId={briefInNotes}
+                                                readOnly={locked}
+                                                tabbed={tabs.length > 1}
+                                                template={isLldScreen ? NOTE_HEADINGS : undefined}
+                                            />
+                                        )}
+                                    </div>
+                                    <div {...panelOf("Code")}>
+                                        {/* A new copy on locking or unlocking shows exactly what the server has */}
+                                        {opened.code && (
+                                            <CodeEditor key={String(locked)} readOnly={locked} run={screen === "dsa" && !track ? { problemId: choice.problemId } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
+                                                outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
+                                        )}
+                                    </div>
                                 </div>
                             </div>
+                        )}
+                    </div>
 
-                            {/* Right Side: AI Assistant, PPT, Chat */}
-                            <div className="flex items-center gap-2">
-                                <button 
-                                    onClick={() => window.dispatchEvent(new CustomEvent("open-ai-chat"))}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white rounded-lg text-xs font-semibold shadow transition-all active:scale-95 shrink-0"
-                                >
-                                    <Sparkles className="w-3.5 h-3.5" />
-                                    <span>AI Assistant</span>
-                                </button>
-                                <button 
-                                    onClick={() => setPptOpen(!pptOpen)} 
-                                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all shrink-0 ${
-                                        pptOpen 
-                                            ? 'bg-indigo-600 border-indigo-700 text-white' 
-                                            : 'bg-[#2a2a2a] border-[#3a3a3a] text-gray-300 hover:text-white'
-                                    }`}
-                                >
-                                    <FileText className="w-3.5 h-3.5" />
-                                    <span>PPT</span>
-                                </button>
-                                <button 
-                                    onClick={() => setChatOpen(true)} 
-                                    className="flex items-center gap-1.5 bg-[#2a2a2a] hover:bg-[#323232] text-gray-300 hover:text-white px-3 py-1.5 rounded-lg text-xs font-semibold border border-[#3a3a3a] transition-all shrink-0"
-                                >
-                                    <MessageSquare className="w-3.5 h-3.5" />
-                                    <span>Chat</span>
-                                </button>
+                    {viewMode === "both" && !stacked && (
+                        <div
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label="Width of the text"
+                            aria-valuemin={SPLIT.min}
+                            aria-valuemax={SPLIT.max}
+                            aria-valuenow={Math.round(splitRatio)}
+                            tabIndex={0}
+                            onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+                            onPointerMove={(e) => {
+                                const space = workspaceRef.current?.getBoundingClientRect();
+                                if (space && e.currentTarget.hasPointerCapture(e.pointerId)) resizeSplit(((e.clientX - space.left) / space.width) * 100);
+                            }}
+                            onKeyDown={(e) => {
+                                if (e.key === "ArrowLeft") resizeSplit(splitRatio - 5);
+                                else if (e.key === "ArrowRight") resizeSplit(splitRatio + 5);
+                            }}
+                            className="w-[7px] shrink-0 cursor-col-resize touch-none select-none border-x border-line bg-board hover:bg-accent focus-visible:bg-accent focus-visible:outline-none active:bg-accent"
+                        />
+                    )}
+
+                    {/* Hidden, not removed, so the zoom and undo history survive. */}
+                    <div className={`min-h-0 min-w-0 flex-1 flex-col ${viewMode === "document" ? "hidden" : "flex"}`}>
+                        <BoardBar
+                            zoom={zoom}
+                            locked={locked}
+                            compact={dimensions.width < 480}
+                            sheet={sheet}
+                            onSheet={setSheet}
+                            onUndo={() => drawerRef.current?.undo()}
+                            onRedo={() => drawerRef.current?.redo()}
+                            onResetView={() => drawerRef.current?.resetView()}
+                            onFit={() => drawerRef.current?.fitToBoard()}
+                            onImage={handleImageUpload}
+                            onExport={handleExport}
+                            icons={locked ? undefined : toggle("icons")}
+                            assistant={callView.on || noAi ? undefined : toggle("assistant")}
+                            slides={callView.on ? undefined : toggle("slides")}
+                        />
+                        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+                            {!locked && <Toolbar selectedTool={selectedTool} onSelect={setSelectedTool} selectedColor={selectedColor} onColorSelect={setSelectedColor} sheet={sheetColor} />}
+                            <div ref={boardRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+                                <canvas
+                                    ref={canvasRef}
+                                    width={Math.round(dimensions.width * dimensions.ratio)}
+                                    height={Math.round(dimensions.height * dimensions.ratio)}
+                                    style={{ width: dimensions.width, height: dimensions.height }}
+                                    className="absolute left-0 top-0"
+                                    onDragOver={(e) => { if (!locked && e.dataTransfer.types.includes(ICON_DRAG)) e.preventDefault(); }}
+                                    onDrop={(e) => {
+                                        const dragged = e.dataTransfer.getData(ICON_DRAG);
+                                        if (!dragged) return;
+                                        e.preventDefault();
+                                        try { addIcon(JSON.parse(dragged), e); } catch { /* not one of ours */ }
+                                    }}
+                                ></canvas>
+                                {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
+                                    <UmlOptions tool={selectedTool} classKind={classKind} onClassKind={setClassKind} relation={relation} onRelation={setRelation} />
+                                )}
                             </div>
                         </div>
-                    )}
 
-                    {/* Floating Controls for Canvas Only mode */}
-                    {viewMode === "canvas" && (
-                        <>
-                            {/* Floating Sidebar (Palette) */}
-                            <Sidebar 
-                                selectedBgColor={backgroundColor} 
-                                onBgColorSelect={setBackgroundColor} 
-                                inline={false}
+                        {umlTarget && (
+                            <UmlEditor
+                                key={umlTarget.shape.id}
+                                target={umlTarget}
+                                area={boardArea()}
+                                onSave={(id, content) => drawerRef.current?.updateUml(id, content) ?? false}
+                                onDelete={(id) => drawerRef.current?.deleteShape(id)}
+                                onClose={closeUmlEditor}
                             />
-
-                            {/* Floating Undo/Redo */}
-                            <div className="absolute bottom-24 md:bottom-8 left-4 z-50 flex flex-col gap-2 bg-white/90 backdrop-blur-sm p-1.5 rounded-2xl shadow-xl border border-gray-200">
-                                <button 
-                                    onClick={() => drawerRef.current?.undo()}
-                                    className="p-2.5 hover:bg-gray-100 rounded-xl transition-colors text-gray-700"
-                                    title="Undo (Ctrl+Z)"
-                                >
-                                    <Undo className="w-5 h-5" />
-                                </button>
-                                <div className="h-px bg-gray-100 mx-1" />
-                                <button 
-                                    onClick={() => drawerRef.current?.redo()}
-                                    className="p-2.5 hover:bg-gray-100 rounded-xl transition-colors text-gray-700"
-                                    title="Redo (Ctrl+Y)"
-                                >
-                                    <Redo className="w-5 h-5" />
-                                </button>
-                            </div>
-                        </>
-                    )}
-
-                    <Toolbar 
-                        selectedTool={selectedTool} 
-                        onSelect={(t) => setSelectedTool(t)} 
-                        selectedColor={selectedColor}
-                        onColorSelect={(c) => setSelectedColor(c)}
-                        onDownload={handleDownload}
-                        onImageUpload={handleImageUpload}
-                        onResetView={() => drawerRef.current?.resetView()}
-                        zoom={zoom}
-                        vertical={viewMode === "both"}
-                        pptOpen={pptOpen}
-                        onPptToggle={() => setPptOpen(!pptOpen)}
-                        chatOpen={chatOpen}
-                        onChatToggle={() => setChatOpen(!chatOpen)}
-                    />
-
-                    <PPTBuilder 
-                        isOpen={pptOpen} 
-                        onClose={() => setPptOpen(false)}
-                        onCaptureRequest={() => setSelectedTool("ppt-capture")}
-                        slides={slides}
-                        onDeleteSlide={handleDeleteSlide}
-                    />
-
-                    <ChatSidebar 
-                        isOpen={chatOpen} 
-                        onClose={() => setChatOpen(false)} 
-                        roomId={roomId} 
-                        socket={socket}
-                        userId={myUserInfo.userId}
-                    />
-
-                    <VoiceChat 
-                        roomId={roomId} 
-                        socket={socket} 
-                        userId={myUserInfo.userId}
-                        userName={myUserInfo.name}
-                    />
-
-                    <canvas 
-                        ref={canvasRef} 
-                        width={dimensions.width} 
-                        height={dimensions.height} 
-                        className={`border-l border-gray-200 shadow-inner ${selectedTool === "ppt-capture" ? "cursor-crosshair" : ""}`}
-                    ></canvas>
+                        )}
+                        {sequenceTarget && (
+                            <SequenceEditor
+                                key={sequenceTarget.shape.id}
+                                shape={sequenceTarget.shape}
+                                classes={boardClasses}
+                                area={boardArea()}
+                                onChange={(id, content) => {
+                                    const saved = drawerRef.current?.updateSequence(id, content) ?? false;
+                                    keepSequenceVisible(id);
+                                    return saved;
+                                }}
+                                onDelete={(id) => drawerRef.current?.deleteShape(id)}
+                                onClose={() => {
+                                    const shape = drawerRef.current?.shapes().find((s) => s.id === sequenceTarget.shape.id);
+                                    // Opened by mistake, so leave nothing behind
+                                    if (shape?.type === "sequence" && !shape.text.trim() && !shape.title.trim()) drawerRef.current?.deleteShape(shape.id);
+                                    setSequenceTarget(null);
+                                    setSelectedTool("select");
+                                }}
+                            />
+                        )}
+                    </div>
                 </div>
-            )}
-            
-            {/* Global Draggable Floating Timer */}
-            <Timer />
+
+                <IconPanel open={panel === "icons" && !locked} onClose={closePanel} onPick={(icon) => addIcon(icon)} />
+                <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAi} onClose={closePanel} />
+                <PPTBuilder
+                    isOpen={panel === "slides" && !callView.on}
+                    onClose={closePanel}
+                    capturing={selectedTool === "ppt-capture"}
+                    onCaptureRequest={() => setSelectedTool(selectedTool === "ppt-capture" ? "select" : "ppt-capture")}
+                    slides={slides}
+                    onDeleteSlide={(id) => setSlides(prev => prev.filter(s => s.id !== id))}
+                />
+                <ChatSidebar isOpen={panel === "chat" && !callView.on} onClose={closePanel} roomId={roomId} socket={socket} userId={myUserInfo.userId} onUnread={setUnread} />
+                <InterviewerPanel roomId={roomId} status={panelStatus} live={live} open={panel === "tools"} onClose={closePanel} {...(isLld && { diagramText, codeText })} />
+                <NoticeArea />
+            </div>
+            {helpOpen && <ShortcutHelp interview={inInterview} panels={viewKeys(waiting ? [] : tabs).map(({ view, key }) => [view === "Board" || view === "Split" ? view : tabLabel(view, !!track), key])} onClose={() => setHelpOpen(false)} />}
         </div>
     );
 }

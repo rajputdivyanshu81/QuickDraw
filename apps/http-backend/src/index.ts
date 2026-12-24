@@ -1,17 +1,26 @@
 import express, { Request, Response } from 'express';
 import { middleware } from './middleware.js';
+import { createInterviewsRouter } from './interviews.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
+import { getRoomAccess } from '@repo/db/access';
+import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
 import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
-import { generatePaymentHash, verifyPaymentResponse } from './payment.js';
 import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
+import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
+import { createCallsRouter } from './calls.js';
+import { createQuestionsRouter } from './questions.js';
+import { createAiRouter } from './ai-routes.js';
+import { createReviewRouter } from './review-routes.js';
+import { createRunCodeRouter } from './run-code.js';
+import { userIdOf } from './http.js';
 
 dotenv.config();
 
-const app = express();
+export const app: express.Express = express();
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cors());
@@ -19,6 +28,15 @@ app.use(cors());
 console.log("HTTP Backend starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
 console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
+
+const CHAT_PAGE_SIZE = 1000;
+const MAX_ROW_ID = 2_147_483_647; // ids are 32-bit integers
+
+/** Looks up the caller's access to a room. `middleware` must have run first. */
+function roomAccess(req: Request, key: string) {
+    // @ts-ignore: set by middleware
+    return getRoomAccess(prismaClient, req.userId as string, key);
+}
 
 app.post("/room", middleware, async (req: Request, res: Response) => {
     const parsedData = CreateRoomSchema.safeParse(req.body);
@@ -51,74 +69,87 @@ app.post("/room", middleware, async (req: Request, res: Response) => {
 
 app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
     try {
-        const roomIdStr = req.params.roomId as string;
-        let roomId = Number(roomIdStr);
+        const access = await roomAccess(req, req.params.roomId as string);
+        if (access.status === "denied") {
+            res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
+        // A room opened by name may not exist until its WebSocket join creates it.
+        if (access.status === "missing") {
+            res.json({ messages: [] });
+            return;
+        }
 
-        if (isNaN(roomId)) {
-            // Must be a slug, resolve it to ID
-            const room = await prismaClient.room.findFirst({
-                where: { slug: roomIdStr }
-            });
-            if (room) {
-                roomId = room.id;
-            } else {
-                res.json({ messages: [] });
-                return;
-            }
+        // Oldest first, one page at a time. The caller asks again with `after` set
+        // to `nextCursor` until there is none.
+        const after = Number(req.query.after ?? 0);
+        if (!Number.isInteger(after) || after < 0 || after > MAX_ROW_ID) {
+            res.status(400).json({ message: "after must be a row id" });
+            return;
         }
 
         const messages = await prismaClient.chat.findMany({
             where: {
-                roomId: roomId
+                roomId: access.roomId,
+                id: { gt: after }
             },
             orderBy: {
                 id: "asc"
             },
-            take: 1000
+            take: CHAT_PAGE_SIZE
         });
 
+        const last = messages[messages.length - 1];
         res.json({
-            messages
+            messages,
+            nextCursor: messages.length === CHAT_PAGE_SIZE && last ? last.id : null
         })
     } catch (e) {
-        console.log(e);
-        res.json({
-            messages: []
-        })
+        // Not an empty list: that would look like the end of the board
+        console.error(e);
+        res.status(500).json({ message: "Error fetching drawings" });
     }
 })
 
+// Public, so it returns only what is needed to open a link room.
 app.get("/room/:slug", async (req: Request, res: Response) => {
-    const slug = req.params.slug as string;
-    const room = await prismaClient.room.findFirst({
-        where: {
-            slug
-        }
-    });
-
-    res.json({
-        room
-    })
+    try {
+        const room = await prismaClient.room.findFirst({
+            where: { slug: req.params.slug as string, visibility: "LINK" },
+            select: { id: true, slug: true }
+        });
+        res.json({ room });
+    } catch (e) {
+        // Express 4 does not catch async errors. Uncaught, this would stop the server.
+        console.error(e);
+        res.status(500).json({ message: "Error finding room" });
+    }
 })
 
 app.get("/document/:roomId", middleware, async (req: Request, res: Response) => {
     try {
-        const roomIdStr = req.params.roomId as string;
-        let roomId = Number(roomIdStr);
-        let room;
-
-        if (isNaN(roomId)) {
-            room = await prismaClient.room.findFirst({ where: { slug: roomIdStr } });
-        } else {
-            room = await prismaClient.room.findFirst({ where: { id: roomId } });
-        }
-
-        if (!room) {
+        const access = await roomAccess(req, req.params.roomId as string);
+        if (access.status === "missing") {
             res.status(404).json({ message: "Room not found" });
             return;
         }
+        if (access.status === "denied") {
+            res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
 
-        res.json({ document: room.document || "" });
+        // System design notes start with the problem, which is secret until the interview starts
+        if (await loadCandidatePhase(prismaClient, access.role, access.roomId) === "waiting") {
+            res.json({ document: "" });
+            return;
+        }
+
+        const room = await prismaClient.room.findUnique({
+            where: { id: access.roomId },
+            select: { document: true }
+        });
+
+        res.json({ document: room?.document || "" });
     } catch (e) {
         console.error(e);
         res.status(500).json({ message: "Error fetching document" });
@@ -127,23 +158,32 @@ app.get("/document/:roomId", middleware, async (req: Request, res: Response) => 
 
 app.put("/document/:roomId", middleware, async (req: Request, res: Response) => {
     try {
-        const roomIdStr = req.params.roomId as string;
-        let roomId = Number(roomIdStr);
         const { document } = req.body;
-
-        if (isNaN(roomId)) {
-            const room = await prismaClient.room.findFirst({ where: { slug: roomIdStr } });
-            if (room) roomId = room.id;
+        if (typeof document !== "string") {
+            res.status(400).json({ message: "document must be a string" });
+            return;
         }
 
-        if (isNaN(roomId)) {
+        const access = await roomAccess(req, req.params.roomId as string);
+        if (access.status === "missing") {
             res.status(404).json({ message: "Room not found" });
+            return;
+        }
+        if (access.status === "denied") {
+            res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
+
+        const phase = await loadCandidatePhase(prismaClient, access.role, access.roomId);
+        if (phase !== "open") {
+            res.status(409).json({ message: phase === "waiting" ? "The interview has not started" : "The interview is finished" });
             return;
         }
 
         await prismaClient.room.update({
-            where: { id: roomId },
-            data: { document }
+            where: { id: access.roomId },
+            data: { document },
+            select: { id: true }
         });
 
         res.json({ success: true });
@@ -156,90 +196,23 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 
 
 
-app.post("/ai-chat", async (req: Request, res: Response) => {
-    const { messages } = req.body;
-    const apiKey = process.env.GROQ_API_KEY;
+app.use("/questions", createQuestionsRouter());
+app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
-    if (!apiKey) {
-        res.status(500).json({ message: "AI service not configured" });
-        return;
-    }
+app.use(createCallsRouter());
+app.use(createAiRouter());
+app.use(createRunCodeRouter());
 
-    const systemPrompt = {
-        role: "system",
-        content: `You are the QuickDraw Workspace Assistant, an AI helper embedded inside the QuickDraw collaborative whiteboard and QuickDraft document editor workspace application.
-
-Your scope is STRICTLY LIMITED to helping users with topics directly related to this application:
-1. QuickDraw Whiteboard & Canvas (drawing shapes like rectangles, circles, pencils, lines, arrows, erasing, color palettes, laser pointers, zoom, panning).
-2. QuickDraft Document Editor (writing notes, document block/inline formatting, titles, syncing).
-3. Workspace Collaboration (real-time rooms, voice chat, room text chat).
-4. PPT Slide Generation (capturing whiteboard elements, building slides, presentations).
-5. Brainstorming, structuring documentation, sketching layouts, and collaborating inside this workspace.
-
-GUARDRAILS:
-- You must ONLY assist with questions, writing, brainstorming, and tasks directly relevant to this collaborative workspace.
-- If the user asks about unrelated topics (e.g., cooking recipes, general history, math solver, non-workspace coding, trivia, unrelated science, travel, general essays, etc.), you must politely but firmly decline to answer, explaining that you are a specialized assistant dedicated only to this collaborative workspace.`
-    };
-
-    const MAX_RETRIES = 3;
-    const TIMEOUT_MS = 15000;
-
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-        try {
-            const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-                method: "POST",
-                headers: {
-                    "Authorization": `Bearer ${apiKey}`,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    messages: [systemPrompt, ...messages],
-                    model: "llama-3.3-70b-versatile"
-                }),
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-
-            const data = await response.json();
-            if (!response.ok) {
-                // If it's a 4xx error (other than 429), it's likely a bad request, don't retry
-                if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-                    res.status(response.status).json({ message: data.error?.message || "Bad Request to AI provider" });
-                    return;
-                }
-                throw new Error(data.error?.message || "Failed to fetch from Groq");
-            }
-
-            // Basic validation to ensure the JSON isn't completely hallucinatory
-            if (!data.choices || !Array.isArray(data.choices) || data.choices.length === 0) {
-                throw new Error("AI returned malformed or empty response structure");
-            }
-
-            res.json(data);
-            return; // Success, exit loop
-        } catch (e: any) {
-            clearTimeout(timeoutId);
-            
-            const isAbort = e.name === "AbortError";
-            console.error(`AI Chat Attempt ${attempt} Failed:`, isAbort ? "Request timed out" : e.message);
-
-            if (attempt === MAX_RETRIES) {
-                const status = isAbort ? 504 : 500;
-                const message = isAbort ? "The AI took too long to respond." : "Internal Server Error";
-                res.status(status).json({ message: e.message || message });
-                return;
-            }
-
-            // Exponential backoff: wait 1s, then 2s
-            await new Promise(resolve => setTimeout(resolve, attempt * 1000));
-        }
-    }
+const slidesLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 10,
+    keyGenerator: userIdOf,
+    message: { message: 'You have made many slide files. Wait a minute and try again.' },
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
 });
 
-app.post("/generate-ppt", async (req: Request, res: Response) => {
+app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: Response) => {
     try {
         const { slides } = req.body;
         if (!slides || !Array.isArray(slides)) {
@@ -312,6 +285,55 @@ app.post("/generate-ppt", async (req: Request, res: Response) => {
                                 flipV: (el.startX < el.endX) !== (el.startY < el.endY),
                             });
                             break;
+                        case "arrow":
+                            slide.addShape(pres.ShapeType.line, {
+                                x: Math.min(el.startX, el.endX) * scaleX,
+                                y: Math.min(el.startY, el.endY) * scaleY,
+                                w: Math.abs(el.endX - el.startX) * scaleX,
+                                h: Math.abs(el.endY - el.startY) * scaleY,
+                                line: { color, width: 1.5, endArrowType: "triangle" },
+                                flipH: el.startX > el.endX,
+                                flipV: el.startY > el.endY,
+                            });
+                            break;
+                        // Lines and arrowheads of UML connectors, and the dividers in class boxes
+                        case "path": {
+                            const xs = el.points.map((p: any) => p.x);
+                            const ys = el.points.map((p: any) => p.y);
+                            const left = Math.min(...xs);
+                            const top = Math.min(...ys);
+                            slide.addShape("custGeom" as any, { // the library's types leave this name out
+                                x: left * scaleX,
+                                y: top * scaleY,
+                                // PowerPoint does not draw custom shapes with no width or height
+                                w: Math.max((Math.max(...xs) - left) * scaleX, 0.001),
+                                h: Math.max((Math.max(...ys) - top) * scaleY, 0.001),
+                                points: [
+                                    ...el.points.map((p: any) => ({ x: (p.x - left) * scaleX, y: (p.y - top) * scaleY })),
+                                    ...(el.closed ? [{ close: true as const }] : []),
+                                ],
+                                line: { color, width: 1.25, dashType: el.dashed ? "dash" : "solid" },
+                                fill: el.fill === "color" ? { color } : el.fill === "background" ? shapeFill : undefined,
+                            });
+                            break;
+                        }
+                        case "label":
+                            slide.addText(el.text, {
+                                x: el.x * scaleX,
+                                y: el.y * scaleY,
+                                w: el.width * scaleX,
+                                h: el.height * scaleY,
+                                fontSize: Math.max(1, el.fontSize * Math.min(scaleX, scaleY) * 72),
+                                fontFace: "Consolas",
+                                bold: el.bold === true,
+                                italic: el.italic === true,
+                                align: el.align,
+                                valign: "middle",
+                                margin: 0,
+                                wrap: false,
+                                color,
+                            });
+                            break;
                         case "text":
                             slide.addText(el.text, {
                                 x: el.x * scaleX,
@@ -380,102 +402,6 @@ app.post("/generate-ppt", async (req: Request, res: Response) => {
     }
 });
 
-app.post("/api/create-payment", middleware, async (req: Request, res: Response) => {
-    // @ts-ignore
-    const userId = req.userId;
-    const { amount, productInfo, firstName, email } = req.body;
-
-    if (!process.env.PAYU_MERCHANT_KEY || !process.env.PAYU_MERCHANT_SALT) {
-        console.error("CRITICAL: PAYU_MERCHANT_KEY or PAYU_MERCHANT_SALT missing in .env");
-        res.status(500).json({ message: "Payment gateway not configured. Merchant Key or Salt missing in backend .env" });
-        return;
-    }
-
-    const txnid = `tx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-
-    try {
-        await prismaClient.payment.create({
-            data: {
-                txnId: txnid,
-                amount: parseFloat(amount),
-                status: "PENDING",
-                userId: userId
-            }
-        });
-
-        const hash = generatePaymentHash({
-            key: process.env.PAYU_MERCHANT_KEY,
-            txnid: txnid,
-            amount: amount,
-            productinfo: productInfo,
-            firstname: firstName,
-            email: email,
-            salt: process.env.PAYU_MERCHANT_SALT
-        });
-
-        res.json({
-            key: process.env.PAYU_MERCHANT_KEY,
-            txnid: txnid,
-            amount: amount,
-            productinfo: productInfo,
-            firstname: firstName,
-            email: email,
-            phone: '9999999999',
-            hash: hash,
-            surl: `${process.env.FRONTEND_URL || 'http://localhost:3000'}/payment-success`,
-            furl: `${process.env.FRONTEND_URL || 'http://localhost:3000'}/payment-failure`
-        });
-    } catch (e) {
-        console.error("Create payment error:", e);
-        res.status(500).json({ message: "Failed to initiate payment" });
-    }
-});
-
-app.post("/api/payment-callback", async (req: Request, res: Response) => {
-    const payuData = req.body;
-
-    if (!process.env.PAYU_MERCHANT_SALT) {
-        res.status(500).json({ message: "Auth config missing" });
-        return;
-    }
-
-    const isValid = verifyPaymentResponse(payuData, process.env.PAYU_MERCHANT_SALT);
-
-    if (!isValid) {
-        console.error("Invalid payment hash received!");
-        res.status(400).send("Invalid Hash");
-        return;
-    }
-
-    const { txnid, status } = payuData;
-
-    try {
-        if (status === "success") {
-            const payment = await prismaClient.payment.update({
-                where: { txnId: txnid },
-                data: { status: "SUCCESS" }
-            });
-
-            await prismaClient.user.update({
-                where: { id: payment.userId },
-                data: { isLifetimeSubscriber: true }
-            });
-
-            console.log(`Payment success: ${txnid} for user ${payment.userId}`);
-        } else {
-            await prismaClient.payment.update({
-                where: { txnId: txnid },
-                data: { status: "FAILURE" }
-            });
-        }
-
-        res.status(200).send("Callback Processed");
-    } catch (e) {
-        console.error("Payment callback processing error:", e);
-        res.status(500).send("Error");
-    }
-});
-
 const tokenRateLimiter = rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute
     max: 20, // Limit each IP to 20 requests per `window` (here, per 1 minute)
@@ -487,7 +413,7 @@ const tokenRateLimiter = rateLimit({
 app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request, res: Response) => {
     // @ts-ignore
     const userId = req.userId;
-    const roomName = req.body.roomName || `interview-${userId}`;
+    const requested = req.body.roomName;
     const participantName = `User-${userId}`;
 
     if (!process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET) {
@@ -496,9 +422,32 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
     }
 
     try {
+        // The server picks the voice room. Whoever holds this token can listen in.
+        let roomName = `interview-${userId}`;
+        let metadata: string | undefined;
+        if (requested !== undefined) {
+            const access = await roomAccess(req, String(requested).replace(/^interview-/, ""));
+            if (access.status === "missing") {
+                res.status(404).json({ message: "Room not found" });
+                return;
+            }
+            if (access.status === "denied") {
+                res.status(403).json({ message: "You do not have access to this room" });
+                return;
+            }
+            const ai = await prepareAiInterviewer(access.roomId, access.role);
+            if (!ai.allowed) {
+                res.status(403).json({ message: AI_OFF_MESSAGE });
+                return;
+            }
+            roomName = aiRoomName(access.roomId);
+            metadata = ai.metadata;
+        }
+
         const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
             identity: participantName,
             name: participantName,
+            metadata,
         });
 
         at.addGrant({ 
@@ -521,7 +470,11 @@ app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request
     }
 });
 
+app.use(createReviewRouter());
+
 const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-});
+if (process.env.NODE_ENV !== "test") {
+    app.listen(PORT, () => {
+        console.log(`Server is running on port ${PORT}`);
+    });
+}

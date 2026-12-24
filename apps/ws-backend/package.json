@@ -8,23 +8,30 @@
     "dev": "npx tsx --env-file=.env ./src/index.ts",
     "lint": "tsc --noEmit",
     "check-types": "tsc --noEmit",
-    "test": "echo \"No tests yet\""
+    "test": "vitest run"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "@clerk/backend": "^2.33.3",
+    "@repo/common": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/jsonwebtoken": "^9.0.8",
     "@types/ws": "^8.5.14",
     "jsonwebtoken": "^9.0.2",
-    "ws": "^8.18.0"
+    "lib0": "^0.2.117",
+    "ws": "^8.18.0",
+    "yjs": "^13.6.33",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@repo/backend-common": "workspace:*",
     "@repo/db": "workspace:*",
-    "@repo/typescript-config": "workspace:*"
+    "@repo/typescript-config": "workspace:*",
+    "typescript": "5.8.3",
+    "vitest": "^4.1.12",
+    "y-protocols": "^1.0.7"
   },
   "description": "",
   "engines": {

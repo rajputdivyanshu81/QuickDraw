@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { verifyToken } from '@clerk/backend';
 import { prismaClient } from '@repo/db/client';
+import { syncUser } from '@repo/db/user-sync';
 
 interface CustomRequest extends Request {
     userId?: string;
@@ -16,12 +17,11 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
         return;
     }
 
+    let user: { id: string; email: string; name: string };
     try {
-        console.log("Middleware received Authorization header:", token ? token.substring(0, 50) + "..." : "EMPTY");
 
         // Remove 'Bearer ' prefix if present
         jwt = token.startsWith("Bearer ") ? token.split(" ")[1] ?? token : token;
-        console.log("Extracted JWT for verification:", jwt ? jwt.substring(0, 20) + "..." : "EMPTY");
 
         const decoded = await verifyToken(jwt, {
             secretKey: process.env.CLERK_SECRET_KEY,
@@ -39,35 +39,27 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
         const email = (decoded as any).email || (decoded as any).email_address || `${decoded.sub}@clerk.com`;
         const name = (decoded as any).name || (decoded as any).first_name || "User";
 
-        // Sync user to local DB if not exists
-        // Note: For a production app, use webhooks for syncing. 
-        // This is a simplified version for development.
-        await prismaClient.user.upsert({
-            where: { id: decoded.sub },
-            update: {
-                email,
-                name
-            },
-            create: {
-                id: decoded.sub,
-                email,
-                password: "", // Not used with Clerk
-                name
-            }
-        });
-
-        req.userId = decoded.sub;
-        next();
+        user = { id: decoded.sub, email, name };
     } catch (err: any) {
         console.error("Auth error details:", {
             message: err.message,
             stack: err.stack,
             reason: err.reason, // Clerk specific sometimes
-            tokenSnippet: jwt ? jwt.substring(0, 10) + "..." : "NONE"
         });
         res.status(403).json({
-            message: "Unauthorized",
-            debug: err.message || "Unknown auth error"
+            message: "Unauthorized"
         });
+        return;
     }
+
+    // Kept apart from the login check: a database that is slow to wake is not a bad login.
+    try {
+        await syncUser(prismaClient, user);
+    } catch (e) {
+        console.error("Could not save the signed-in user:", e);
+        res.status(503).json({ message: "QuickDraw is starting up. Try again in a moment." });
+        return;
+    }
+    req.userId = user.id;
+    next();
 }

@@ -1,0 +1,283 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { InterviewStatus } from "@/hooks/useInterviews";
+import { formatDate } from "@/lib/interview-labels";
+import type { LiveInterview } from "@/lib/interviews-api";
+
+const mocks = vi.hoisted(() => ({ initDraw: vi.fn(), mounts: { code: 0, notes: 0 }, codeProps: {} as Record<string, unknown>, notesProps: {} as Record<string, unknown> }));
+vi.mock("@/draw", () => ({ initDraw: mocks.initDraw }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
+vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "me", getToken: async () => "jwt" }) }));
+vi.mock("next/dynamic", async () => {
+    const { useEffect } = await import("react");
+    return {
+        default: () => function FakeCode(props: Record<string, unknown>) {
+            mocks.codeProps = props;
+            useEffect(() => { mocks.mounts.code++; }, []);
+            return <textarea aria-label="fake code" />;
+        }
+    };
+});
+vi.mock("./DocumentEditor", async () => {
+    const { useEffect } = await import("react");
+    return {
+        DocumentEditor: (props: Record<string, unknown>) => {
+            mocks.notesProps = props;
+            useEffect(() => { mocks.mounts.notes++; }, []);
+            return <textarea aria-label="fake notes" />;
+        }
+    };
+});
+vi.mock("./RoomRail", () => ({
+    RoomRail: ({ view, onView, textLabel, ai, talk }: { view: string; onView: (view: string) => void; textLabel: string; ai: React.ReactNode; talk: React.ReactNode }) => (
+        <nav data-view={view} data-text={textLabel}>
+            {["document", "both", "canvas"].map((v) => <button key={v} data-to={v} onClick={() => onView(v)} />)}{ai}{talk}
+        </nav>
+    )
+}));
+vi.mock("./VoiceInterviewer", () => ({ VoiceInterviewer: ({ offered }: { offered: boolean }) => <i data-ai={String(offered)} /> }));
+vi.mock("./call/CallButton", () => ({ CallButton: () => <button data-call /> }));
+vi.mock("./ChatSidebar", () => ({ ChatSidebar: () => null }));
+vi.mock("./AssistantPanel", () => ({ AssistantPanel: () => null }));
+vi.mock("./UmlEditor", () => ({ UmlEditor: () => null }));
+vi.mock("./SequenceEditor", () => ({ MARGIN: 0, MAX_HEIGHT: 0, SequenceEditor: () => null }));
+vi.mock("./interview/InterviewerPanel", () => ({ panelTitle: () => "Tools", InterviewerPanel: ({ open }: { open: boolean }) => <i data-tools={String(open)} /> }));
+
+import { Canvas } from "./Canvas";
+
+let root: Root, box: HTMLElement;
+const socket = Object.assign(new EventTarget(), { readyState: 0, send: vi.fn() }) as unknown as WebSocket;
+const ORDINARY = { details: null, refused: true, refresh: async () => false, patch: () => { } } as unknown as InterviewStatus;
+const interview = (change: Partial<LiveInterview>) => ({
+    ...ORDINARY, refused: false,
+    details: { reviews: [], interview: {
+        roomId: 1, mode: "company", role: "OWNER", track: null, problemId: null, question: null, roundMinutes: 60, stage: "CLARIFY", stageEndsAt: null,
+        startedAt: "2026-01-01T00:00:00Z", endedAt: null, workLocksAt: null, aiEnabled: false, revealedHints: 0, pausedSeconds: null, cancelledAt: null,
+        followUps: [], followUpCount: 0, ...change
+    } }
+}) as unknown as InterviewStatus;
+
+const show = (status = ORDINARY) => act(async () => root.render(<Canvas roomId="1" socket={socket} token={`a.${btoa('{"sub":"me"}')}.c`} interviewStatus={status} />));
+const open = async (query: string, status?: InterviewStatus) => {
+    window.history.replaceState(null, "", `/canvas/1${query}`);
+    await show(status);
+};
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => box.querySelector<T>(selector);
+const switcher = () => $('[aria-label="Your screen"]');
+const press = (name: string) => act(async () => [...box.querySelectorAll("button")].find((b) => b.textContent === name)!.click());
+const view = () => $("nav")!.dataset.view;
+const tabs = () => [...box.querySelectorAll('[role="tab"]')].map((t) => `${t.textContent}${t.getAttribute("aria-selected") === "true" ? "*" : ""}`).join(" ");
+const alt = (digit: number) => act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { altKey: true, code: `Digit${digit}`, bubbles: true })); });
+const visible = (label: string) => !$(`[aria-label="${label}"]`)!.closest("[hidden], .hidden");
+
+beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", class { constructor(private measured: () => void) { } observe() { this.measured(); } disconnect() { } });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
+    const noop = () => { };
+    mocks.initDraw.mockResolvedValue(new Proxy({}, { get: (_, key) => key === "then" ? undefined : key === "shapes" ? () => [] : noop }));
+    mocks.initDraw.mockClear();
+    mocks.mounts = { code: 0, notes: 0 };
+    box = document.body.appendChild(document.createElement("div"));
+    root = createRoot(box);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    box.remove();
+    localStorage.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+});
+
+it("an ordinary room opens on the board, with a switch", async () => {
+    await open("");
+    expect(switcher()!.textContent).toBe("BoardHLDLLDDSA");
+    expect([view(), tabs(), $("nav")!.dataset.text]).toEqual(["canvas", "", "Notes"]);
+    expect(mocks.mounts).toEqual({ code: 0, notes: 0 });
+});
+
+it("switching keeps the board, the notes and the code, and remembers the tab", async () => {
+    await open("?x=1");
+    await press("DSA");
+    expect([view(), tabs(), window.location.search]).toEqual(["both", "Problem* Notes Code", "?x=1&screen=dsa"]);
+    const typed = { notes: $<HTMLTextAreaElement>('[aria-label="fake notes"]')!, code: $<HTMLTextAreaElement>('[aria-label="fake code"]')! };
+    typed.notes.value = "a"; typed.code.value = "b";
+    expect(mocks.codeProps.outline).toBeUndefined();
+    await press("Code");
+
+    await press("LLD");
+    expect(tabs()).toBe("Problem* Notes Code");
+    expect(mocks.codeProps.outline).toBeTypeOf("function");
+    await press("HLD");
+    expect(tabs()).toBe("Problem* Notes");
+    await press("Board");
+    expect([view(), window.location.search]).toEqual(["canvas", "?x=1"]);
+    expect(visible("fake code")).toBe(false);
+    await press("DSA");
+    expect(tabs()).toBe("Problem Notes Code*");
+    expect(visible("fake code")).toBe(true);
+
+    expect($('[aria-label="fake notes"]')).toBe(typed.notes);
+    expect($('[aria-label="fake code"]')).toBe(typed.code);
+    expect(mocks.mounts).toEqual({ code: 1, notes: 1 });
+    expect(mocks.initDraw).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the problem in the address, one for each screen", async () => {
+    await open("?screen=lld&problemId=elevator");
+    expect(box.textContent).toContain("Design an Elevator System");
+    await press("DSA");
+    expect(box.textContent).toContain("use Run with your own input");
+    const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, "two-sum");
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(window.location.search).toBe("?screen=dsa&problemId=two-sum");
+    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+    expect(box.textContent).toContain("You only fill in what is asked for");
+    await press("LLD");
+    expect(window.location.search).toBe("?screen=lld&problemId=elevator");
+});
+
+it("an interviewer keeps the problem, but the address they may share does not have it", async () => {
+    const pick = async (id: string) => {
+        const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, id);
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+    };
+    await open("?screen=dsa&problemId=valid-brackets", interview({}));
+    await pick("two-sum");
+    expect(window.location.search).toBe("?screen=dsa");
+    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+    await press("LLD");
+    await press("DSA");
+    expect(window.location.search).toBe("?screen=dsa");
+    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+
+    for (const other of [{ mode: "solo" }, { role: "CANDIDATE" }] as const) {
+        await show(interview(other));
+        await pick("valid-brackets");
+        expect(window.location.search).toBe("?screen=dsa&problemId=valid-brackets");
+    }
+});
+
+it("opens an old practice link on the HLD screen, and writes nothing into the notes", async () => {
+    await open("?problemId=tinyurl");
+    expect([view(), tabs()]).toEqual(["both", "Problem* Notes"]);
+    expect(box.textContent).toContain("Design a URL Shortener");
+    expect(mocks.notesProps.problemId).toBeUndefined();
+});
+
+it("the keys follow the screen", async () => {
+    await open("");
+    await alt(1); await alt(3);
+    expect(view()).toBe("canvas");
+    await alt(2);
+    expect(view()).toBe("both");
+    await press("DSA");
+    await alt(3);
+    expect(tabs()).toBe("Problem Notes Code*");
+    await alt(4);
+    expect(view()).toBe("canvas");
+    await alt(1);
+    expect([view(), tabs()]).toEqual(["both", "Problem* Notes Code"]);
+});
+
+it("offers the AI only where it fits, and tells it instead of removing it", async () => {
+    await open("");
+    const seen = [];
+    for (const name of ["HLD", "LLD", "DSA", "Board"]) {
+        await press(name);
+        seen.push($("[data-ai]")!.dataset.ai);
+    }
+    expect(seen).toEqual(["true", "false", "false", "true"]);
+});
+
+it("no switch before the server has said what kind of room it is", async () => {
+    await open("", { ...ORDINARY, refused: false });
+    expect(switcher()).toBeNull();
+    await show();
+    expect(switcher()).not.toBeNull();
+});
+
+it("interviews with a round have no switch and ignore the address", async () => {
+    await open("?screen=dsa", interview({ track: "LLD", problemId: "elevator" }));
+    expect(switcher()).toBeNull();
+    expect([view(), tabs(), $("nav")!.dataset.text]).toEqual(["both", "Brief* Notes Code", "Text"]);
+    expect(mocks.notesProps.problemId).toBeUndefined();
+    await press("Code");
+    await show(interview({ track: "HLD", problemId: "tinyurl" }));
+    expect(visible("fake notes")).toBe(true);
+    expect([tabs(), $("nav")!.dataset.text]).toEqual(["", "Notes"]);
+    expect(mocks.notesProps).toMatchObject({ problemId: "tinyurl", tabbed: false });
+});
+
+it("a candidate who waits sees only that, with or without a round", async () => {
+    for (const track of [null, "LLD"] as const) {
+        await open("?screen=lld", interview({ track, role: "CANDIDATE", startedAt: null }));
+        expect(switcher()).toBeNull();
+        expect(view()).toBe("both");
+        expect(box.textContent).toContain("Your interviewer will start soon");
+        expect($("textarea")).toBeNull();
+    }
+});
+
+it("tells a candidate who waits what is planned", async () => {
+    const startsAt = "2030-01-01T10:00:00Z";
+    await open("", interview({ role: "CANDIDATE", startedAt: null, title: "Backend round", startsAt, roundMinutes: 45 }));
+    expect(box.textContent).toContain("Backend round");
+    expect(box.textContent).toContain(`Planned for ${formatDate(startsAt)}, 45 minutes.`);
+    expect(box.textContent).toContain("Keep this tab open.");
+});
+
+it("tells a candidate who waits that it was cancelled", async () => {
+    await open("", interview({ role: "CANDIDATE", startedAt: null, title: "Backend round", startsAt: "2030-01-01T10:00:00Z", cancelledAt: "2026-01-01T00:00:00Z" }));
+    expect(box.textContent).toContain("This interview was cancelled");
+    expect(box.textContent).not.toContain("will start soon");
+    expect(box.textContent).not.toContain("Planned for");
+    expect($("textarea")).toBeNull();
+});
+
+it("choosing the question in the room moves everyone to the interview, without a restart", async () => {
+    await open("", interview({}));
+    expect(switcher()).not.toBeNull();
+    expect($("[data-tools]")!.dataset.tools).toBe("true");
+    await press("LLD");
+    await press("Code");
+    const code = $('[aria-label="fake code"]');
+    await show(interview({ track: "LLD", problemId: "elevator" }));
+    expect(switcher()).toBeNull();
+    expect(tabs()).toBe("Brief* Notes Code");
+    expect($('[aria-label="fake code"]')).toBe(code);
+    expect(mocks.mounts).toEqual({ code: 1, notes: 1 });
+    expect(mocks.initDraw).toHaveBeenCalledTimes(1);
+});
+
+it("the call stays in reach in call view, and the chat does not", async () => {
+    await open("", interview({ role: "CANDIDATE", track: "LLD" }));
+    expect($("#room")!.dataset.theme).toBe("light");
+    expect($("[data-call]")).not.toBeNull();
+    expect($('[title="Toggle Room Chat"]')).toBeNull();
+});
+
+it("puts the brief of a company interview into the notes only after the start, when the question is final", async () => {
+    const hld = { track: "HLD", problemId: "tinyurl" } as const;
+    // The socket has said it started, but this tab may still have an older question
+    await open("", interview({ ...hld, startedAt: null }));
+    await act(async () => {
+        const state = { type: "interview_state", stage: "CLARIFY", startedAt: "2026-01-01T00:00:00Z", endedAt: null, stageEndsAt: null, pausedSeconds: null, aiEnabled: false, revealedHints: 0, serverNow: "2026-01-01T00:00:00Z" };
+        socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(state) }));
+    });
+    expect(mocks.notesProps.problemId).toBeUndefined();
+    await show(interview({ ...hld, problemId: "instagram" }));
+    expect(mocks.notesProps.problemId).toBe("instagram");
+    await show(interview({ ...hld, mode: "solo", startedAt: null }));
+    expect(mocks.notesProps.problemId).toBe("tinyurl");
+});

@@ -1,90 +1,55 @@
 "use client";
-import { useEffect, useState, Suspense } from "react";
-import { useAuth } from "@clerk/nextjs";
+import { Suspense, type ReactNode } from "react";
+import Link from "next/link";
+import { CallRoom } from "./call/CallRoom";
 import { Canvas } from "./Canvas";
-import { WS_URL } from "@/config";
+import { LogoMark } from "./landing/Logo";
+import { Notice } from "./Notice";
+import { useInterviewsApi, useInterviewStatus } from "@/hooks/useInterviews";
+import { useRoomSocket } from "@/hooks/useRoomSocket";
+
+/** Instead of the room, while it loads or when it cannot open. */
+function Message({ children, busy = false }: { children: ReactNode; busy?: boolean }) {
+    return (
+        <main className="flex h-dvh flex-col items-center justify-center gap-5 p-6 text-center text-lg">
+            <span className={busy ? "motion-safe:animate-pulse" : ""}><LogoMark size={64} /></span>
+            {children}
+        </main>
+    );
+}
 
 export function RoomCanvas({ roomId }: { roomId: string }) {
-    const { getToken, isLoaded, isSignedIn } = useAuth();
-    const [error, setError] = useState<string | null>(null);
-    const [socket, setSocket] = useState<WebSocket | null>(null);
-    const [token, setToken] = useState<string | null>(null);
-
-    useEffect(() => {
-        if (!isLoaded || !isSignedIn) return;
-
-        const wsRef: { current: WebSocket | null } = { current: null };
-
-        const initWs = async () => {
-            try {
-                const authToken = await getToken({ skipCache: true });
-                if (!authToken) {
-                    console.error("No auth token received from Clerk");
-                    setError("Authentication failed: No token received.");
-                    return;
-                }
-                console.log("Auth token received, length:", authToken.length);
-                setToken(authToken);
-
-                console.log("Attempting WebSocket connection with URL:", WS_URL);
-                const ws = new WebSocket(`${WS_URL}?token=${authToken}`);
-                wsRef.current = ws;
-                
-                ws.onopen = () => {
-                    console.log("WebSocket connection opened for room:", roomId);
-                    setSocket(ws);
-                    ws.send(JSON.stringify({
-                        type: "join_room",
-                        roomId
-                    }));
-                };
-
-                ws.onerror = (_e) => {
-                    console.error("WebSocket error:", _e);
-                    setError("Failed to connect to the drawing server. Please try again.");
-                };
-                
-                ws.onclose = () => {
-                    console.log("Disconnected from server");
-                };
-
-            } catch {
-                setError("Authentication failed.");
-            }
-        };
-
-        initWs();
-
-        return () => {
-            if (wsRef.current) {
-                console.log("Closing WebSocket for room:", roomId);
-                wsRef.current.close();
-            }
-        };
-    }, [roomId, isLoaded, isSignedIn, getToken]);
+    const { error, socket, status, token, everLive } = useRoomSocket(roomId);
+    // Asked for here, so it loads while the drawing server connects
+    const interviewStatus = useInterviewStatus(roomId);
+    const api = useInterviewsApi();
 
     if (error) {
-        return <div className="flex justify-center items-center h-screen bg-white text-red-500 font-semibold">{error}</div>;
+        return <Message><p role="alert" className="max-w-md">{error}</p><Link href="/" className="rm-btn">Back to the home page</Link></Message>;
     }
-
-    if (!socket || !token) {
-        return (
-            <div className="flex flex-col justify-center items-center h-screen bg-white text-gray-800">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600 mb-4"></div>
-                <p className="text-lg">Connecting to drawing server...</p>
-            </div>
-        );
+    if (!socket || !token || !everLive) {
+        return <Message busy><p role="status">{status === "reconnecting" ? "Can't reach the drawing server. Still trying..." : "Opening the room..."}</p></Message>;
     }
+    // RoomSocket has everything the board, chat and call use from a WebSocket
+    const live = socket as unknown as WebSocket;
     return (
-        <div className="h-screen w-screen overflow-hidden bg-[#121212]">
-            <Suspense fallback={
-                <div className="flex flex-col justify-center items-center h-screen bg-[#121212] text-gray-200">
-                    <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-500 mb-4"></div>
-                    <p className="text-lg">Initializing canvas workspace...</p>
-                </div>
-            }>
-                <Canvas roomId={roomId} socket={socket} token={token} />
+        <CallRoom
+            roomId={roomId}
+            api={api}
+            socket={live}
+            status={interviewStatus}
+            loading={(openBoard) => (
+                <Message busy>
+                    <p role="status">{openBoard ? "This takes longer than usual." : "Opening the room..."}</p>
+                    {openBoard && <button type="button" onClick={openBoard} className="rm-btn">Open the board now</button>}
+                </Message>
+            )}
+            reconnecting={status === "reconnecting" && <Notice role="alert">Connection lost. Reconnecting... Keep this tab open so your drawing is saved.</Notice>}
+        >
+            {/* Inside the call, so that waiting for the board cannot hide the videos */}
+            <Suspense fallback={<Message busy><p>Opening the room...</p></Message>}>
+                <Canvas roomId={roomId} socket={live} token={token} interviewStatus={interviewStatus} />
             </Suspense>
-        </div>
+        </CallRoom>
     );
 }

@@ -1,22 +1,27 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { SignedIn, SignedOut, UserButton } from "@clerk/nextjs";
 import { Menu, X } from "lucide-react";
 import { DOCS_URL } from "@/config/links";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { Logo } from "./Logo";
-import PracticeModal from "./PracticeModal";
 
-export default function Navbar() {
+// Holds every problem, so it only loads when someone opens it.
+const PracticeModal = dynamic(() => import("./PracticeModal"), { ssr: false });
+
+/** `grade` is the colour of the section behind the bar. */
+export default function Navbar({ grade = "theme" }: { grade?: string }) {
     const [menuOpen, setMenuOpen] = useState(false);
     const [practiceOpen, setPracticeOpen] = useState(false);
     const { createRoom, isCreating, error } = useCreateRoom();
     const closeMenu = () => setMenuOpen(false);
 
     return (
-        <header className="qd-nav">
+        <header className="qd-nav" data-grade={grade}>
             <Link href="/" className="qd-logo"><Logo /></Link>
 
             <nav id="site-menu" className={menuOpen ? "is-open" : ""} aria-label="Main">
@@ -29,10 +34,13 @@ export default function Navbar() {
                 </SignedOut>
                 <SignedIn>
                     <button type="button" onClick={() => { closeMenu(); setPracticeOpen(true); }}>Practice</button>
+                    <Link href="/interviews" onClick={closeMenu}>My interviews</Link>
+                    <Link href="/settings" onClick={closeMenu}>AI settings</Link>
                 </SignedIn>
             </nav>
 
             <div className="qd-nav-actions">
+                <ThemeToggle />
                 <SignedOut>
                     <Link href="/signup" className="qd-btn qd-btn-small">Sign up</Link>
                 </SignedOut>

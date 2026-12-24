@@ -17,7 +17,7 @@ This document outlines the planned features and improvements for QuickDraw.
 - [ ] **Export Options**: Export to SVG, PNG, and high-quality PDF.
 
 ## Phase 3: Team Collaboration (Upcoming 📅)
-- [ ] **Voice Chat**: Built-in audio for seamless brainstorming.
+- [x] **Video Calls**: Camera, microphone, screen sharing and recording in every room.
 - [ ] **Permissions System**: Read-only vs. Editor access for room members.
 - [ ] **Recording & Playback**: Record a drawing session and play it back like a video.
 - [ ] **Templates Gallery**: Pre-built templates for flowcharts, wireframes, and mind maps.

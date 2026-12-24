@@ -20,17 +20,25 @@ export default function HttpApiPage() {
     {
       method: 'GET',
       path: '/chats/:roomId',
-      desc: 'Fetch the last 1000 messages/strokes for a specific room.',
+      desc: 'Fetch messages/strokes for a specific room, oldest first, 1000 at a time. While nextCursor is not null, call again with ?after=nextCursor to get the next page.',
       auth: true,
-      response: { messages: 'array' }
+      response: { messages: 'array', nextCursor: 'number | null' }
     },
     {
       method: 'POST',
       path: '/ai-chat',
-      desc: 'Send a prompt to the AI Design Assistant (Groq/Llama 3.3).',
-      auth: false,
-      body: { messages: 'array' },
-      response: { choices: 'array' }
+      desc: 'Ask the AI assistant, using the caller\'s own AI key. The key is passed to the provider and never stored.',
+      auth: true,
+      body: { messages: 'array (1 to 20)', ai: '{ provider: anthropic | openai | xai | groq, apiKey, model }' },
+      response: { content: 'string' }
+    },
+    {
+      method: 'POST',
+      path: '/ai/check',
+      desc: 'Check an AI key and model by sending the provider one very short message.',
+      auth: true,
+      body: { ai: '{ provider, apiKey, model }' },
+      response: { ok: 'true' }
     },
     {
       method: 'POST',

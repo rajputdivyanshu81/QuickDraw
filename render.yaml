@@ -13,13 +13,18 @@ services:
         sync: false
       - key: CLERK_PUBLISHABLE_KEY
         sync: false
-      - key: PAYU_MERCHANT_KEY
+      - key: LIVEKIT_URL
         sync: false
-      - key: PAYU_MERCHANT_SALT
+      - key: LIVEKIT_API_KEY
         sync: false
-      - key: FRONTEND_URL
+      - key: LIVEKIT_API_SECRET
         sync: false
-      - key: GROQ_API_KEY
+      - key: STREAM_API_KEY
+        sync: false
+      - key: STREAM_API_SECRET
+        sync: false
+      # Optional. Empty uses Compiler Explorer and Wandbox for Java and C++, and off turns them off
+      - key: CODE_RUNNER_URL
         sync: false
 
   - type: web

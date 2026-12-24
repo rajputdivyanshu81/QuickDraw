@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
 import axios from "axios";
 import { HTTP_BACKEND } from "@/config";
+import { writeCache } from "./useInterviews";
 
 interface CreateRoomOptions {
     prefix?: "room" | "hld" | "lld";
@@ -20,7 +21,7 @@ function uniqueRoomName(prefix: string) {
 /** Creates a room and opens it. Signed-out visitors go to sign-up instead. */
 export function useCreateRoom() {
     const router = useRouter();
-    const { getToken, isLoaded, isSignedIn } = useAuth();
+    const { getToken, isLoaded, isSignedIn, userId } = useAuth();
     const [isCreating, setIsCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +39,18 @@ export function useCreateRoom() {
         setError(null);
         try {
             const token = await getToken();
+            if (prefix === "lld" && problemId) {
+                // Has a brief, stages and code. The AI interviewer stays off until it is started in the room.
+                const res = await axios.post(
+                    `${HTTP_BACKEND}/interviews`,
+                    { mode: "solo", track: "LLD", problemId },
+                    { headers: { Authorization: `Bearer ${token}` } }
+                );
+                const { interview } = res.data;
+                writeCache(`interview:${interview.roomId}:${userId}`, interview);
+                router.push(`/canvas/${interview.roomId}`);
+                return;
+            }
             const res = await axios.post(
                 `${HTTP_BACKEND}/room`,
                 { name: uniqueRoomName(prefix) },
@@ -46,7 +59,7 @@ export function useCreateRoom() {
             // Validation failures come back as a 200 without a roomId.
             if (!res.data?.roomId) throw new Error(res.data?.message || "No room id returned");
 
-            const query = problemId ? `?problemId=${encodeURIComponent(problemId)}` : "";
+            const query = problemId ? `?screen=hld&problemId=${encodeURIComponent(problemId)}` : "";
             router.push(`/canvas/${res.data.roomId}${query}`);
         } catch (e) {
             console.error("Failed to create room", e);
@@ -54,7 +67,7 @@ export function useCreateRoom() {
         } finally {
             setIsCreating(false);
         }
-    }, [getToken, isLoaded, isSignedIn, router]);
+    }, [getToken, isLoaded, isSignedIn, router, userId]);
 
     return { createRoom, isCreating, error };
 }

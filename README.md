@@ -1,100 +1,153 @@
+# QuickDraw
+
 [![CI](https://github.com/rajputdivyanshu81/QuickDraw/actions/workflows/ci.yml/badge.svg)](https://github.com/rajputdivyanshu81/QuickDraw/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Discussions](https://img.shields.io/github/discussions/rajputdivyanshu81/QuickDraw)](https://github.com/rajputdivyanshu81/QuickDraw/discussions)
-[![Contributors](https://img.shields.io/github/contributors/rajputdivyanshu81/QuickDraw)](https://github.com/rajputdivyanshu81/QuickDraw/graphs/contributors)
 
-# QuickDraw 🎨 ⚡
+**Draw anything. Defend everything.** QuickDraw is a shared whiteboard with everything a system design interview needs built in: problems, a timer, a code editor, video calls and a report. It is free and open source.
 
-[![CI](https://github.com/rajputdivyanshu81/QuickDraw/actions/workflows/ci.yml/badge.svg)](https://github.com/rajputdivyanshu81/QuickDraw/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square)](http://makeapullrequest.com)
-[![Built with Turbo](https://img.shields.io/badge/built%20with-turbo-000.svg?style=flat-square&logo=turborepo)](https://turbo.build/repo)
-[![pnpm](https://img.shields.io/badge/maintained%20with-pnpm-cc3534.svg?style=flat-square&logo=pnpm)](https://pnpm.io/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+**[Open QuickDraw](https://quick-draw-ai.vercel.app)** | [Documentation](https://quick-draw-docs.vercel.app) | [How to use it](USAGE.md) | [Discussions](https://github.com/rajputdivyanshu81/QuickDraw/discussions)
 
-QuickDraw is a high-performance, real-time collaborative whiteboarding application. Built with a modern monorepo architecture, it enables seamless stroke synchronization with ultra-low latency, AI-powered design assistance, and robust room-based collaboration.
+![The QuickDraw landing page](docs/images/landing.png)
 
-**🌐 Live Demo: [quick-draw-excelidraw-frontend.vercel.app](https://quick-draw-excelidraw-frontend.vercel.app)**
+## What you can do
 
-<img width="2852" height="1558" alt="image" src="https://github.com/user-attachments/assets/e94a035d-cf2e-41e7-b6b7-3239e6ff55d8" />
+### Draw together
+- Open a room, share the link and draw on the same board at the same time.
+- Pen, shapes, arrows, text, class boxes, sequence diagrams and a laser pointer, with zoom, undo and keyboard shortcuts.
+- Search more than 450 icons for system designs: clients, servers, databases, queues, AWS, Azure, Google Cloud, Kubernetes and many more.
+- Shared notes and chat beside the board. Export the board as an image or PDF, or build PowerPoint slides from it.
+- Light and dark theme, on a computer or a phone.
 
+### Switch between Board, HLD, LLD and DSA
+Every ordinary room has these four screens. Each person picks their own, while the board, notes and code stay shared.
 
-### 📖 Resources
-- [**Documentation**](./apps/docs) - Comprehensive guides, API reference, and architecture.
-- [**Contributing Guide**](./apps/docs/app/docs/contributing) - How to set up locally and contribute code.
-- [**Discussions**](https://github.com/rajputdivyanshu81/QuickDraw/discussions) - Connect with the community and share ideas.
+![A room with an HLD problem beside the board](docs/images/room-hld.png)
 
----
+| Screen | What it adds |
+| --- | --- |
+| HLD | 45 high-level design problems with requirements and scale numbers |
+| LLD | 33 low-level design problems, UML class boxes and a shared code editor |
+| DSA | The NeetCode 150: 150 coding problems with examples and tests. You write only the function or class |
 
-## 🚀 Features
+The code editor supports Java, Python, C++ and TypeScript, and can write class outlines from a class diagram.
 
-- **Real-Time Collaboration**: Stroke synchronization (approx. 50ms latency) using WebSockets.
-- **AI Integration**: Built-in AI chat powered by Groq (Llama 3.3) for design assistance.
-- **Private Drawing Rooms**: Create and join unique rooms for focused group brainstorming.
+### Run your code
+Choose a problem on the DSA screen and the function or class to fill in appears in **Code**. You do not write a `main` part. **Run** tries your code with the examples or your own test cases, and **Submit** checks it with all tests.
 
-<img width="2850" height="1566" alt="image" src="https://github.com/user-attachments/assets/439bf853-a3a0-460c-8ec4-848ad79323d2" />
+- It works for Java, Python, C++ and TypeScript. Only the open file runs, and only you see the result.
+- The tests check that the answers are right, not how fast the code is.
+- Python and TypeScript run in your own browser. Java and C++ code, with its input, is sent to an outside service: [Compiler Explorer](https://godbolt.org), or [Wandbox](https://wandbox.org) when the first does not answer. Nobody promises that it is always up.
 
+### Interview someone
+![Interviews planned for the week](docs/images/interviews.png)
 
-- **PPT Export**: Export your whiteboard designs directly to PowerPoint presentations.
-- **Modern Auth**: Secure user management and authentication powered by Clerk.
-- **Responsive UI**: High-performance interface built with Next.js 15 and Tailwind CSS.
-- **Monorepo Architecture**: Efficient code sharing and task orchestration via TurboRepo.
+- Start at once or book a date and time, then send an invite link.
+- The candidate sees the problem only after you press **Start interview**. Their work locks when you finish.
+- Private notes, an interviewer guide for every built-in LLD problem, new requirements to reveal, a scorecard and a printable report. None of the private parts are sent to the candidate.
+- Use a built-in problem or write your own.
+- Talk in QuickDraw, or share your screen on Meet or Zoom.
 
----
+### Call and record
+- Camera, microphone and screen sharing beside the board.
+- The host can record the call, watch it later and share it. Everyone in the call sees when it is being recorded.
+- Recordings hold faces, voices and shared screens, and are kept for 14 days. Download the ones you want to keep.
 
-## 🛠️ Tech Stack
+### Practise alone
+Pick a problem and set a timer. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer.
 
-- **Frontend**: Next.js 15 (App Router), Tailwind CSS, Framer Motion, Lucide React.
-- **Backend**: Node.js, Express, WS (WebSocket).
-- **Database**: PostgreSQL with Prisma ORM.
-- **AI**: Groq API (Llama 3.3).
-- **Tooling**: TurboRepo, pnpm, Docker.
+### Use AI, if you want it
+An assistant for the board, written feedback and a voice interviewer. They need your own Claude, OpenAI, Grok or Groq key, which you add in AI settings. The key is saved in your browser and not in our database.
 
----
+## Run it on your computer
 
-## ⚙️ How it Works
-
-<img width="2850" height="1362" alt="image" src="https://github.com/user-attachments/assets/ca75cbe3-e9d0-4446-b480-f34a65482a33" />
-
-
-Detailed instructions are available in the [**Contributing Guide**](CONTRIBUTING.md).
+You need Node.js 22, pnpm 9, Docker, and a free [Clerk](https://clerk.com) app for sign-in.
 
 ```bash
-# 1. Install dependencies
+git clone https://github.com/rajputdivyanshu81/QuickDraw.git
+cd QuickDraw
 pnpm install
 
-# 2. Setup database
-pnpm db:generate
+# A PostgreSQL database on port 5432
+docker compose up -d db
 
-# 3. Start development
-pnpm dev
+# Settings for each app
+cp apps/excelidraw-frontend/.env.example apps/excelidraw-frontend/.env
+cp apps/http-backend/.env.example apps/http-backend/.env
+cp apps/ws-backend/.env.example apps/ws-backend/.env
 ```
 
-## 📂 Project Structure
+Put your Clerk keys in the three `.env` files. In both backends, set the database address that matches `docker-compose.yml`:
+
+```bash
+DATABASE_URL="postgresql://postgres:mysecretpassword@localhost:5432/quickdraw?schema=public"
+```
+
+Then create the tables and start the three apps:
+
+```bash
+DATABASE_URL="postgresql://postgres:mysecretpassword@localhost:5432/quickdraw?schema=public" pnpm --filter @repo/db exec prisma migrate deploy
+
+pnpm exec turbo dev --filter=excelidraw-frontend --filter=http-backend --filter=ws-backend
+```
+
+Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead of writing it before the command.
+
+### Optional services
+
+| For | Settings | Where |
+| --- | --- | --- |
+| Video calls and recording | `STREAM_API_KEY`, `STREAM_API_SECRET` from [Stream](https://getstream.io) | `apps/http-backend/.env` |
+| AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io) | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
+| AI voice interviewer | `DEEPGRAM_API_KEY` from [Deepgram](https://deepgram.com) | `apps/ai-interviewer-agent/.env` |
+| Running Java and C++ | `CODE_RUNNER_URL`. Leave it empty to use Compiler Explorer with Wandbox as the backup. `off` turns Java and C++ off | `apps/http-backend/.env` |
+
+Everything else works without them.
+
+The AI voice interviewer is an app of its own. Copy its settings, fill them in, and start it in a second terminal:
+
+```bash
+cp apps/ai-interviewer-agent/.env.example apps/ai-interviewer-agent/.env
+pnpm --filter ai-interviewer-agent dev
+```
+
+## How it is built
 
 ```text
-QuickDraw/
-├── apps/
-│   ├── excelidraw-frontend/ # Main drawing application (Client)
-│   ├── http-backend/         # REST API for users, rooms, and AI
-│   ├── ws-backend/           # WebSocket server for stroke sync
-│   └── web/                  # Landing page and secondary components
-├── packages/
-│   ├── db/                   # Prisma schema and shared DB client
-│   ├── common/               # Shared Zod schemas and TypeScript types
-│   ├── ui/                   # Shared React component library
-│   └── eslint-config/        # Shared ESLint configurations
+apps/
+  excelidraw-frontend/    The site: Next.js 15, React 19, Tailwind CSS, Three.js on the landing page
+  http-backend/           REST API with Express: rooms, interviews, calls, recordings, AI
+  ws-backend/             WebSocket server: drawing, chat, shared code and notes, interview stages
+  ai-interviewer-agent/   AI voice interviewer, on LiveKit
+  docs/                   The documentation site
+packages/
+  common/                 Types and Zod schemas that the apps share
+  db/                     Prisma schema, migrations and the PostgreSQL client
 ```
 
-## 🤝 Contributing
+Drawings travel as small events over WebSockets, and the database holds the final state. Shared code uses Yjs, so two people can type in one file at once. More detail is in [the system design](docs/SYSTEM_DESIGN.md), [the interview design](docs/lld/DESIGN.md) and [the decision records](docs/decisions).
 
-Contributions make the community an amazing place to learn and create. Please read our [**Contributing Guide**](CONTRIBUTING.md) to get started.
+```bash
+pnpm test          # all tests
+pnpm check-types
+pnpm lint
+```
 
-## 📄 License
+When you deploy, run the database migrations first, then the two backends, then the site. [render.yaml](render.yaml) describes the backends on Render.
 
-Distributed under the MIT License. See `LICENSE` for more information.
+If your database is from before the interview release, first follow [Deploy order](docs/decisions/009-lld-foundation.md#deploy-order). It has one extra step, and without it the migration fails.
 
----
-Created by [Divyanshu Rajput](https://github.com/rajputdivyanshu81)
+## Contributing
 
-<img width="1564" height="1006" alt="ChatGPT Image May 6, 2026, 08_11_20 PM" src="https://github.com/user-attachments/assets/41bff8a4-69ba-4b4b-8f4f-ee3dd8616ccb" />
+Bug reports, ideas and pull requests are welcome. Start with the [contributing guide](CONTRIBUTING.md) and the [roadmap](ROADMAP.md).
+
+## Credits
+
+- The choice of LLD and HLD problems follows two lists by Ashish Pratap Singh: [awesome-low-level-design](https://github.com/ashishps1/awesome-low-level-design) and [awesome-system-design-resources](https://github.com/ashishps1/awesome-system-design-resources). The briefs and interviewer notes here are our own.
+- The choice of DSA problems follows the [NeetCode 150](https://neetcode.io/practice). The texts, examples, tests and solutions here are our own, and NeetCode is not connected with this project.
+- Parts of the landing page and the call and schedule screens are adapted from [CodeSync](https://github.com/Akarshkushwaha/interview-platform) by Akarsh Kushwaha. See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## License
+
+[MIT](LICENSE). Created by [Divyanshu Rajput](https://github.com/rajputdivyanshu81).

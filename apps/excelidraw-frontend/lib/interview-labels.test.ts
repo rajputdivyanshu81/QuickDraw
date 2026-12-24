@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { hasQuestion, interviewTitle, parseRoomLink, problemTitle } from "./interview-labels";
+
+const HOME = "https://quickdraw.test";
+const token = "a".repeat(42) + "_";
+const open = (text: string, origin = HOME) => parseRoomLink(text, origin);
+const path = (text: string, origin = HOME) => { const link = open(text, origin); return "path" in link ? link.path : link; };
+const problem = (text: string) => { const link = open(text); return "problem" in link ? link.problem : link; };
+
+describe("a pasted link", () => {
+    it("opens rooms", () => {
+        expect(path(" 42 ")).toBe("/canvas/42");
+        expect(path("/canvas/42")).toBe("/canvas/42");
+        expect(path(`${HOME}/canvas/42/`)).toBe("/canvas/42");
+        expect(path(`${HOME}/canvas/42?interview=1&utm=x#top`)).toBe("/canvas/42?interview=1");
+        expect(path(`${HOME}/canvas/42?problemId=url-shortener`)).toBe("/canvas/42?problemId=url-shortener");
+        expect(path("quickdraw.test/canvas/42")).toBe("/canvas/42");
+        expect(path("QuickDraw.test/canvas/42")).toBe("/canvas/42");
+        expect(path("http://quickdraw.test/canvas/my-room")).toBe("/canvas/my-room");
+        expect(path("localhost:3000/canvas/42", "http://localhost:3000")).toBe("/canvas/42");
+        expect(path(`${HOME}/interviews/42`)).toBe("/interviews/42");
+    });
+
+    it("opens invites", () => {
+        expect(open(`${HOME}/invite#${token}`)).toEqual({ path: `/invite#${token}`, invite: true });
+        expect(open(`/invite#${token}`)).toEqual({ path: `/invite#${token}`, invite: true });
+        expect(problem(`${HOME}/invite`)).toMatch(/incomplete/);
+        expect(problem(`${HOME}/invite#${token.slice(0, 20)}`)).toMatch(/incomplete/);
+    });
+
+    it("never leaves this site", () => {
+        for (const link of ["https://evil.test/canvas/1", "//evil.test/canvas/1", "https://quickdraw.test@evil.test/canvas/1", "https://quickdraw.test.evil.test/canvas/1", "/\\evil.test/canvas/1"]) {
+            expect(problem(link)).toMatch(/another website/);
+        }
+        for (const link of ["javascript:alert(1)", "data:text/html,x", "evil.test/canvas/1", "hello", "mailto:a@b.c"]) {
+            expect(problem(link)).toMatch(/not a QuickDraw link/);
+        }
+        // The slash stays inside the name of the room
+        expect(path(`${HOME}/canvas/..%2F..%2Fevil`)).toBe("/canvas/..%2F..%2Fevil");
+    });
+
+    it("explains the rest", () => {
+        expect(problem("")).toMatch(/Paste/);
+        expect(problem("0")).toMatch(/no room/);
+        expect(problem("2147483648")).toMatch(/no room/);
+        expect(problem(`${HOME}/canvas/99999999999`)).toMatch(/no room/);
+        expect(problem(`${HOME}/settings`)).toMatch(/does not open a room/);
+        expect(problem(`${HOME}/canvas`)).toMatch(/does not open a room/);
+        expect(problem(`${HOME}/%E0%A4%A/1`)).toMatch(/not a QuickDraw link/);
+    });
+});
+
+it("names interviews with and without a question", () => {
+    const none = { track: null, problemId: null, question: null };
+    expect(problemTitle(none)).toBe("Interview");
+    expect(hasQuestion(none)).toBe(false);
+    expect(interviewTitle({ ...none, title: "Backend, round 1" })).toBe("Backend, round 1");
+    const parking = { track: "LLD" as const, problemId: "parking-lot", question: null };
+    expect(hasQuestion(parking)).toBe(true);
+    expect(interviewTitle({ ...parking, title: null })).toBe(problemTitle(parking));
+});

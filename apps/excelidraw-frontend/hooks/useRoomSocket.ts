@@ -1,0 +1,73 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { WS_URL } from "@/config";
+import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
+
+/** The live connection to a room. `error` is set when the server does not let this person in. */
+export function useRoomSocket(roomId: string) {
+    const { getToken, isLoaded, isSignedIn } = useAuth();
+    const [error, setError] = useState<string | null>(null);
+    const [socket, setSocket] = useState<RoomSocket | null>(null);
+    const [status, setStatus] = useState<RoomSocketStatus>("connecting");
+    const [token, setToken] = useState<string | null>(null);
+    const [everLive, setEverLive] = useState(false);
+
+    useEffect(() => {
+        if (!isLoaded || !isSignedIn) return;
+
+        const room = new RoomSocket(roomId, async () => {
+            const authToken = await getToken({ skipCache: true });
+            if (!authToken) throw new Error("No login token");
+            setToken((current) => current ?? authToken);
+            return `${WS_URL}?token=${authToken}`;
+        });
+        room.addEventListener("status", () => {
+            setStatus(room.status);
+            if (room.status === "live") setEverLive(true);
+        });
+        // Without this, someone refused entry would draw on a board that never saves.
+        room.addEventListener("message", (event) => {
+            const data = JSON.parse((event as MessageEvent).data);
+            if (data.type !== "room_denied" && data.type !== "room_error") return;
+            room.close();
+            setError(data.type === "room_error"
+                ? "Could not open this room. Reload to try again."
+                : data.reason === "missing"
+                    ? "This room does not exist. Check the link and try again."
+                    : "This room is private. Ask the owner for an invite.");
+        });
+        setSocket(room);
+        return () => room.close();
+    }, [roomId, isLoaded, isSignedIn, getToken]);
+
+    return { error, socket, status, token, everLive };
+}
+
+const SETTLE_MS = 2000;
+const GIVE_UP_MS = 10_000;
+
+/**
+ * Closes the room in every window of someone who was just removed. The pages outside
+ * the room have no connection of their own, so this opens one for a moment.
+ */
+export function closeRoomFor(roomId: string, userId: string, getToken: () => Promise<string | null>): Promise<boolean> {
+    return new Promise((resolve) => {
+        const room = new RoomSocket(roomId, async () => {
+            const token = await getToken();
+            if (!token) throw new Error("No login token");
+            return `${WS_URL}?token=${token}`;
+        });
+        const finish = (sent: boolean) => {
+            clearTimeout(giveUp);
+            room.close();
+            resolve(sent);
+        };
+        const giveUp = setTimeout(() => finish(false), GIVE_UP_MS);
+        room.addEventListener("open", () => {
+            room.send(JSON.stringify({ type: "member_removed", roomId, userId }));
+            setTimeout(() => finish(true), SETTLE_MS);
+        });
+    });
+}
