@@ -40,12 +40,15 @@ function readPracticeLanguage(): RunLanguage {
 const savePracticeLanguage = (language: CodeLanguage) => { try { localStorage.setItem(PRACTICE_LANGUAGE_KEY, language); } catch { /* see above */ } };
 
 /** The file that holds the code for a problem, in the first of these languages that has one. */
-function practiceFile(all: CodeFile[], problemId: string, languages: RunLanguage[], starterName: (problemId: string, language: RunLanguage) => string) {
+function practiceFile(all: CodeFile[], problemId: string, languages: RunLanguage[], { starterFile, starterName }: Pick<typeof import("@/lib/run/runner"), "starterFile" | "starterName">) {
     // Code from an older board can have any name, and can belong to other problems as well
     const others = new Set(DSA_PROBLEM_IDS.filter((id) => id !== problemId).flatMap((id) => RUN_LANGUAGES.map((l) => starterName(id, l))));
     const firstOf = (fits: (file: CodeFile, language: RunLanguage) => boolean) =>
         languages.map((l) => all.find((f) => f.language === l && fits(f, l))).find(Boolean);
-    return firstOf((f, l) => f.name === starterName(problemId, l)) ?? firstOf((f) => !others.has(f.name) && !isPlainStarter(f));
+    const isOwn = (f: CodeFile, l: RunLanguage) => f.name === starterName(problemId, l);
+    // Two windows that opened a new problem at once each added a file. The one that somebody wrote in is meant.
+    return languages.map((l) => all.find((f) => f.language === l && isOwn(f, l) && f.text.toString() !== starterFile(problemId, l).text)
+        ?? all.find((f) => f.language === l && isOwn(f, l))).find(Boolean) ?? firstOf((f) => !others.has(f.name) && !isPlainStarter(f));
 }
 
 /** Puts an earlier answer into the editor. Gives back what went wrong, or null. */
@@ -271,13 +274,14 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         addingStarter.current = true;
         const language = newLanguage ?? (isPractice ? readPracticeLanguage() : active && active.language !== "text" ? active.language : "java");
         try {
-            const { starterFile, starterName } = await import("@/lib/run/runner");
+            const starters = await import("@/lib/run/runner");
+            const { starterFile } = starters;
             const file = starterFile(problemId, language);
             if (!isAsked) {
                 const all = listFiles(sync.doc);
                 const own = all.find((f) => f.id === ownStarter.current?.id);
                 if (isPractice) {
-                    const written = practiceFile(all, problemId, newLanguage ? [newLanguage] : [language, ...RUN_LANGUAGES], starterName);
+                    const written = practiceFile(all, problemId, newLanguage ? [newLanguage] : [language, ...RUN_LANGUAGES], starters);
                     if (written) return setActiveId(written.id);
                 } else if (!newLanguage) {
                     const names = RUN_LANGUAGES.map((l) => starterFile(problemId, l).name);
@@ -318,12 +322,12 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         if (!sync || !problemId || !editable || addingStarter.current) return notNow;
         addingStarter.current = true;
         try {
-            const { starterFile, starterName } = await import("@/lib/run/runner");
+            const starters = await import("@/lib/run/runner");
             // Only the code in its own language makes room for it
-            const old = practiceFile(listFiles(sync.doc), problemId, [language], starterName);
+            const old = practiceFile(listFiles(sync.doc), problemId, [language], starters);
             if (totalChars(sync.doc) - (old?.text.length ?? 0) + code.length > MAX_CODE_CHARS) return tooLong;
             if (!old && listFiles(sync.doc).length >= MAX_CODE_FILES) return tooManyFiles;
-            const id = old?.id ?? addFile(sync.doc, language, starterFile(problemId, language));
+            const id = old?.id ?? addFile(sync.doc, language, starters.starterFile(problemId, language));
             const undo = undoManagerFor(listFiles(sync.doc).find((f) => f.id === id)!.text);
             // One step of its own, not joined with what was typed just before or after
             undo.stopCapturing();

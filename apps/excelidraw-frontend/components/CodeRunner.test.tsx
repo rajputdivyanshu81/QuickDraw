@@ -556,6 +556,20 @@ it("practice opens the code from an older board, whatever the file is called", a
     expect(languageMenu().value).toBe("cpp");
 });
 
+it.each([0, 1])("of two files with one name, practice opens the one somebody wrote in: %i", async (written) => {
+    localStorage.clear();
+    // As after two windows that opened a new problem at once. The name must be set later, because addFile gives a free one.
+    const ids = [0, 1].map((i) => addFile(mocks.doc, "java", { name: `${i}.java`, text: i === written ? "mine" : "starter two-sum java" }));
+    ids.forEach((id, i) => {
+        const file = mocks.doc.getMap<Y.Map<unknown>>("files").get(id)!;
+        file.set("name", "two-sum.java");
+        file.set("createdAt", i + 1);
+    });
+    await show(PRACTICE);
+    expect(shownCode().state.doc.toString()).toBe("mine");
+    expect(files()).toHaveLength(2);
+});
+
 it("practice never opens the code of another problem from an older board", async () => {
     localStorage.clear();
     await add("java", "coin-change.java", "coins");
