@@ -1,0 +1,53 @@
+---
+title: AI with your own key
+description: Add a key from an AI provider, see what the AI features do, and know where your key is stored.
+---
+
+All AI features are optional. They work only with a key that you bring from an AI provider. QuickDraw has no key of its own, and nothing else in the app needs AI.
+
+## Add your key
+
+1. Get a key from [Anthropic](https://platform.claude.com/settings/keys) (Claude), [OpenAI](https://platform.openai.com/api-keys), [xAI](https://console.x.ai) (Grok) or [Groq](https://console.groq.com/keys).
+2. Open [AI settings](https://quick-draw-ai.vercel.app/settings) in QuickDraw.
+3. Choose the provider, paste the key and choose a model. **Another model** lets you type a name that is not in the list.
+4. Press **Check and save**. This sends one very short message to see if the key works.
+
+The provider bills you for what you use.
+
+## Where your key is stored
+
+- The key is stored **only in this browser**, for your account. It is not saved on the QuickDraw server.
+- When you use an AI feature, the key goes through the QuickDraw server to the provider that you chose. The server does not save it or write it in its logs.
+- With AI voice, the key goes through the voice service LiveKit to the QuickDraw program that talks with you, and from there to the provider.
+- Everyone who uses the same browser profile could use your key. On a shared computer, press **Remove this key** when you finish.
+- On another computer you have to add the key again.
+
+## Assistant
+
+Press the button for the assistant above the board. You can ask about a design, a tradeoff or how to use the board. It **cannot see your drawing**, so describe it in words.
+
+## Feedback on a design
+
+In an LLD practice round or interview, **Get AI feedback** reads your class diagram, code and notes and scores them with quotes from your work. The AI also gets the model answer of the question to compare with. Long work is cut, and then the AI reads only the first part. In an interview, only interviewers can ask for this.
+
+## AI interviewer with voice
+
+Press **AI voice** in the bar of a room to talk with an AI interviewer. It speaks and listens. In rooms with code, it also gets your class diagram and code as text.
+
+- In an interview with a person, the AI is **off** until an interviewer turns it on. Then the room shows to everyone that it is on.
+- It uses the key of the interviewer. A candidate's key is never used.
+- It is separate from the video call.
+
+> [!NOTE]
+> AI answers can be wrong. Check them before you use them.
+
+## If a key does not work
+
+| Message or sign | What to do |
+| --- | --- |
+| ... did not accept your API key | Copy it again from the page of the provider. Check that it was not deleted there. |
+| ... could not use this model | Choose another model. |
+| Your key is not allowed to use this model | Choose another model, or change the rights of the key at the provider. |
+| Your account has no credit left, or has reached its limit | Add credit at your provider, or wait and try again. |
+| ... did not answer | The provider has a problem, or the answer took too long. Try again. |
+| AI voice ends after half a minute | It did not get a key. Add one in AI settings and start again. |
