@@ -35,6 +35,7 @@ These values are read when the site is built. Build again after you change one.
 | `CLERK_SECRET_KEY` | Yes | Checks who is signed in |
 | `DATABASE_URL` | Yes | Address of the PostgreSQL database |
 | `PORT` | No | Port of the server. Without it: 3001 |
+| `NODE_ENV` | No | `pnpm dev` sets it to `development`. Then expired logins work for 10 minutes instead of 2. Never use that value on a server. |
 | `STREAM_API_KEY`, `STREAM_API_SECRET` | For video calls | Keys from Stream. Without them, rooms work without calls. |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | For AI voice | Keys from LiveKit |
 | `BREVO_API_KEY` | For emails | Key from [Brevo](https://www.brevo.com) for invitations and reminders |
@@ -55,6 +56,7 @@ Without `BREVO_API_KEY` or `EMAIL_FROM`, the app does not offer emails, and ever
 | `CLERK_SECRET_KEY` | Yes | Checks who is signed in |
 | `DATABASE_URL` | Yes | The same database as the HTTP server |
 | `PORT` | No | Port of the server. Without it: 8080 |
+| `NODE_ENV` | No | `pnpm dev` sets it to `development`. Then expired logins work for 10 minutes instead of 2. Never use that value on a server. |
 
 ## AI interviewer with voice
 

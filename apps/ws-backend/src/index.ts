@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { loginLeewayMs } from '@repo/db/login';
 import { syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
@@ -154,7 +155,7 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
   try {
     const decoded = await verifyToken(token, {
       secretKey: secretKey,
-      clockSkewInMs: 600000, // 10 minutes leeway for clock skew in local dev
+      clockSkewInMs: loginLeewayMs(),
     });
     return {
       userId: decoded.sub,

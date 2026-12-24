@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { verifyToken } from '@clerk/backend';
 import { prismaClient } from '@repo/db/client';
+import { loginLeewayMs } from '@repo/db/login';
 import { syncUser } from '@repo/db/user-sync';
 
 interface CustomRequest extends Request {
@@ -25,7 +26,7 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
 
         const decoded = await verifyToken(jwt, {
             secretKey: process.env.CLERK_SECRET_KEY,
-            clockSkewInMs: 600000, // 10 minutes leeway for clock skew in local dev
+            clockSkewInMs: loginLeewayMs(),
         });
 
         if (!decoded || !decoded.sub) {
