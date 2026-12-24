@@ -46,7 +46,7 @@ export function ShortcutHelp({ interview, panels, onClose }: {
                     <Keys title="Tools" rows={Object.values(TOOL_KEYS).map(({ label, key }) => [label, key])} />
                     <div className="space-y-6">
                         <Keys title="Board" rows={[
-                            ["Show everything", "Shift+1"], ["Undo", "Ctrl+Z"], ["Redo", "Ctrl+Y"], ["Move the board", "Space + drag"],
+                            ["Show everything", "Shift+1"], ["Undo", "Ctrl+Z"], ["Redo", "Ctrl+Y"], ["Move the board", "Space + drag"], ["Icons", "I"],
                             [interview ? "Back to Select" : "Reset the view", "Esc"], ["This list", "?"],
                         ]} />
                         <Keys title="Panels" rows={panels} />

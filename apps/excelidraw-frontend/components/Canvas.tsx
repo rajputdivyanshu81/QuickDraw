@@ -12,6 +12,7 @@ import { AssistantPanel } from "./AssistantPanel";
 import { BoardBar } from "./BoardBar";
 import { ChatSidebar } from "./ChatSidebar";
 import { DocumentEditor } from "./DocumentEditor";
+import { IconPanel } from "./IconPanel";
 import { NoticeArea } from "./Notice";
 import { PPTBuilder, type Slide } from "./PPTBuilder";
 import { ProblemPanel } from "./ProblemPanel";
@@ -34,6 +35,7 @@ import { WaitingPanel } from "./interview/WaitingPanel";
 import type { InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
+import { ICON_DRAG, type BoardIcon } from "@/lib/board-icons";
 import { diagramToCode } from "@/lib/diagram-to-code";
 import { diagramToText } from "@/lib/diagram-to-text";
 import { aiFits, readScreen, tabLabel, tabsFor, textName, writeScreen, type Round, type Screen, type ScreenChoice, type TextTab } from "@/lib/room-screen";
@@ -49,7 +51,7 @@ const CodeEditor = dynamic(() => import("./CodeEditor").then((m) => m.CodeEditor
 });
 
 /** The panels at the right. Only one is open at a time, so the board keeps its room. */
-type SidePanelName = "tools" | "chat" | "slides" | "assistant";
+type SidePanelName = "icons" | "tools" | "chat" | "slides" | "assistant";
 /** The smallest and largest part of the width that the text can take, in percent. */
 const SPLIT = { min: 20, max: 80 };
 
@@ -261,6 +263,15 @@ export function Canvas({
         if (viewMode === "canvas") setViewMode("both");
     };
 
+    const toggleIcons = useRef(() => {});
+    toggleIcons.current = () => {
+        if (locked) return;
+        if (viewMode === "document") {
+            setViewMode("both");
+            setPanel("icons");
+        } else toggle("icons").onToggle();
+    };
+
     const workspaceRef = useRef<HTMLDivElement>(null);
     const resizeSplit = (percent: number) => setSplitRatio(Math.max(SPLIT.min, Math.min(SPLIT.max, percent)));
 
@@ -282,6 +293,7 @@ export function Canvas({
             else if (shortcut.action === "redo") board?.redo();
             else if (shortcut.action === "fit") board?.fitToBoard();
             else if (shortcut.action === "help") setHelpOpen(true);
+            else if (shortcut.action === "icons") toggleIcons.current();
             // Moving the board by accident would confuse people watching a shared screen
             else if (inInterview) setSelectedTool("select");
             else board?.resetView();
@@ -320,6 +332,7 @@ export function Canvas({
         if (locked) {
             setUmlTarget(null);
             setSequenceTarget(null);
+            setPanel((open) => open === "icons" ? null : open);
         }
     }, [locked]);
 
@@ -434,6 +447,16 @@ export function Canvas({
             img.src = dataUrl;
         };
         reader.readAsDataURL(file);
+    };
+
+    const addIcon = (icon: Pick<BoardIcon, "name" | "path" | "line">, at?: { clientX: number; clientY: number }) => {
+        if (!drawerRef.current?.insertIcon(icon, at)) return;
+        // So that it can be moved at once
+        setSelectedTool("select");
+        const board = canvasRef.current!.getBoundingClientRect(), panelWidth = 344;
+        const middle = board.left + board.width / 2;
+        // In a narrow room the panel lies over the board. Show what was added if it is under it.
+        if (roomWidth !== "wide" && middle + 60 > roomRef.current!.getBoundingClientRect().right - panelWidth) closePanel();
     };
 
     /** Where an editor may open over the board. */
@@ -641,6 +664,7 @@ export function Canvas({
                             onFit={() => drawerRef.current?.fitToBoard()}
                             onImage={handleImageUpload}
                             onExport={handleExport}
+                            icons={locked ? undefined : toggle("icons")}
                             assistant={callView.on || noAi ? undefined : toggle("assistant")}
                             slides={callView.on ? undefined : toggle("slides")}
                         />
@@ -653,6 +677,13 @@ export function Canvas({
                                     height={Math.round(dimensions.height * dimensions.ratio)}
                                     style={{ width: dimensions.width, height: dimensions.height }}
                                     className="absolute left-0 top-0"
+                                    onDragOver={(e) => { if (!locked && e.dataTransfer.types.includes(ICON_DRAG)) e.preventDefault(); }}
+                                    onDrop={(e) => {
+                                        const dragged = e.dataTransfer.getData(ICON_DRAG);
+                                        if (!dragged) return;
+                                        e.preventDefault();
+                                        try { addIcon(JSON.parse(dragged), e); } catch { /* not one of ours */ }
+                                    }}
                                 ></canvas>
                                 {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
                                     <UmlOptions tool={selectedTool} classKind={classKind} onClassKind={setClassKind} relation={relation} onRelation={setRelation} />
@@ -694,6 +725,7 @@ export function Canvas({
                     </div>
                 </div>
 
+                <IconPanel open={panel === "icons" && !locked} onClose={closePanel} onPick={(icon) => addIcon(icon)} />
                 <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAi} onClose={closePanel} />
                 <PPTBuilder
                     isOpen={panel === "slides" && !callView.on}

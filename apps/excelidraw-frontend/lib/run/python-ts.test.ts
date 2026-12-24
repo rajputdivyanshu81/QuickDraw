@@ -3,7 +3,7 @@ import { transform } from "sucrase";
 import { describe, expect, it } from "vitest";
 import { caseOf, inputsOf } from "@/config/dsa-cases";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
-import { DSA_TESTS, type ProblemTests, type TestCase, type Value, type ValueType } from "@/config/dsa-tests";
+import { DSA_TESTS, type ProblemTests, type Value, type ValueType } from "@/config/dsa-tests";
 import { isChosen } from "@/config/dsa-tests/only";
 import { isRight } from "./compare";
 import { PYTHON_ANSWERS } from "./answers/python";

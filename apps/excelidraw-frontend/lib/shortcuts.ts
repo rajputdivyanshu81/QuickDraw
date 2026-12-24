@@ -4,7 +4,7 @@ export type PanelView = "Brief" | "Notes" | "Code" | "Board" | "Split";
 export type Shortcut =
     | { tool: Tool }
     | { view: PanelView }
-    | { action: "undo" | "redo" | "fit" | "escape" | "help" };
+    | { action: "undo" | "redo" | "fit" | "escape" | "help" | "icons" };
 
 type Key = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
 
@@ -48,6 +48,7 @@ export function shortcutFor(e: Key, typing: boolean): Shortcut | null {
     if (e.key === "Escape") return { action: "escape" };
     if (e.key === "?") return { action: "help" };
     if (e.shiftKey) return e.code === "Digit1" ? { action: "fit" } : null;
+    if (key === "i") return { action: "icons" };
     const tool = toolFor.get(key);
     return tool ? { tool } : null;
 }

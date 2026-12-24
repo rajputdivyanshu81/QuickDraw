@@ -28,6 +28,7 @@ export function changedFields<T extends object>(before: object, after: T): Parti
 export function mergeWhileDragging(ours: Shape, theirs: Shape): Shape {
     if (ours.type === "class" && theirs.type === "class") return { ...theirs, x: ours.x, y: ours.y, width: ours.width };
     if (ours.type === "sequence" && theirs.type === "sequence") return { ...theirs, x: ours.x, y: ours.y };
+    if (ours.type === "icon" && theirs.type === "icon") return { ...theirs, x: ours.x, y: ours.y, size: ours.size };
     return ours;
 }
 

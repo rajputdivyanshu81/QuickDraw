@@ -9,7 +9,8 @@ Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. E
 1. Press **New room**. The board opens.
 2. Press **Share** and send the link. Anyone who signs in with it can draw with you.
 3. Pick a tool on the left. **Notes** and **Chat** are in the bar beside it.
-4. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
+4. Press **Icons** above the board, or the I key, to search for icons such as client, server, AWS or Kubernetes. Click one to add it, or drag it to its place. Double-click an icon on the board to rename it.
+5. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
 
 Your work saves by itself. Press **?** for the keyboard shortcuts.
 

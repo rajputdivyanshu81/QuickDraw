@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Image as ImageIcon, Maximize, Palette, Presentation, Redo, Sparkles, SunMoon, Undo } from "lucide-react";
+import { Download, Image as ImageIcon, Maximize, Palette, Presentation, Redo, Shapes, Sparkles, SunMoon, Undo } from "lucide-react";
 import { Popover } from "./Popover";
 
 const SHEETS = [
@@ -21,7 +21,7 @@ function pickImage(onPick: (file: File) => void) {
 }
 
 /** Above the board: undo, the view, the sheet, and what goes in and out of it. */
-export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo, onResetView, onFit, onImage, onExport, assistant, slides }: {
+export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo, onResetView, onFit, onImage, onExport, icons, assistant, slides }: {
     zoom: number;
     /** This person can only look. */
     locked: boolean;
@@ -37,6 +37,7 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
     onImage: (file: File) => void;
     onExport: (format: "png" | "pdf") => void;
     /** Buttons for the side panels. Left out where a panel is not offered. */
+    icons?: { open: boolean; onToggle: () => void };
     assistant?: { open: boolean; onToggle: () => void };
     slides?: { open: boolean; onToggle: () => void };
 }) {
@@ -70,6 +71,9 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
                 ))}
             </Popover>
             <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
+                {icons && (
+                    <button type="button" title="Search Icons (I)" aria-label="Icons" aria-pressed={icons.open} onClick={icons.onToggle} className="rm-btn"><Shapes />{!compact && "Icons"}</button>
+                )}
                 {assistant && (
                     <button type="button" title="AI Assistant" aria-label="AI Assistant" aria-pressed={assistant.open} onClick={assistant.onToggle} className="rm-btn"><Sparkles />{!compact && "Assistant"}</button>
                 )}

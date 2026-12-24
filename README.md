@@ -16,6 +16,7 @@
 ### Draw together
 - Open a room, share the link and draw on the same board at the same time.
 - Pen, shapes, arrows, text, class boxes, sequence diagrams and a laser pointer, with zoom, undo and keyboard shortcuts.
+- Search more than 450 icons for system designs: clients, servers, databases, queues, AWS, Azure, Google Cloud, Kubernetes and many more.
 - Shared notes and chat beside the board. Export the board as an image or PDF, or build PowerPoint slides from it.
 - Light and dark theme, on a computer or a phone.
 

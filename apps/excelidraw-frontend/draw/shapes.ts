@@ -1,4 +1,5 @@
 import type { ClassShape, ConnectorShape } from "./uml";
+import { ICON_PATH, MAX_ICON_LABEL, MAX_ICON_PATH, MAX_ICON_SIZE, MIN_ICON_SIZE, type IconShape } from "./icon";
 import { MAX_SEQUENCE_CHARS, MAX_SEQUENCE_TITLE, type SequenceShape } from "./sequence";
 import { CLASS_KINDS, DEFAULT_CLASS_WIDTH, MAX_LABEL_LENGTH, MAX_LINE_LENGTH, MAX_MEMBERS, MAX_NAME_LENGTH, RELATIONS, clampClassWidth } from "./uml";
 
@@ -43,7 +44,7 @@ export type Shape = ({
     y: number;
     width: number;
     height: number;
-} | ClassShape | ConnectorShape | SequenceShape) & { id: string; color?: string };
+} | ClassShape | ConnectorShape | SequenceShape | IconShape) & { id: string; color?: string };
 
 /** The server only accepts ids matching ^[A-Za-z0-9-]{1,64}$. */
 export function newShapeId(): string {
@@ -93,6 +94,7 @@ const NUMBER_FIELDS: Record<string, string[]> = {
     text: ["x", "y"],
     class: ["x", "y"],
     sequence: ["x", "y"],
+    icon: ["x", "y", "size"],
     pencil: [],
     connector: []
 };
@@ -141,6 +143,12 @@ export function parseShape(raw: unknown, fallbackId?: string): Shape | null {
             if (typeof shape.title !== "string" || typeof shape.text !== "string") return null;
             result.title = shape.title.slice(0, MAX_SEQUENCE_TITLE);
             result.text = shape.text.slice(0, MAX_SEQUENCE_CHARS);
+            break;
+        case "icon":
+            if (typeof shape.path !== "string" || shape.path.length > MAX_ICON_PATH || !ICON_PATH.test(shape.path)) return null;
+            result.size = Math.min(MAX_ICON_SIZE, Math.max(MIN_ICON_SIZE, shape.size as number));
+            result.label = typeof shape.label === "string" ? shape.label.slice(0, MAX_ICON_LABEL) : "";
+            if (shape.line !== true) delete result.line;
             break;
         case "connector":
             if (typeof shape.fromId !== "string" || typeof shape.toId !== "string") return null;

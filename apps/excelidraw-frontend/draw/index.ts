@@ -8,6 +8,7 @@ import {
 } from "./uml";
 import { drawClass, drawConnector } from "./uml-render";
 import { umlSlideElements } from "./uml-slides";
+import { ICON_SIZE, MAX_ICON_LABEL, drawIcon, freePlace, iconArea, iconFontSize, iconLabelBox, iconSlideElements, resizeIcon } from "./icon";
 import { sequenceBox } from "./sequence";
 import { drawSequence } from "./sequence-render";
 import { LIGHT_SHEET, MARK, inkOn, isDark } from "./ink";
@@ -263,7 +264,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         // Do not pull a shape out of the user's hand. Letting go sends their version.
         const held = [startDragShape, ...(startDragShapes ?? [])].find(s => s?.id === updated.id);
         const moved = held && JSON.stringify(held) !== JSON.stringify(existingShapes[index]);
-        if (moved && updated.type !== "class" && updated.type !== "sequence") return;
+        if (moved && updated.type !== "class" && updated.type !== "sequence" && updated.type !== "icon") return;
         existingShapes[index] = moved ? mergeWhileDragging(existingShapes[index], updated) : updated;
         if (startDragShape?.id === updated.id) startDragShape = cloneShape(updated);
         if (startDragShapes) startDragShapes = startDragShapes.map(s => s.id === updated.id ? cloneShape(updated) : s);
@@ -275,6 +276,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             onEdit?.({ shape: cloneShape(shape), clientX, clientY });
         } else if (shape.type === "sequence") {
             onEdit?.({ shape: cloneShape(shape) });
+        } else if (shape.type === "icon") {
+            editIconLabel(shape);
         }
     };
 
@@ -389,10 +392,10 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         startY = worldPos.y;
 
         if (selectedTool === "select") {
-            if (selectedShape && (selectedShape.type === "image" || selectedShape.type === "rect" || selectedShape.type === "pencil" || selectedShape.type === "class")) {
+            if (selectedShape && (selectedShape.type === "image" || selectedShape.type === "rect" || selectedShape.type === "pencil" || selectedShape.type === "class" || selectedShape.type === "icon")) {
                 const handleSize = 8 / camera.scale;
                 let hX, hY, hW, hH;
-                if (selectedShape.type === "pencil" || selectedShape.type === "class") {
+                if (selectedShape.type === "pencil" || selectedShape.type === "class" || selectedShape.type === "icon") {
                     const box = getShapeBoundingBox(selectedShape, ctx);
                     if (box) { hX = box.x; hY = box.y; hW = box.width; hH = box.height; }
                 } else {
@@ -449,7 +452,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                     } else if (selectedShape.type === "line" || selectedShape.type === "arrow") {
                         dragOffsetX = worldPos.x - selectedShape.startX;
                         dragOffsetY = worldPos.y - selectedShape.startY;
-                    } else if (selectedShape.type === "image" || selectedShape.type === "rect" || selectedShape.type === "class") {
+                    } else if (selectedShape.type === "image" || selectedShape.type === "rect" || selectedShape.type === "class" || selectedShape.type === "icon") {
                         isResizing = false;
                         dragOffsetX = worldPos.x - selectedShape.x;
                         dragOffsetY = worldPos.y - selectedShape.y;
@@ -556,6 +559,39 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         };
     };
 
+    /** Types over the label below an icon. It may be left empty. */
+    const editIconLabel = (icon: Extract<Shape, { type: "icon" }>) => {
+        const input = document.createElement("input");
+        const board = canvas.getBoundingClientRect();
+        const label = iconLabelBox(icon);
+        const middle = worldToScreen(icon.x + icon.size / 2, label.y);
+        const font = Math.max(12, iconFontSize(icon.size) * camera.scale);
+        const width = Math.max(140, label.width * camera.scale + 40);
+        input.value = icon.label;
+        input.maxLength = MAX_ICON_LABEL;
+        input.setAttribute("aria-label", "Name of the icon");
+        Object.assign(input.style, {
+            position: "fixed", left: `${board.left + middle.x - width / 2}px`, top: `${board.top + middle.y - 4}px`, width: `${width}px`,
+            font: `${font}px Arial`, textAlign: "center", padding: "2px 4px", outline: "none", zIndex: "1000",
+            border: `1px solid ${MARK}`, background: backgroundColor, color: inkOn(backgroundColor, icon.color),
+        });
+        let keep = true;
+        input.onblur = () => {
+            const current = shapeById(icon.id), text = input.value.trim();
+            if (keep && current?.type === "icon" && text !== icon.label) commit([{ before: current, after: { ...current, label: text } }]);
+            input.remove();
+        };
+        input.onkeydown = (event) => {
+            if (event.key !== "Enter" && event.key !== "Escape") return;
+            event.stopPropagation(); // Escape also resets the board
+            keep = event.key === "Enter";
+            input.blur();
+        };
+        document.body.appendChild(input);
+        // After the click that opened it, which would take the focus away again
+        setTimeout(() => input.select(), 0);
+    };
+
     const handleDoubleClick = (e: MouseEvent) => {
         if (readOnly) return;
         const worldPos = screenToWorld(e.offsetX, e.offsetY);
@@ -613,6 +649,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                             if (box && box.x <= x + width && box.x + box.width >= x && box.y <= y + height && box.y + box.height >= y) {
                                 elements.push(...umlSlideElements(shape, path, { x, y }));
                             }
+                        } else if (shape.type === "icon") {
+                            if (shapeIntersectRect(shape, x, y, width, height, ctx)) elements.push(...iconSlideElements(shape, shape.color, { x, y }));
                         } else if (shapeIntersectRect(shape, x, y, width, height, ctx!)) {
                             const normalized = JSON.parse(JSON.stringify(shape)); // deep copy
                             if (normalized.type === "rect" || normalized.type === "text" || normalized.type === "image") {
@@ -927,6 +965,13 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                         selectedShape.x = worldPos.x - dragOffsetX;
                         selectedShape.y = worldPos.y - dragOffsetY;
                     }
+                } else if (selectedShape.type === "icon") {
+                    if (isResizing && resizeHandle && startDragShape?.type === "icon") {
+                        Object.assign(selectedShape, resizeIcon(startDragShape, resizeHandle, worldPos));
+                    } else {
+                        selectedShape.x = worldPos.x - dragOffsetX;
+                        selectedShape.y = worldPos.y - dragOffsetY;
+                    }
                 } else if (selectedShape.type === "image" || selectedShape.type === "rect") {
                     if (isResizing && resizeHandle) {
                         if (resizeHandle === "se") {
@@ -1225,6 +1270,21 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         commit([{ after: imageShape }]);
     }
 
+    /** Puts an icon at a place on the screen, or near the middle of the view, and selects it. */
+    const insertIcon = ({ name, path, line }: { name: string; path: string; line?: boolean }, at?: { clientX: number; clientY: number }): boolean => {
+        const board = canvas.getBoundingClientRect();
+        const point = at ? screenToWorld(at.clientX - board.left, at.clientY - board.top) : screenToWorld(board.width / 2, board.height / 2);
+        const place = at ? { x: point.x - ICON_SIZE / 2, y: point.y - ICON_SIZE / 2 } : freePlace(existingShapes, point);
+        // Checked, because a drag can come from another page
+        const icon = parseShape({ type: "icon", path, line, label: name, ...place, size: ICON_SIZE, color: selectedColor }, newShapeId());
+        if (readOnly || !icon) return false;
+        commit([{ after: icon }]);
+        selectedShapes = [];
+        selectedShape = shapeById(icon.id) ?? null;
+        redraw();
+        return true;
+    };
+
     function cleanup() {
         stopped = true;
         clearTimeout(shapesTimer);
@@ -1257,6 +1317,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         undo,
         redo,
         insertImage,
+        insertIcon,
         updateClassKind,
         updateRelation,
         updateUml,
@@ -1287,6 +1348,8 @@ function getShapeCenter(shape: Shape): {x: number, y: number} {
         return { x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 };
     } else if (shape.type === "circle") {
         return { x: shape.centerX, y: shape.centerY };
+    } else if (shape.type === "icon") {
+        return { x: shape.x + shape.size / 2, y: shape.y + shape.size / 2 };
     } else if (shape.type === "line" || shape.type === "arrow") {
         return { x: (shape.startX + shape.endX) / 2, y: (shape.startY + shape.endY) / 2 };
     } else if (shape.type === "text") {
@@ -1314,6 +1377,9 @@ function shapeIntersectRect(shape: Shape, x: number, y: number, w: number, h: nu
         const cy = Math.max(ry, Math.min(shape.centerY, ry + rh));
         const dist = Math.sqrt(Math.pow(cx - shape.centerX, 2) + Math.pow(cy - shape.centerY, 2));
         return dist <= shape.radius;
+    } else if (shape.type === "icon") {
+        const area = iconArea(shape);
+        return !(area.x > rx + rw || area.x + area.width < rx || area.y > ry + rh || area.y + area.height < ry);
     } else if (shape.type === "image") {
         const sx = Math.min(shape.x, shape.x + shape.width);
         const sy = Math.min(shape.y, shape.y + shape.height);
@@ -1374,6 +1440,9 @@ function findShapeAt(x: number, y: number, existingShapes: Shape[], ctx: CanvasR
                 y >= shape.y - threshold && y <= shape.y + shape.height + threshold) {
                 return shape;
             }
+        } else if (shape.type === "icon") {
+            if (boxContains({ x: shape.x, y: shape.y, width: shape.size, height: shape.size }, { x, y })) return shape;
+            if (shape.label && boxContains(iconLabelBox(shape), { x, y })) return shape;
         } else if (shape.type === "class") {
             if (boxContains(classBox(shape), { x, y })) return shape;
         } else if (shape.type === "sequence") {
@@ -1396,6 +1465,8 @@ function getShapeBoundingBox(shape: Shape, ctx: CanvasRenderingContext2D, connec
         return { x, y, width, height };
     }
     if (shape.type === "class") return classBox(shape);
+    // Without the label, so the corners to pull are on the icon
+    if (shape.type === "icon") return { x: shape.x, y: shape.y, width: shape.size, height: shape.size };
     if (shape.type === "sequence") return sequenceBox(shape);
     if (shape.type === "connector") return connectorPaths?.get(shape.id)?.bounds ?? null;
     if (shape.type === "circle") {
@@ -1452,7 +1523,7 @@ function boxAround(shapes: Shape[], ctx: CanvasRenderingContext2D): { x: number,
     ctx.font = "20px Arial"; // text is measured with it
     let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const shape of shapes) {
-        const box = getShapeBoundingBox(shape, ctx, paths);
+        const box = shape.type === "icon" ? iconArea(shape) : getShapeBoundingBox(shape, ctx, paths);
         if (!box) continue;
         left = Math.min(left, box.x);
         top = Math.min(top, box.y);
@@ -1578,6 +1649,8 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
             } else if (img.complete) {
                 ctx.drawImage(img, shape.x, shape.y, shape.width, shape.height);
             }
+        } else if (shape.type === "icon") {
+            drawIcon(ctx, shape, color);
         } else if (shape.type === "class") {
             drawClass(ctx, shape, backgroundColor);
         } else if (shape.type === "sequence") {
@@ -1680,7 +1753,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
             ctx.strokeRect(bbox.x, bbox.y, bbox.width, bbox.height);
             
             // Draw resize corner handles for resizable shapes
-            if (selectedShape.type === "image" || selectedShape.type === "rect" || selectedShape.type === "pencil" || selectedShape.type === "class") {
+            if (selectedShape.type === "image" || selectedShape.type === "rect" || selectedShape.type === "pencil" || selectedShape.type === "class" || selectedShape.type === "icon") {
                 const handleSize = 8 / camera.scale;
                 ctx.fillStyle = "white";
                 
