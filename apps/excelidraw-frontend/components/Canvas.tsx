@@ -57,6 +57,11 @@ const SPLIT = { min: 20, max: 80 };
 
 const NOTE_HEADINGS = ["In scope", "Out of scope", "Rules and assumptions", "Errors and edge cases", "Scenarios to check"] as const;
 
+const POINTERS_KEY = "quickdraw:pointers-hidden";
+// Storage can be blocked. Then the choice lasts until the page closes.
+const readPointersHidden = () => { try { return localStorage.getItem(POINTERS_KEY) === "1"; } catch { return false; } };
+const savePointersHidden = (hidden: boolean) => { try { localStorage.setItem(POINTERS_KEY, hidden ? "1" : "0"); } catch { /* see above */ } };
+
 export function Canvas({
     roomId,
     socket,
@@ -70,6 +75,11 @@ export function Canvas({
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const boardRef = useRef<HTMLDivElement>(null);
+    const pointerLayerRef = useRef<HTMLDivElement>(null);
+    const [others, setOthers] = useState(0);
+    const [pointersHidden, setPointersHidden] = useState(readPointersHidden);
+    const pointersHiddenRef = useRef(pointersHidden);
+    pointersHiddenRef.current = pointersHidden;
     const [selectedTool, setSelectedTool] = useState<Tool>("rect");
     const [selectedColor, setSelectedColor] = useState<string>("black");
     const [zoom, setZoom] = useState<number>(1);
@@ -325,6 +335,13 @@ export function Canvas({
         drawerRef.current?.updateBackgroundColor(sheetColor, pictureColor);
     }, [sheetColor, pictureColor]);
 
+    const togglePointers = () => {
+        const hidden = !pointersHidden;
+        setPointersHidden(hidden);
+        savePointersHidden(hidden);
+        drawerRef.current?.hidePointers(hidden);
+    };
+
     const lockedRef = useRef(locked);
     lockedRef.current = locked;
     useEffect(() => {
@@ -388,6 +405,8 @@ export function Canvas({
                     {
                         getToken: () => getTokenRef.current(),
                         onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
+                        pointerLayer: pointerLayerRef.current,
+                        onOthers: setOthers,
                     }
                 );
                 if (closed) {
@@ -400,6 +419,7 @@ export function Canvas({
                     drawer.updateRelation(relation);
                     drawer.updateBackgroundColor(...colorsRef.current);
                     drawer.setReadOnly(lockedRef.current);
+                    drawer.hidePointers(pointersHiddenRef.current);
                 }
             };
             setup();
@@ -655,7 +675,7 @@ export function Canvas({
                         <BoardBar
                             zoom={zoom}
                             locked={locked}
-                            compact={dimensions.width < 480}
+                            compact={dimensions.width < 700}
                             sheet={sheet}
                             onSheet={setSheet}
                             onUndo={() => drawerRef.current?.undo()}
@@ -664,6 +684,7 @@ export function Canvas({
                             onFit={() => drawerRef.current?.fitToBoard()}
                             onImage={handleImageUpload}
                             onExport={handleExport}
+                            pointers={others > 0 ? { hidden: pointersHidden, onToggle: togglePointers } : undefined}
                             icons={locked ? undefined : toggle("icons")}
                             assistant={callView.on || noAssistant ? undefined : toggle("assistant")}
                             slides={callView.on ? undefined : toggle("slides")}
@@ -685,6 +706,7 @@ export function Canvas({
                                         try { addIcon(JSON.parse(dragged), e); } catch { /* not one of ours */ }
                                     }}
                                 ></canvas>
+                                <div ref={pointerLayerRef} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
                                 {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
                                     <UmlOptions tool={selectedTool} classKind={classKind} onClassKind={setClassKind} relation={relation} onRelation={setRelation} />
                                 )}

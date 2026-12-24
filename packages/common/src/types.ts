@@ -106,6 +106,10 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
         x: z.number(),
         y: z.number()
     }),
+    // Asks how many other people are in the room. The answer is `room_people`, which is also sent when that changes.
+    z.object({ type: z.literal("room_people"), roomId: roomKey }),
+    // Where someone's mouse is on the board. Never saved.
+    z.object({ type: z.literal("pointer"), roomId: roomKey, x: z.number(), y: z.number() }),
     // `minutes` starts a shared countdown. Leave it out for a stage without one.
     z.object({
         type: z.literal("interview_stage"),

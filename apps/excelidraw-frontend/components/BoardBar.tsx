@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Image as ImageIcon, Maximize, Palette, Presentation, Redo, Shapes, Sparkles, SunMoon, Undo } from "lucide-react";
+import { Download, Image as ImageIcon, Maximize, MousePointer2, MousePointerBan, Palette, Presentation, Redo, Shapes, Sparkles, SunMoon, Undo } from "lucide-react";
 import { Popover } from "./Popover";
 
 const SHEETS = [
@@ -21,7 +21,7 @@ function pickImage(onPick: (file: File) => void) {
 }
 
 /** Above the board: undo, the view, the sheet, and what goes in and out of it. */
-export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo, onResetView, onFit, onImage, onExport, icons, assistant, slides }: {
+export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo, onResetView, onFit, onImage, onExport, pointers, icons, assistant, slides }: {
     zoom: number;
     /** This person can only look. */
     locked: boolean;
@@ -36,6 +36,8 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
     onFit: () => void;
     onImage: (file: File) => void;
     onExport: (format: "png" | "pdf") => void;
+    /** Left out while nobody else is in the room. */
+    pointers?: { hidden: boolean; onToggle: () => void };
     /** Buttons for the side panels. Left out where a panel is not offered. */
     icons?: { open: boolean; onToggle: () => void };
     assistant?: { open: boolean; onToggle: () => void };
@@ -70,6 +72,11 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
                     <button key={format} type="button" onClick={() => { onExport(format); close(); }}>Export as {format.toUpperCase()}</button>
                 ))}
             </Popover>
+            {pointers && (
+                <button type="button" title={pointers.hidden ? "Show Other People's Pointers" : "Hide Other People's Pointers"} aria-label="Hide other people's pointers" aria-pressed={pointers.hidden} onClick={pointers.onToggle} className="rm-icon">
+                    {pointers.hidden ? <MousePointerBan /> : <MousePointer2 />}
+                </button>
+            )}
             <div className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
                 {icons && (
                     <button type="button" title="Search Icons (I)" aria-label="Icons" aria-pressed={icons.open} onClick={icons.onToggle} className="rm-btn"><Shapes />{!compact && "Icons"}</button>

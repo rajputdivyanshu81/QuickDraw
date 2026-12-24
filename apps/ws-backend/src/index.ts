@@ -99,11 +99,27 @@ function changeCall(roomId: number, change: () => void): boolean {
   return true;
 }
 
+function tellOthers(roomId: number, user: User) {
+  const key = user.rooms.get(roomId);
+  if (key === undefined) return;
+  // Someone with two windows counts once
+  const people = new Set(users.filter(u => u.rooms.has(roomId)).map(u => u.userId));
+  user.ws.send(JSON.stringify({ type: "room_people", roomId: key, others: people.size - 1 }));
+}
+
+/** Makes a change to who is in the room. If a person came or went, everyone gets the new number. */
+function changeRoom(roomId: number, { userId }: User, change: () => void) {
+  const isHere = () => users.some(u => u.userId === userId && u.rooms.has(roomId));
+  const before = isHere();
+  change();
+  if (isHere() !== before) users.forEach(u => tellOthers(roomId, u));
+}
+
 function leaveRoom(roomId: number, user: User) {
-  changeCall(roomId, () => {
+  changeRoom(roomId, user, () => changeCall(roomId, () => {
     user.rooms.delete(roomId);
     user.inCall.delete(roomId);
-  });
+  }));
 }
 
 async function checkUser(token: string): Promise<{ userId: string, email: string, name: string } | null> {
@@ -183,7 +199,9 @@ wss.on('connection', async function connection(ws, request) {
       throw e;
     }
     if (access.status !== "ok" || joined.get(key) !== pending) return null;
-    users.find(u => u.ws === ws)?.rooms.set(access.roomId, key);
+    const { roomId } = access;
+    const user = users.find(u => u.ws === ws);
+    if (user) changeRoom(roomId, user, () => user.rooms.set(roomId, key));
     return access;
   }
 
@@ -240,7 +258,7 @@ wss.on('connection', async function connection(ws, request) {
       if (index !== -1) {
         const user = users[index];
         if (user) {
-          user.inCall.forEach(roomId => leaveRoom(roomId, user));
+          [...user.rooms.keys()].forEach(roomId => leaveRoom(roomId, user));
           users.splice(index, 1);
         }
       }
@@ -382,6 +400,15 @@ wss.on('connection', async function connection(ws, request) {
 
       case "laser_pointer":
         broadcast(roomId, { type: "laser_pointer", userId, name, x: event.x, y: event.y }, ws);
+        return;
+
+      case "room_people":
+        if (self) tellOthers(roomId, self);
+        return;
+
+      case "pointer":
+        // Not to the sender's other windows either: nobody needs to see their own pointer
+        broadcast(roomId, { type: "pointer", userId, name, x: event.x, y: event.y }, ws, userId);
         return;
 
       case "interview_stage": {

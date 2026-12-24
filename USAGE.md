@@ -11,7 +11,8 @@ Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. E
 3. Pick a tool on the left. **Notes** and **Chat** are in the bar beside it.
 4. Press **Icons** above the board, or the I key, to search for icons such as client, server, AWS or Kubernetes. Click one to add it, or drag it to its place. Double-click an icon on the board to rename it.
 5. To connect two shapes, choose the arrow and drag from one to the other. The arrow stays joined when you move them. Double-click it to write on it, for example HTTP. Hold Alt while you draw to keep an arrow loose. To join it to something else later, select it and drag its end.
-6. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
+6. While someone else is in the room, you see their pointer with their name. It fades when it rests for 5 seconds. To hide the pointers of others, use the pointer button above the board.
+7. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
 
 Your work saves by itself. Press **?** for the keyboard shortcuts.
 

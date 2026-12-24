@@ -43,7 +43,7 @@ beforeEach(() => {
 afterEach(async () => { clients.length = 0; open.splice(0).forEach(w => w.terminate()); await pause(); });
 afterAll(() => { wss.close(); });
 
-interface Client { got: any[]; ws: WebSocket; send(m: unknown): void }
+interface Client { got: any[]; /** The answers to `room_people`, which come with every join. */ others: number[]; ws: WebSocket; send(m: unknown): void }
 const clients: Client[] = [];
 const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 10 });
 
@@ -51,9 +51,14 @@ async function connect(user: string): Promise<Client> {
     const ws = new WebSocket(`ws://localhost:${process.env.PORT}?token=${user}`);
     open.push(ws);
     const got: any[] = [];
-    ws.on('message', d => got.push(JSON.parse(d.toString())));
+    const others: number[] = [];
+    ws.on('message', d => {
+        const message = JSON.parse(d.toString());
+        if (message.type === 'room_people') others.push(message.others);
+        else got.push(message);
+    });
     await new Promise((ok, bad) => { ws.on('open', ok); ws.on('error', bad); });
-    const client = { got, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+    const client = { got, others, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
     clients.push(client);
     return client;
 }
@@ -118,7 +123,8 @@ const events = [
     { type: 'update_shape', roomId: '2', shape: { id: 'abc' } },
     { type: 'delete_shape', roomId: '2', shapeId: 'abc' },
     { type: 'group_message', roomId: '2', message: 'hi' },
-    { type: 'laser_pointer', roomId: '2', x: 1, y: 2 }
+    { type: 'laser_pointer', roomId: '2', x: 1, y: 2 },
+    { type: 'pointer', roomId: '2', x: 1, y: 2 }
 ];
 it.each(events)('$type stays inside the room', async (event) => {
     const c = await connect('cand'), o = await connect('owner'), s = await connect('stranger');
@@ -204,6 +210,49 @@ it('every window of one person stays live', async () => {
     reset();
     friend.send(draw('1'));
     for (const c of [room, desk]) await until(() => expect(c.got).toContainEqual(expect.objectContaining({ type: 'chat' })));
+});
+
+describe('pointers', () => {
+    it('go to the other people only, and are never saved', async () => {
+        const a = await connect('owner'), again = await connect('owner'), b = await connect('friend');
+        await join(a, '1'); await join(again, 'open'); await join(b, 'open');
+        reset();
+        a.send({ type: 'pointer', roomId: '1', x: 1.5, y: -2 });
+        await until(() => expect(b.got).toContainEqual({ type: 'pointer', roomId: 'open', userId: 'owner', name: 'owner', x: 1.5, y: -2 }));
+        await settle(a);
+        expect(again.got).toEqual([]);
+        expect(withoutPings(a)).toEqual([]);
+        expect(db.chat.create).not.toHaveBeenCalled();
+    });
+
+    it('everyone knows how many others are here, and one person with two windows counts once', async () => {
+        const a = await connect('owner');
+        await join(a, '1');
+        expect(a.others.at(-1)).toBe(0);
+        const b = await connect('friend'), b2 = await connect('friend');
+        await join(b, '1');
+        await until(() => expect([a.others.at(-1), b.others.at(-1)]).toEqual([1, 1]));
+        const told = a.others.length;
+        await join(b2, 'open');
+        b2.send({ type: 'room_people', roomId: 'open' });
+        await until(() => expect(b2.others.at(-1)).toBe(1));
+        b.ws.close();
+        await pause(80);
+        expect(a.others.length).toBe(told);
+        b2.send({ type: 'leave_room', roomId: 'open' });
+        await until(() => expect(a.others.at(-1)).toBe(0));
+    });
+
+    it('nobody outside the room learns how many are in it', async () => {
+        const o = await connect('owner'), s = await connect('stranger');
+        await join(o, '2');
+        s.send({ type: 'join_room', roomId: '2' });
+        s.send({ type: 'room_people', roomId: '2' });
+        await until(() => expect(s.got.at(-1)?.type).toBe('room_denied'));
+        await pause(60);
+        expect(s.others).toEqual([]);
+        expect(o.others.at(-1)).toBe(0);
+    });
 });
 
 describe('who is in the video call', () => {

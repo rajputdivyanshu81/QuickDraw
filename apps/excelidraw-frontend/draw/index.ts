@@ -15,12 +15,17 @@ import { drawSequence } from "./sequence-render";
 import { LIGHT_SHEET, MARK, inkOn, isDark } from "./ink";
 import type { ReconnectedDetail } from "@/lib/room-socket";
 import { isTyping } from "@/lib/shortcuts";
+import { PointerLayer } from "./pointers";
 
 interface BoardOptions {
     /** `token` expires, but the board loads again after a reconnect. */
     getToken?: () => Promise<string | null>;
     /** Called shortly after the board changes. */
     onShapes?: (shapes: Shape[]) => void;
+    /** An empty element above the canvas, for the pointers of the other people. */
+    pointerLayer?: HTMLElement | null;
+    /** Called with the number of other people in the room when it changes. */
+    onOthers?: (count: number) => void;
 }
 
 export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "marquee-copy" | "lasso-copy" | "class" | "connector" | "sequence";
@@ -44,7 +49,7 @@ const isTextShape = (shape: Shape): shape is Extract<Shape, { type: "text" }> =>
     return shape.type === "text";
 };
 
-export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = LIGHT_SHEET, onCapture?: (captureData: any) => void, onEdit?: (target: UmlTarget | SequenceTarget) => void, { getToken, onShapes }: BoardOptions = {}) {
+export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = LIGHT_SHEET, onCapture?: (captureData: any) => void, onEdit?: (target: UmlTarget | SequenceTarget) => void, { getToken, onShapes, pointerLayer, onOthers }: BoardOptions = {}) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -84,6 +89,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     // Camera state
     const camera = { x: 0, y: 0, scale: 1 };
+
+    const pointers = pointerLayer ? new PointerLayer(pointerLayer, roomId, socket, camera, onOthers) : null;
 
     const screenToWorld = (x: number, y: number) => {
         return {
@@ -209,6 +216,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         aimArrows(board);
         const joining = draftArrow ?? (draggedEnd ? selectedShape : null);
         renderScene(board, canvas, ctx, camera, backgroundColor, imageCache, { selectedShape, selectedShapes, joining, laserPointers, redraw });
+        pointers?.place();
         if (onShapes) shapesTimer ??= setTimeout(() => { shapesTimer = undefined; onShapes(existingShapes); }, 500);
     };
 
@@ -893,6 +901,9 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     };
 
     const handleMouseMove = (e: MouseEvent) => {
+        // The laser shows where they are already
+        if (selectedTool !== "laser") pointers?.move(e.offsetX, e.offsetY);
+
         if (clicked && panning) {
             const deltaX = e.clientX - lastMouseX;
             const deltaY = e.clientY - lastMouseY;
@@ -1380,6 +1391,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         window.removeEventListener("keydown", handleKeyDown);
         window.removeEventListener("keyup", handleKeyUp);
         clearInterval(laserCleanupInterval);
+        pointers?.stop();
     }
 
     return {
@@ -1388,6 +1400,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         setReadOnly,
         updateColor,
         updateBackgroundColor,
+        hidePointers: (hidden: boolean) => pointers?.setHidden(hidden),
         picture,
         resetView,
         fitToBoard,
