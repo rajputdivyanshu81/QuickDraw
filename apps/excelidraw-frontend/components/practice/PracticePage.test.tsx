@@ -7,6 +7,7 @@ import { DSA_PROBLEMS } from "@/config/dsa-problems";
 
 const api = vi.hoisted(() => ({ openPractice: vi.fn(), dsaProgress: vi.fn() }));
 const useRoomSocket = vi.hoisted(() => vi.fn());
+const wakeBackends = vi.hoisted(() => vi.fn());
 vi.mock("next/dynamic", () => ({ default: () => () => <div data-testid="part" /> }));
 vi.mock("@/hooks/useInterviews", async () => {
     const { useEffect, useState } = await import("react");
@@ -20,9 +21,11 @@ vi.mock("@/hooks/useInterviews", async () => {
     };
 });
 vi.mock("@/hooks/useRoomSocket", () => ({ useRoomSocket }));
+vi.mock("@/lib/wake-backends", async (original) => ({ ...await original<typeof import("@/lib/wake-backends")>(), wakeBackends }));
 vi.mock("../ThemeToggle", () => ({ ThemeToggle: () => null }));
 
 import ProblemPage, { generateMetadata } from "@/app/problems/[problemId]/page";
+import { ASLEEP_AFTER_MS, WAKING_TEXT } from "@/lib/wake-backends";
 import { PracticePage } from "./PracticePage";
 
 let root: Root, box: HTMLElement;
@@ -34,7 +37,8 @@ beforeEach(() => {
     vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() { }, removeEventListener() { } }));
     api.openPractice.mockResolvedValue({ roomId: 5 });
     api.dsaProgress.mockResolvedValue({ progress: [] });
-    useRoomSocket.mockReturnValue({ error: null, finished: false, socket: {}, status: "live", token: "jwt", everLive: true });
+    useRoomSocket.mockReturnValue({ error: null, finished: false, socket: {}, status: "live", token: "jwt", everLive: true, server: null });
+    wakeBackends.mockReturnValue({ http: Promise.resolve(true), ws: Promise.resolve(true) });
     box = document.body.appendChild(document.createElement("div"));
     root = createRoot(box);
 });
@@ -82,4 +86,25 @@ it("without the server the problem can still be read", async () => {
     expect(box.querySelector("h1")!.textContent).toBe("Two Sum");
     expect(box.querySelector('[role="alert"]')!.textContent).toContain("Your code could not be loaded. You can still read the problem.");
     expect(parts()).toBe(0);
+});
+
+it("says that the code waits for a server that was asleep", async () => {
+    vi.useFakeTimers();
+    try {
+        let wake = (_: boolean) => { }, answer = (_: unknown) => { };
+        wakeBackends.mockReturnValue({ http: new Promise<boolean>((done) => { wake = done; }), ws: Promise.resolve(true) });
+        api.openPractice.mockReturnValue(new Promise((done) => { answer = done; }));
+        await open("two-sum");
+        expect(box.textContent).toContain("Loading your code...");
+        await act(async () => vi.advanceTimersByTime(ASLEEP_AFTER_MS));
+        expect(box.textContent).toContain(WAKING_TEXT);
+
+        // Now the drawing server is the one that is still starting
+        useRoomSocket.mockReturnValue({ error: null, finished: false, socket: {}, status: "connecting", token: "jwt", everLive: false, server: "waking" });
+        await act(async () => { wake(true); answer({ roomId: 5 }); });
+        expect(box.textContent).toContain(WAKING_TEXT);
+        expect(parts()).toBe(0);
+    } finally {
+        vi.useRealTimers();
+    }
 });

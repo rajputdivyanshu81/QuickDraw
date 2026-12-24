@@ -10,8 +10,10 @@ import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import { useRoomSocket } from "@/hooks/useRoomSocket";
 import { STATUS_TEXT, practicePath } from "@/lib/dsa-progress";
 import { InterviewApiError } from "@/lib/interviews-api";
+import { WAKING_TEXT } from "@/lib/wake-backends";
 import { DsaSheet } from "../ProblemSheet";
 import { ThemeToggle } from "../ThemeToggle";
+import { useWaking } from "../WakingNote";
 import { Splitter } from "./Splitter";
 
 const Loading = ({ children }: { children: ReactNode }) => <p role="status" className="p-4 text-muted">{children}</p>;
@@ -34,10 +36,10 @@ type Part = (typeof PARTS)[number];
 type Connection = ReturnType<typeof useRoomSocket>;
 /** The code is kept in a room of its own, which the page never mentions. */
 function Connect({ roomId, onChange }: { roomId: string; onChange: (connection: Connection) => void }) {
-    const { error, finished, socket, status, token, everLive } = useRoomSocket(roomId);
+    const { error, finished, socket, status, token, everLive, server } = useRoomSocket(roomId);
     useEffect(() => {
-        onChange({ error, finished, socket, status, token, everLive });
-    }, [onChange, error, finished, socket, status, token, everLive]);
+        onChange({ error, finished, socket, status, token, everLive, server });
+    }, [onChange, error, finished, socket, status, token, everLive, server]);
     return null;
 }
 
@@ -50,6 +52,7 @@ export function PracticePage({ problemId }: { problemId: string }) {
     const [connection, setConnection] = useState<Connection | null>(null);
     const { markOf, save } = useDsaProgress(api, roomId ?? "", true);
     const mark = markOf(problemId);
+    const waking = useWaking();
 
     const isWide = useIsWide();
     /** The one in view on a small screen. */
@@ -75,7 +78,9 @@ export function PracticePage({ problemId }: { problemId: string }) {
             </div>
         );
     } else if (!socket || !token) {
-        waiting = <Loading>{connection?.status === "reconnecting" ? "Can't reach the server. Still trying..." : "Loading your code..."}</Loading>;
+        waiting = <Loading>{waking || connection?.server === "waking"
+            ? WAKING_TEXT
+            : connection?.server === "unreachable" || connection?.status === "reconnecting" ? "Can't reach the server. Still trying..." : "Loading your code..."}</Loading>;
     }
 
     const step = (by: 1 | -1, label: string, icon: ReactNode) => {
