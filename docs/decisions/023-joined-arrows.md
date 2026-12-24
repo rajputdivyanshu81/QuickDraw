@@ -17,6 +17,8 @@ Only the lines between class boxes stayed joined to what they connect. In a syst
 
 **The AI gets the arrows as text**, such as `Client -> Load Balancer (HTTPS)`. Only arrows that are joined at both ends are in it. A box takes its name from the text inside it. The assistant now gets this text, together with the class and sequence diagrams, with each question. The panel says so. Other people can write on the board too, so the server puts the text in the question, between marks with a random code, and never in the rules for the AI.
 
+**A candidate in a company interview has no assistant.** Before, they had it when the interviewer turned the AI interviewer on. Now that it can read the design, it would do their work, and the switch only speaks of an AI that asks questions.
+
 ## Alternatives
 - **Use the connectors of class diagrams for everything.** They have UML ends and disappear without their boxes, which is wrong for a simple arrow.
 - **Send new points for each arrow when a shape moves.** This is many more messages, and two people who move both shapes at once would overwrite each other.

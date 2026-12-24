@@ -31,8 +31,8 @@ export type UmlTarget = { shape: UmlShape; clientX: number; clientY: number };
 export type SequenceTarget = { shape: Extract<Shape, { type: "sequence" }> };
 
 type Arrow = Extract<Shape, { type: "arrow" }>;
-/** How far outside a shape an arrow can end and still be joined to it, in pixels on the screen. */
-const JOIN_REACH = 8;
+/** How far outside a shape an arrow can end and still be joined to it, and how far from its end it can be picked up. In pixels on the screen. */
+const JOIN_REACH = 10;
 
 type LaserPointerData = {
     points: { x: number, y: number, timestamp: number }[],
@@ -357,7 +357,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     /** The end of the selected arrow or line that is at this point. */
     const endAt = (p: Point): ArrowEnd | null => {
         if (selectedTool !== "select" || (selectedShape?.type !== "arrow" && selectedShape?.type !== "line")) return null;
-        const reach = 10 / camera.scale;
+        const reach = joinReach();
         if (Math.hypot(p.x - selectedShape.endX, p.y - selectedShape.endY) <= reach) return "end";
         return Math.hypot(p.x - selectedShape.startX, p.y - selectedShape.startY) <= reach ? "start" : null;
     };
@@ -368,6 +368,13 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         if (end === "start") [shape.startX, shape.startY] = [to.x, to.y];
         else [shape.endX, shape.endY] = [to.x, to.y];
         if (shape.type === "arrow") shape[end === "start" ? "fromId" : "toId"] = loose ? undefined : shapeAtEnd(existingShapes, shape, end, joinReach());
+    };
+
+    /** The dragged end follows the pointer. A click that shakes a little changes nothing. */
+    const dragEnd = (shape: Shape, to: Point, loose: boolean) => {
+        if (!draggedEnd) return;
+        if (Math.hypot(to.x - startX, to.y - startY) * camera.scale > 3) moveEnd(shape, draggedEnd, to, loose);
+        else Object.assign(shape, { fromId: undefined, toId: undefined }, startDragShape);
     };
 
     const selectedIds = () => selectedShape ? [selectedShape.id] : selectedShapes.map(s => s.id);
@@ -839,8 +846,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         }
 
         if (selectedTool === "select") {
-            if (selectedShape && draggedEnd && (width || height)) {
-                moveEnd(selectedShape, draggedEnd, worldPos, e.altKey);
+            if (selectedShape && draggedEnd) {
+                dragEnd(selectedShape, worldPos, e.altKey);
                 aimArrows(existingShapes);
             }
             commitDragged(startDragShapes ?? (startDragShape ? [startDragShape] : []));
@@ -1015,7 +1022,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                     }
                 } else if (selectedShape.type === "line" || selectedShape.type === "arrow") {
                     if (draggedEnd) {
-                        moveEnd(selectedShape, draggedEnd, worldPos, e.altKey);
+                        dragEnd(selectedShape, worldPos, e.altKey);
                     } else if (startDragShape?.type === "line" || startDragShape?.type === "arrow") {
                         // From where the drag began, because the joined ends of an arrow do not come along
                         selectedShape.startX = startDragShape.startX + width;

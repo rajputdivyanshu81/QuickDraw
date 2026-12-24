@@ -78,7 +78,7 @@ The built-in LLD problems have more help: **I'm stuck** gives one small hint at 
 
 Open **AI settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback and the AI voice interviewer.
 
-The assistant can read class diagrams, sequence diagrams and arrows that join two shapes. They are sent to the AI company with each question. It cannot see pictures, handwriting or loose arrows.
+The assistant can read class diagrams, sequence diagrams and arrows that join two shapes. They are sent to the AI company with each question. It cannot see pictures, handwriting or loose arrows. A candidate in an interview does not have the assistant.
 
 ## If something does not work
 

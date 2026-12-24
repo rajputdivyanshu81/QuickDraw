@@ -231,8 +231,8 @@ export function Canvas({
     const [sheet, setSheet] = useState<string | null>(null);
     const sheetColor = sheet ?? (light ? LIGHT_SHEET : DARK_SHEET);
     const pictureColor = sheet ?? "#ffffff";
-    // No typing to the AI in an interview where the interviewer left it off
-    const noAi = isCandidate && interview.mode === "company" && !aiEnabled;
+    // It would do the candidate's work, also when the interviewer turned the AI interviewer on
+    const noAssistant = isCandidate && interview.mode === "company";
     const [diagramText, setDiagramText] = useState("");
     const [codeText, setCodeText] = useState("");
 
@@ -665,7 +665,7 @@ export function Canvas({
                             onImage={handleImageUpload}
                             onExport={handleExport}
                             icons={locked ? undefined : toggle("icons")}
-                            assistant={callView.on || noAi ? undefined : toggle("assistant")}
+                            assistant={callView.on || noAssistant ? undefined : toggle("assistant")}
                             slides={callView.on ? undefined : toggle("slides")}
                         />
                         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -731,7 +731,7 @@ export function Canvas({
                 </div>
 
                 <IconPanel open={panel === "icons" && !locked} onClose={closePanel} onPick={(icon) => addIcon(icon)} />
-                <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAi} board={diagramText} onClose={closePanel} />
+                <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAssistant} board={diagramText} onClose={closePanel} />
                 <PPTBuilder
                     isOpen={panel === "slides" && !callView.on}
                     onClose={closePanel}

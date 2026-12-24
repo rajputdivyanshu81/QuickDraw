@@ -267,6 +267,17 @@ it("the call stays in reach in call view, and the chat does not", async () => {
     expect($('[title="Toggle Room Chat"]')).toBeNull();
 });
 
+it("hides the assistant from a candidate, also when the AI interviewer is on", async () => {
+    const assistant = () => $('[aria-label="AI Assistant"]');
+    localStorage.setItem("qd-call-view", JSON.stringify({ on: false }));
+    await open("", interview({ role: "CANDIDATE", track: "HLD", aiEnabled: true }));
+    expect(assistant()).toBeNull();
+    await show(interview({ role: "OWNER", track: "HLD", aiEnabled: true }));
+    expect(assistant()).not.toBeNull();
+    await show(interview({ role: "OWNER", track: "HLD", mode: "solo" }));
+    expect(assistant()).not.toBeNull();
+});
+
 it("puts the brief of a company interview into the notes only after the start, when the question is final", async () => {
     const hld = { track: "HLD", problemId: "tinyurl" } as const;
     // The socket has said it started, but this tab may still have an older question
