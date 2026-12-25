@@ -18,7 +18,7 @@ const db = vi.hoisted(() => {
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t, name: t }) }));
 
-const { wss, shutdown } = await import('./index');
+const { server, wss, shutdown } = await import('./index');
 const { CodeRooms } = await import('./code-rooms');
 
 const saved = new Map<number, { state: Uint8Array; updatedAt: Date }>();
@@ -37,7 +37,7 @@ beforeEach(() => {
         await pause(10);
         const isPrivate = where.id === 2;
         const isMember = select.members.where.userId === 'cand';
-        return { id: where.id, adminId: 'owner', visibility: isPrivate ? 'PRIVATE' : 'LINK', members: isPrivate && isMember ? [{ role: 'CANDIDATE' }] : [] };
+        return { id: where.id, adminId: 'owner', visibility: isPrivate ? 'PRIVATE' : 'LINK', shareKey: null, members: isPrivate && isMember ? [{ role: 'CANDIDATE' }] : [] };
     });
     db.codeDocument.findUnique.mockImplementation(async ({ where }: any) => {
         await pause(20); // slow enough for a second joiner to arrive during the load
@@ -440,8 +440,14 @@ it('saves everything on shutdown', async () => {
     textOf(a.doc).insert(0, 'bye ');
     await pause();
     expect(saved.size).toBe(0);
+    // Someone whose login is still being checked is not connected yet, but must not stay behind either
+    db.user.upsert.mockReturnValueOnce(new Promise(() => {}));
+    const waiting = new WebSocket(`ws://localhost:${process.env.PORT}?token=slow-login`);
+    const gone = new Promise(done => waiting.on('error', done));
+    await waitFor(() => expect(db.user.upsert).toHaveBeenCalledTimes(1));
     await shutdown();
+    await gone;
     expect(textOf(savedDoc(1)).toString()).toMatch(/^bye /);
     expect(saved.has(3)).toBe(true);
-    expect(wss.address()).toBeNull();
+    expect(server.listening).toBe(false);
 });

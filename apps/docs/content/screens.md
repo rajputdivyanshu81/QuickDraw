@@ -21,7 +21,7 @@ Each person picks their own screen and problem. The others are not told. The boa
 Your choice is kept in the address of the room. This gives you a way to show others the same problem:
 
 1. Choose the screen and the problem.
-2. Press **Share** and send the link.
+2. Press **Share**, copy the link and send it. Only the owner of a board can copy its link, so ask them for it if the board is not yours.
 3. Whoever opens that link sees the same screen and problem.
 
 ## Use your own problem
@@ -36,4 +36,4 @@ On the DSA screen, you can [run your code and check it](/docs/code) against test
 
 ## Rooms made for an interview
 
-A practice round or an interview has one problem that is the same for everyone. Such a room has a row with stages at the top in place of the four screens. See [Practise alone](/docs/practice) and [Run an interview](/docs/interviews/run).
+A practice round or an interview has one problem that is the same for everyone. Such a room has a row with stages at the top in place of the four screens. If the interviewer has not chosen a question yet, the four screens stay. The interviewer picks a problem on the HLD, LLD or DSA screen, and the candidate is taken to it. The candidate gets no list of problems. See [Practise alone](/docs/practice) and [Run an interview](/docs/interviews/run).

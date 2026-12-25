@@ -5,12 +5,13 @@ import { rateLimit } from 'express-rate-limit';
 import {
     AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
     CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
-    RevealHintSchema, ScorecardSchema, ScoresSchema, SendInvitationSchema, ShareReviewSchema, type Schedule, type Setup
+    RevealHintSchema, ScorecardSchema, ScoresSchema, SendInvitationSchema, ShareReviewSchema, ShowProblemSchema, type Schedule, type Setup
 } from '@repo/common/interview';
 import { calledIn, fullWhen, invitationSubject, invitationText } from '@repo/common/invitation';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
+import { newShareKey } from '@repo/db/share-key';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { endRoomCall, removeFromCall } from './calls.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
@@ -113,6 +114,8 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
         track: interview.room.track,
         problemId: secret ? null : interview.room.problemId,
         question: secret ? null : problemOf(interview).brief,
+        // A chosen question takes its place
+        shownProblem: secret || interview.room.track ? null : readSetup(interview.setup).shown ?? null,
         roundMinutes: readSetup(interview.setup).roundMinutes,
         stage: interview.stage,
         stageEndsAt: interview.stageEndsAt,
@@ -380,6 +383,8 @@ async function createInterview(userId: string, { mode, track, problemId, aiEnabl
             track,
             problemId,
             visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
+            // Practice is for one person, until they share it
+            ...(mode === 'solo' && { shareKey: newShareKey(), linkAccess: 'NONE' as const }),
             members: { create: { userId, role: 'OWNER' } },
             interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
         },
@@ -588,7 +593,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const rows = await prismaClient.interview.findMany({
             where: {
                 ...(before ? { id: { lt: before } } : {}),
-                room: { OR: [{ adminId: userId }, { members: { some: { userId } } }] }
+                // Practice that somebody shared is with the boards
+                room: { OR: [{ adminId: userId }, { members: { some: { userId, role: { notIn: ['EDITOR', 'VIEWER'] } } } }] }
             },
             orderBy: { id: 'desc' },
             take: PAGE_SIZE + 1,
@@ -736,6 +742,25 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
                 select: { id: true }
             });
         });
+    }));
+
+    // Without a chosen question the interviewer can show built-in problems, one after the other, also after the start.
+    // Afterwards the caller sends `interview_refresh` over the socket, so that the candidate sees it at once.
+    router.put('/:roomId/shown-problem', handle(async req => {
+        const viewer = await enterAsCompanyInterviewer(req);
+        const { shown } = parse(ShowProblemSchema, req.body);
+        if (viewer.interview.room.track) throw new HttpError(409, 'This interview already has a question');
+        const { id } = viewer.interview;
+        const setup = await prismaClient.$transaction(async tx => {
+            // Someone may be changing the round length, which is in `setup` too. This write makes one wait for the
+            // other. Built-in problems shown this way have no follow-ups, so there is nothing to lose.
+            await tx.interview.updateMany({ where: { id }, data: { revealedHints: 0 } });
+            const current = await tx.interview.findUnique({ where: { id }, select: { setup: true } });
+            const next: Setup = { ...readSetup(current?.setup), shown: shown ?? undefined };
+            await tx.interview.update({ where: { id }, data: { setup: next }, select: { id: true } });
+            return next;
+        });
+        return { interview: publicView({ ...viewer.interview, revealedHints: 0, setup }, viewer.role) };
     }));
 
     router.put('/:roomId/cancelled', planLimiter, handle(async req => {

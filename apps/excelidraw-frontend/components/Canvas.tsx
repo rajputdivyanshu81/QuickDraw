@@ -3,11 +3,14 @@ import {useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo} from
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useAuth } from "@clerk/nextjs";
-import { MessageSquare } from "lucide-react";
+import { useAuth, useUser } from "@clerk/nextjs";
+import { Eye, MessageSquare } from "lucide-react";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
+import type { RoomAccessMessage } from "@repo/common/share";
 import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
 import { DARK_SHEET, LIGHT_SHEET } from "@/draw/ink";
+import type { Shape } from "@/draw/shapes";
+import { stylesOf, type Style } from "@/draw/style";
 import type { ClassKind, Relation } from "@/draw/uml";
 import { AssistantPanel } from "./AssistantPanel";
 import { BoardBar } from "./BoardBar";
@@ -19,10 +22,12 @@ import { PPTBuilder, type Slide } from "./PPTBuilder";
 import { ProblemPanel } from "./ProblemPanel";
 import { RoomRail, type RoomView } from "./RoomRail";
 import { ScreenBar } from "./ScreenBar";
+import { ShareDialog } from "./ShareDialog";
 import { Timer } from "./Timer";
 import { Toolbar, type Tool } from "./Toolbar";
 import { VoiceInterviewer } from "./VoiceInterviewer";
 import { MARGIN as SEQUENCE_EDITOR_GAP, MAX_HEIGHT as SEQUENCE_EDITOR_HEIGHT, SequenceEditor } from "./SequenceEditor";
+import { StyleBar } from "./StyleBar";
 import { UmlEditor } from "./UmlEditor";
 import { UmlOptions } from "./UmlOptions";
 import { CallButton } from "./call/CallButton";
@@ -34,6 +39,7 @@ import { RequirementStrip } from "./interview/RequirementStrip";
 import { StageBar } from "./interview/StageBar";
 import { WaitingPanel } from "./interview/WaitingPanel";
 import { useDsaProgress } from "@/hooks/useDsaProgress";
+import { errorMessage } from "@/lib/interviews-api";
 import { useInterviewsApi, type InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
@@ -68,12 +74,15 @@ export function Canvas({
     roomId,
     socket,
     token,
-    interviewStatus: status
+    interviewStatus: status,
+    access = null
     }: {
     socket: WebSocket;
     roomId: string;
     token: string;
     interviewStatus: InterviewStatus;
+    /** null until the server says it. It refuses what is not allowed in any case. */
+    access?: RoomAccessMessage | null;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const boardRef = useRef<HTMLDivElement>(null);
@@ -85,6 +94,7 @@ export function Canvas({
     const [selectedTool, setSelectedTool] = useState<Tool>("rect");
     const [selectedColor, setSelectedColor] = useState<string>("black");
     const [zoom, setZoom] = useState<number>(1);
+    const { user } = useUser();
     const myUserInfo = useMemo(() => {
         if (!token) return { userId: "anon", name: "Guest" };
         try {
@@ -119,25 +129,30 @@ export function Canvas({
 
     // What this person has beside the board. An interview with a round decides it for everyone.
     const searchParams = useSearchParams();
-    const [choice, setChoice] = useState(() => readScreen(searchParams));
+    const [picked, setChoice] = useState(() => readScreen(searchParams));
+    // In a company interview the interviewer picks the problem for everyone, so a candidate gets no list
+    const isCompany = interview?.mode === "company";
+    const isGivenProblem = isCandidate && isCompany;
+    const shown = isCompany && !track ? interview.shownProblem ?? null : null;
+    const choice: ScreenChoice = isCompany ? { ...picked, problemId: shown?.screen === picked.screen ? shown.problemId : null } : picked;
     /** Kept while they look at another screen. Only the one in view is in the address. */
     const [problems, setProblems] = useState<Partial<Record<Screen, string | null>>>({ [choice.screen]: choice.problemId });
     const choose = (next: ScreenChoice) => {
         setChoice(next);
         setProblems((all) => ({ ...all, [next.screen]: next.problemId }));
-        // An interviewer may send this address to the candidate
-        const kept = canUsePanel && interview?.mode === "company" ? { ...next, problemId: null } : next;
+        const kept = isCompany ? { ...next, problemId: null } : next;
         window.history.replaceState(null, "", `${window.location.pathname}${writeScreen(window.location.search, kept)}${window.location.hash}`);
     };
     // Not before the server has answered, or the switch would show for a moment in every interview
     const canSwitch = !waiting && !track && (!!interview || status.refused);
     const { screen } = choice;
     const onDsa = screen === "dsa" && !track;
+    const api = useInterviewsApi();
     // Not in an interview: its results are not for a list of solved problems
     const keepsProgress = onDsa && status.refused;
-    const { markOf, save: saveProgress } = useDsaProgress(useInterviewsApi(), roomId, keepsProgress);
+    const { markOf, save: saveProgress } = useDsaProgress(api, roomId, keepsProgress);
     const isLldScreen = track ? track === "LLD" : screen === "lld";
-    const tabs = tabsFor(track, screen);
+    const tabs = tabsFor(track, screen).filter((name) => name !== "Brief" || track || !isGivenProblem || choice.problemId);
 
     // Each screen remembers how it was left
     const layout = track || waiting ? "interview" : screen;
@@ -153,6 +168,46 @@ export function Canvas({
         // Otherwise it would look like the board after "Board only"
         if (to !== "board") setViews((all) => ({ ...all, [to]: "both" }));
     };
+
+    const [showError, setShowError] = useState<string | null>(null);
+    const showing = useRef(0);
+    /** An interviewer picks a problem, and the candidate sees it. */
+    const showProblem = async (problemId: string | null) => {
+        if (screen === "board") return;
+        const next = problemId ? { screen, problemId } : null, id = ++showing.current;
+        setShowError(null);
+        patchInterview({ shownProblem: next });
+        try {
+            const { interview: saved } = await api.showProblem(roomId, next);
+            // They may have picked another one already
+            if (id !== showing.current) return;
+            patchInterview({ shownProblem: saved.shownProblem });
+            announce();
+        } catch (e) {
+            if (id !== showing.current) return;
+            patchInterview({ shownProblem: shown });
+            setShowError(`The candidate does not see this problem. ${errorMessage(e)}`);
+        }
+    };
+    // The socket says that something changed, and the problem itself comes over HTTP
+    const followsProblem = isCompany && !track;
+    useEffect(() => {
+        if (!followsProblem) return;
+        const onMessage = (event: MessageEvent) => {
+            if (JSON.parse(event.data).type === "interview_state") void refreshInterview();
+        };
+        socket.addEventListener("message", onMessage);
+        return () => socket.removeEventListener("message", onMessage);
+    }, [followsProblem, refreshInterview, socket]);
+    // A candidate is taken to a new problem at once
+    const newProblem = isGivenProblem && shown ? `${shown.screen} ${shown.problemId}` : null;
+    useEffect(() => {
+        if (!newProblem || !shown) return;
+        choose({ screen: shown.screen, problemId: null });
+        setViews((all) => ({ ...all, [shown.screen]: "both" }));
+        setOpenTabs((all) => ({ ...all, [shown.screen]: "Brief" }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [newProblem]);
 
     // Opened when first needed. After that only hidden, so nothing typed is lost and the code keeps syncing.
     const needsNotes = !waiting && (tabs.length > 1 || viewMode !== "canvas");
@@ -217,6 +272,15 @@ export function Canvas({
 
     const [classKind, setClassKind] = useState<ClassKind>("class");
     const [relation, setRelation] = useState<Relation>("association");
+    /** A board opens clear. The look of the next shape can be chosen once someone picks a tool. */
+    const [toolPicked, setToolPicked] = useState(false);
+    const pickTool = (tool: Tool) => {
+        setSelectedTool(tool);
+        setToolPicked(true);
+    };
+    const [nextStyle, setNextStyle] = useState<Style>({});
+    /** The shapes that are selected on the board. */
+    const [chosen, setChosen] = useState<Shape[]>([]);
     const [umlTarget, setUmlTarget] = useState<UmlTarget | null>(null);
     const closeUmlEditor = useCallback(() => setUmlTarget(null), []);
     const [sequenceTarget, setSequenceTarget] = useState<SequenceTarget | null>(null);
@@ -234,8 +298,14 @@ export function Canvas({
     // For what follows the interview and not the screen
     const isLld = track === "LLD";
     // The server enforces this too. After the end a candidate can only look.
-    const locked = isCandidate && (!!live?.endedAt
+    const workLocked = isCandidate && (!!live?.endedAt
         || (!!interview.workLocksAt && Date.parse(interview.workLocksAt) <= Date.now()));
+    /** Somebody shared the board with them to look at. */
+    const viewOnly = access?.canEdit === false;
+    const locked = workLocked || viewOnly;
+    const [sharing, setSharing] = useState(false);
+    // A company interview has invitations. There, and as a guest on an older board, the address is all there is to share.
+    const canShare = access && (interview ? interview.mode === "solo" : status.refused) && access.role !== "GUEST";
     const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
     // With our own video nobody needs to share this window
     const call = useRoomCall();
@@ -248,7 +318,7 @@ export function Canvas({
     const sheetColor = sheet ?? (light ? LIGHT_SHEET : DARK_SHEET);
     const pictureColor = sheet ?? "#ffffff";
     // It would do the candidate's work, also when the interviewer turned the AI interviewer on
-    const noAssistant = isCandidate && interview.mode === "company";
+    const noAssistant = isGivenProblem;
     const [diagramText, setDiagramText] = useState("");
     const [codeText, setCodeText] = useState("");
 
@@ -279,6 +349,8 @@ export function Canvas({
         if (viewMode === "canvas") setViewMode("both");
     };
 
+    const pickToolRef = useRef(pickTool);
+    pickToolRef.current = pickTool;
     const toggleIcons = useRef(() => {});
     toggleIcons.current = () => {
         if (locked) return;
@@ -304,7 +376,7 @@ export function Canvas({
             if (!shortcut || ("view" in shortcut) !== (e.eventPhase === Event.CAPTURING_PHASE)) return;
             const board = drawerRef.current;
             if ("view" in shortcut) showView.current(shortcut.view);
-            else if ("tool" in shortcut) setSelectedTool(shortcut.tool);
+            else if ("tool" in shortcut) pickToolRef.current(shortcut.tool);
             else if (shortcut.action === "undo") board?.undo();
             else if (shortcut.action === "redo") board?.redo();
             else if (shortcut.action === "fit") board?.fitToBoard();
@@ -328,6 +400,10 @@ export function Canvas({
             drawerRef.current.updateColor(selectedColor);
         }
     }, [selectedColor]);
+
+    useEffect(() => {
+        drawerRef.current?.updateStyle(nextStyle);
+    }, [nextStyle]);
 
     useEffect(() => {
         drawerRef.current?.updateClassKind(classKind);
@@ -357,7 +433,9 @@ export function Canvas({
             setSequenceTarget(null);
             setPanel((open) => open === "icons" ? null : open);
         }
-    }, [locked]);
+        // Taking a picture for a slide needs a tool
+        if (viewOnly) setPanel((open) => open === "slides" ? null : open);
+    }, [locked, viewOnly]);
 
     const [slides, setSlides] = useState<Slide[]>([]);
     const handleCapture = (captured: Omit<Slide, "id">) => {
@@ -413,6 +491,7 @@ export function Canvas({
                         onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
                         pointerLayer: pointerLayerRef.current,
                         onOthers: setOthers,
+                        onChosen: setChosen,
                     }
                 );
                 if (closed) {
@@ -421,6 +500,7 @@ export function Canvas({
                     drawerRef.current = drawer;
                     drawer.updateTool(selectedTool);
                     drawer.updateColor(selectedColor);
+                    drawer.updateStyle(nextStyle);
                     drawer.updateClassKind(classKind);
                     drawer.updateRelation(relation);
                     drawer.updateBackgroundColor(...colorsRef.current);
@@ -439,7 +519,8 @@ export function Canvas({
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [canvasRef, roomId, socket, measured, token]); 
+        // Loaded again when the owner changes what this person may do: the server refused what was still on its way
+    }, [canvasRef, roomId, socket, measured, token, viewOnly]); 
 
     const [pictureTooLarge, setPictureTooLarge] = useState(false);
     const handleImageUpload = (file: File) => {
@@ -532,7 +613,7 @@ export function Canvas({
             {callView.on && <PointerRing />}
             {live && interview && (
                 <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onStage={setStage} onPause={setPaused}
-                    confirmStart={interview.mode === "company"} locked={locked} callView={callView}
+                    confirmStart={interview.mode === "company"} locked={workLocked} callView={callView}
                     reveal={canUsePanel && (
                         <RevealButton
                             roomId={roomId}
@@ -549,6 +630,11 @@ export function Canvas({
                     tools={canUsePanel ? { label: panelTitle(interview.mode), ...toggle("tools") } : undefined}
                 />
             )}
+            {viewOnly && (
+                <p role="status" className="flex shrink-0 items-center gap-2 border-b border-line bg-raised px-3 py-1.5 text-[13px]">
+                    <Eye className="h-4 w-4 shrink-0" aria-hidden />You can only look at this board. To change something, ask its owner.
+                </p>
+            )}
             {canSwitch && <ScreenBar screen={screen} onScreen={switchScreen} />}
             {details && interview && !live?.endedAt && <RequirementStrip key={String(waiting)} followUps={interview.followUps} large={callView.on} />}
 
@@ -560,8 +646,9 @@ export function Canvas({
                     onHelp={() => setHelpOpen(true)}
                     themed={!callView.on}
                     boards={status.refused}
+                    onShare={canShare ? () => setSharing(true) : undefined}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
-                    ai={<div className={callView.on && !aiEnabled ? "hidden" : "contents"}>
+                    ai={<div className={(callView.on && !aiEnabled) || viewOnly ? "hidden" : "contents"}>
                         <VoiceInterviewer
                             roomId={roomId}
                             aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
@@ -627,9 +714,12 @@ export function Canvas({
                                             : <ProblemPanel
                                                 round={screen as Round}
                                                 problemId={choice.problemId}
-                                                canShare={interview?.mode !== "company"}
+                                                canShare={!isCompany}
+                                                fixed={isGivenProblem}
+                                                note={isCompany ? interview.startedAt ? "The candidate sees the problem you choose here." : "The candidate sees the problem you choose here as soon as the interview starts." : undefined}
+                                                error={showError}
                                                 markOf={keepsProgress ? markOf : undefined}
-                                                onProblem={(problemId) => choose({ screen, problemId })}
+                                                onProblem={(problemId) => isCompany ? void showProblem(problemId) : choose({ screen, problemId })}
                                                 onNotes={() => {
                                                     setTab("Notes");
                                                     // The button that was pressed is gone
@@ -640,7 +730,7 @@ export function Canvas({
                                     <div {...panelOf("Notes")}>
                                         {opened.notes && (
                                             <DocumentEditor
-                                                key={roomId}
+                                                key={`${roomId}:${viewOnly}`}
                                                 roomId={roomId}
                                                 problemId={briefInNotes}
                                                 readOnly={locked}
@@ -652,7 +742,7 @@ export function Canvas({
                                     <div {...panelOf("Code")}>
                                         {/* A new copy on locking or unlocking shows exactly what the server has */}
                                         {opened.code && (
-                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
+                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={user?.fullName || user?.username || myUserInfo.name} onCodeChange={setCodeText}
                                                 outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
                                         )}
                                     </div>
@@ -700,10 +790,10 @@ export function Canvas({
                             pointers={others > 0 ? { hidden: pointersHidden, onToggle: togglePointers } : undefined}
                             icons={locked ? undefined : toggle("icons")}
                             assistant={callView.on || noAssistant ? undefined : toggle("assistant")}
-                            slides={callView.on ? undefined : toggle("slides")}
+                            slides={callView.on || viewOnly ? undefined : toggle("slides")}
                         />
                         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-                            {!locked && <Toolbar selectedTool={selectedTool} onSelect={setSelectedTool} selectedColor={selectedColor} onColorSelect={setSelectedColor} sheet={sheetColor} />}
+                            {!locked && <Toolbar selectedTool={selectedTool} onSelect={pickTool} selectedColor={selectedColor} onColorSelect={setSelectedColor} sheet={sheetColor} />}
                             <div ref={boardRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
                                 <canvas
                                     ref={canvasRef}
@@ -723,11 +813,18 @@ export function Canvas({
                                 {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
                                     <UmlOptions tool={selectedTool} classKind={classKind} onClassKind={setClassKind} relation={relation} onRelation={setRelation} />
                                 )}
-                                {!locked && selectedTool === "arrow" && (
-                                    <p className="rm-float pointer-events-none absolute left-3 top-3 max-w-[calc(100%-24px)] px-3 py-2 text-[13px]">
-                                        Start or end on a shape to join the arrow to it. <span className="[@media(pointer:coarse)]:hidden">Hold Alt to keep it loose.</span> Double-click an arrow to write on it.
-                                    </p>
-                                )}
+                                {!locked && !umlTarget && (selectedTool === "select"
+                                    ? chosen.some((s) => stylesOf(s.type).length > 0) && (
+                                        <StyleBar shapes={chosen} onChange={(change) => drawerRef.current?.restyleChosen(change)} />
+                                    )
+                                    : toolPicked && stylesOf(selectedTool).length > 0 && (
+                                        <StyleBar
+                                            shapes={[{ ...nextStyle, type: selectedTool }]}
+                                            onChange={(change) => setNextStyle((style) => ({ ...style, ...change }))}
+                                            hint={selectedTool === "arrow" ? <>Start or end on a shape to join the arrow to it. <span className="[@media(pointer:coarse)]:hidden">Hold Alt to keep it loose.</span> Double-click an arrow to write on it.</>
+                                                : selectedTool === "rect" || selectedTool === "circle" ? "Double-click a shape to write in it." : undefined}
+                                        />
+                                    ))}
                             </div>
                         </div>
 
@@ -785,6 +882,7 @@ export function Canvas({
                     </Notice>
                 )}
             </div>
+            {sharing && access && <ShareDialog access={access} practice={!!interview} onChanged={() => socket.send(JSON.stringify({ type: "sharing_changed", roomId }))} onClose={() => setSharing(false)} />}
             {helpOpen && <ShortcutHelp interview={inInterview} panels={viewKeys(waiting ? [] : tabs).map(({ view, key }) => [view === "Board" || view === "Split" ? view : tabLabel(view, !!track), key])} onClose={() => setHelpOpen(false)} />}
         </div>
     );

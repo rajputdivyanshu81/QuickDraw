@@ -123,6 +123,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     z.object({ type: z.literal("member_removed"), roomId: roomKey, userId: userKey }),
     // Sent after a board was deleted. The server looks, and closes it for everyone who still has it open.
     z.object({ type: z.literal("room_deleted"), roomId: roomKey }),
+    // Sent after the owner of a board changed who may do what. The server looks up everyone in it again.
+    z.object({ type: z.literal("sharing_changed"), roomId: roomKey }),
     // Asks for the current interview state. From an interviewer it also tells everyone else,
     // for changes made over HTTP: the AI switch and revealed follow-ups.
     z.object({ type: z.literal("interview_refresh"), roomId: roomKey }),

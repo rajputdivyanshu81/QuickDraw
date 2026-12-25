@@ -83,6 +83,7 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
                 </span>
             </header>
             <div className="iv-panel-body">
+                {isCompany && <p className="iv-hint px-4 pt-3">Only interviewers see these tools. The candidate does not.</p>}
                 {!detached && <Tools {...props} userId={userId} details={details} refresh={refresh} patch={patch} />}
             </div>
         </aside>

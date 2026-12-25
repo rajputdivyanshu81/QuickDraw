@@ -5,16 +5,20 @@ function dbWith(room: unknown) {
     const findUnique = vi.fn().mockResolvedValue(room);
     return { db: { room: { findUnique } } as never, findUnique };
 }
-const room = (visibility: string, role?: string) => ({
-    id: 7, adminId: 'owner', visibility, members: role ? [{ role }] : []
+const room = (visibility: string, role?: string, shareKey: string | null = null) => ({
+    id: 7, adminId: 'owner', visibility, shareKey, members: role ? [{ role }] : []
 });
 
 describe('getRoomAccess', () => {
     it.each([
-        ['owner without a member row', 'owner', room('PRIVATE'), { status: 'ok', roomId: 7, role: 'OWNER' }],
-        ['candidate', 'u', room('PRIVATE', 'CANDIDATE'), { status: 'ok', roomId: 7, role: 'CANDIDATE' }],
-        ['interviewer', 'u', room('PRIVATE', 'INTERVIEWER'), { status: 'ok', roomId: 7, role: 'INTERVIEWER' }],
-        ['stranger, link room', 'u', room('LINK'), { status: 'ok', roomId: 7, role: 'GUEST' }],
+        ['owner without a member row', 'owner', room('PRIVATE'), { status: 'ok', roomId: 7, role: 'OWNER', canEdit: true }],
+        ['candidate', 'u', room('PRIVATE', 'CANDIDATE'), { status: 'ok', roomId: 7, role: 'CANDIDATE', canEdit: true }],
+        ['interviewer', 'u', room('PRIVATE', 'INTERVIEWER'), { status: 'ok', roomId: 7, role: 'INTERVIEWER', canEdit: true }],
+        ['stranger, secret link', 'u', room('LINK', undefined, 'k'), { status: 'denied' }],
+        ['owner, secret link', 'owner', room('LINK', undefined, 'k'), { status: 'ok', roomId: 7, role: 'OWNER', canEdit: true }],
+        ['editor', 'u', room('LINK', 'EDITOR', 'k'), { status: 'ok', roomId: 7, role: 'EDITOR', canEdit: true }],
+        ['viewer', 'u', room('LINK', 'VIEWER', 'k'), { status: 'ok', roomId: 7, role: 'VIEWER', canEdit: false }],
+        ['stranger, link room', 'u', room('LINK'), { status: 'ok', roomId: 7, role: 'GUEST', canEdit: true }],
         ['stranger, private room', 'u', room('PRIVATE'), { status: 'denied' }],
         ['no such room', 'u', null, { status: 'missing' }]
     ])('%s', async (_name, user, row, expected) => {

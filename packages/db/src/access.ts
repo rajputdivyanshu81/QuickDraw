@@ -1,10 +1,11 @@
-import type { PrismaClient, RoomRole } from '@prisma/client';
+import type { PrismaClient, RoomRole, RoomVisibility } from '@prisma/client';
 
-/** GUEST: a signed-in user who opened a LINK room without being a member of it. */
+/** GUEST: a signed-in user who opened a board without a secret link, and is not a member of it. */
 export type RoomAccessRole = RoomRole | 'GUEST';
 
 export type RoomAccess =
-    | { status: 'ok'; roomId: number; role: RoomAccessRole }
+    /** `canEdit`: may change the board, notes and code. When a candidate may do that is in interview-access.ts. */
+    | { status: 'ok'; roomId: number; role: RoomAccessRole; canEdit: boolean }
     | { status: 'missing' }
     | { status: 'denied' };
 
@@ -16,6 +17,26 @@ export function parseRoomKey(key: string): { id: number } | { slug: string } | n
     if (!/^\d+$/.test(key)) return { slug: key };
     const id = Number(key);
     return id > 0 && id <= MAX_INT4 ? { id } : null;
+}
+
+interface RoomRow {
+    id: number;
+    adminId: string;
+    visibility: RoomVisibility;
+    shareKey: string | null;
+}
+
+/** The rule itself, for callers that ask about many people at once. `member` is this person's own row. */
+export function accessTo(room: RoomRow | null | undefined, userId: string, member: { role: RoomRole } | undefined): RoomAccess {
+    if (!room) return { status: 'missing' };
+    const as = (role: RoomAccessRole): RoomAccess => ({ status: 'ok', roomId: room.id, role, canEdit: role !== 'VIEWER' });
+
+    // Rooms created before RoomMember existed only have adminId.
+    if (room.adminId === userId) return as('OWNER');
+    if (member) return as(member.role);
+
+    // With a secret link, people become members by using it. See POST /rooms/:roomId/join.
+    return room.visibility === 'LINK' && room.shareKey === null ? as('GUEST') : { status: 'denied' };
 }
 
 /**
@@ -36,17 +57,9 @@ export async function getRoomAccess(
             id: true,
             adminId: true,
             visibility: true,
+            shareKey: true,
             members: { where: { userId }, select: { role: true } }
         }
     });
-    if (!room) return { status: 'missing' };
-
-    // Rooms created before RoomMember existed only have adminId.
-    if (room.adminId === userId) return { status: 'ok', roomId: room.id, role: 'OWNER' };
-
-    const member = room.members[0];
-    if (member) return { status: 'ok', roomId: room.id, role: member.role };
-
-    if (room.visibility === 'LINK') return { status: 'ok', roomId: room.id, role: 'GUEST' };
-    return { status: 'denied' };
+    return accessTo(room, userId, room?.members[0]);
 }

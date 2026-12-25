@@ -25,7 +25,7 @@ A current version of Chrome or Edge is the best choice, above all for interviews
 
 ### I lost the link to my room
 
-If you made it, open [My boards](https://quick-draw-ai.vercel.app/boards). For a room of someone else, ask them, or look in the history of your browser for an address with `/canvas/` in it. Interviews are under **My interviews**.
+If you made it, open [My boards](https://quick-draw-ai.vercel.app/boards). A board that someone shared with you is there too, under **Shared with you**. An older board that you opened only by its number is not in the list: look in the history of your browser, or ask its owner. Interviews are under **My interviews**.
 
 ### My drawing is gone
 
@@ -72,6 +72,18 @@ The servers sleep when nobody uses QuickDraw, and wake up when someone opens the
 ### "QuickDraw is starting up. Try again in a moment."
 
 The database is not ready yet. Wait a few seconds and try again.
+
+### "This room is private. Ask its owner for the link or an invite."
+
+You opened a board by its number, or the link lost its end. Ask the owner to press **Share** and send you the whole link.
+
+### "This link does not work any more."
+
+The owner made a new link, or removed someone, which also makes a new one. Ask for the new link. If you were on the board already and nobody removed you, it is in [My boards](https://quick-draw-ai.vercel.app/boards).
+
+### "You can only look at this board."
+
+The owner lets you see everything but change nothing. They can change that in their Share window.
 
 ### "This room does not exist. Check the link and try again."
 

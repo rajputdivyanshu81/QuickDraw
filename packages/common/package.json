@@ -11,7 +11,8 @@
     "./call": "./src/call.ts",
     "./dsa": "./src/dsa.ts",
     "./invitation": "./src/invitation.ts",
-    "./run": "./src/run.ts"
+    "./run": "./src/run.ts",
+    "./share": "./src/share.ts"
   },
   "main": "index.js",
   "scripts": {

@@ -1,25 +1,27 @@
 import { createServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
-import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { accessTo, getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { loginLeewayMs } from '@repo/db/login';
+import { newShareKey } from '@repo/db/share-key';
 import { syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
-import { verifyToken } from '@clerk/backend';
+import { createClerkClient, verifyToken } from '@clerk/backend';
 import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
 import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
 // Plain HTTP is only for /health: the site and the daytime bot call it to wake the server. No database, no details.
-const server = createServer((req, res) => {
+export const server = createServer((req, res) => {
   if (req.url?.split('?')[0] !== '/health' || (req.method !== 'GET' && req.method !== 'HEAD')) {
     res.writeHead(426, { 'Content-Type': 'text/plain' }).end('Upgrade Required');
     return;
   }
   res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end('{"status":"ok"}');
 });
-export const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES });
+export const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
 server.listen(port);
 
 console.log("WebSocket Server starting...");
@@ -34,8 +36,8 @@ interface User {
   name: string,
   /** Rooms where this window is in the video call. */
   inCall: Set<number>,
-  /** Closes the room for this window if the person may no longer be there. */
-  recheck(roomId: number): Promise<void>
+  /** Takes in what this person may do in the room now, and closes it for this window if that is nothing. */
+  recheck(roomId: number, now: Promise<RoomAccess>): Promise<void>
 }
 
 /** One entry per open window. The same person may have several. */
@@ -48,15 +50,13 @@ const silent = new WeakSet<WebSocket>();
 const LOGIN_LIMIT_MS = 90_000;
 const heartbeat = setInterval(() => {
   for (const client of wss.clients) {
-    // Their login is still being checked, so we could not read an answer. That has a time limit of its own.
-    if (client.isPaused) continue;
     if (silent.has(client)) { client.terminate(); continue; }
     silent.add(client);
     client.ping();
   }
 }, HEARTBEAT_MS);
 heartbeat.unref();
-wss.on('close', () => { clearInterval(heartbeat); server.close(); });
+wss.on('close', () => { clearInterval(heartbeat); clearInterval(recheckTimer); server.close(); });
 
 /** `finished`: a candidate after the interview. Their access to the scorecard and recordings stays. */
 type Entry = RoomAccess | { status: 'finished' };
@@ -72,12 +72,60 @@ function setWorkLock(roomId: number, at: Date | null) {
   else workLocks.delete(roomId);
 }
 
+/** Connections whose login is still being checked. The WebSocket server does not know them yet. */
+const waiting = new Set<Duplex>();
+
+/** Rooms where something happened since the last look at who may be there. Nothing leaks out of a quiet room. */
+const busyRooms = new Set<number>();
+const RECHECK_MS = 60_000;
+const ROOMS_AT_ONCE = 200;
+
+/** Looks up everyone who is in these rooms again, with one query. */
+async function recheckRooms(roomIds: number[]) {
+  const inside = users.flatMap(user => roomIds.filter(id => user.rooms.has(id)).map(roomId => ({ user, roomId })));
+  if (!inside.length) return;
+  const query = prismaClient.room.findMany({
+    where: { id: { in: [...new Set(inside.map(i => i.roomId))] } },
+    select: {
+      id: true, adminId: true, visibility: true, shareKey: true,
+      members: { where: { userId: { in: [...new Set(inside.map(i => i.user.userId))] } }, select: { userId: true, role: true } }
+    }
+  });
+  const rooms = query.then(rows => new Map(rows.map(row => [row.id, row])));
+  await Promise.all(inside.map(async ({ user, roomId }) => {
+    const now = rooms.then(all => {
+      const room = all.get(roomId);
+      return accessTo(room, user.userId, room?.members.find(m => m.userId === user.userId));
+    });
+    await Promise.all([user.recheck(roomId, now), now]); // `now` too: nobody waits for it if they just left
+  }));
+}
+
+/**
+ * Someone who was removed must lose the room also when the browser that removed them never told us.
+ * Only for busy rooms, so that a forgotten tab does not keep the database awake.
+ */
+export async function recheckBusyRooms() {
+  const rooms = [...busyRooms];
+  busyRooms.clear();
+  for (let i = 0; i < rooms.length; i += ROOMS_AT_ONCE) {
+    const some = rooms.slice(i, i + ROOMS_AT_ONCE);
+    await recheckRooms(some).catch(e => {
+      console.warn("Could not check who may be in the open rooms:", e?.code ?? e);
+      some.forEach(id => busyRooms.add(id)); // again next time. Until then they stay.
+    });
+  }
+}
+const recheckTimer = setInterval(() => void recheckBusyRooms(), RECHECK_MS);
+recheckTimer.unref();
+
 let stopping: Promise<void> | undefined;
 /** Disconnects everyone and saves code that is still only in memory. */
 export function shutdown(): Promise<void> {
   stopping ??= (async () => {
     server.close();
     wss.close();
+    for (const socket of waiting) socket.destroy();
     for (const client of wss.clients) client.close(1001);
     await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);
   })();
@@ -140,7 +188,7 @@ async function closeIfDeleted(key: string) {
   const inside = users.filter(u => [...u.rooms].some(([id, joinedAs]) => String(id) === key || joinedAs === key));
   const roomId = inside[0] && [...inside[0].rooms].find(([id, joinedAs]) => String(id) === key || joinedAs === key)?.[0];
   if (roomId === undefined || await prismaClient.room.findUnique({ where: { id: roomId }, select: { id: true } })) return;
-  await Promise.all(users.filter(u => u.rooms.has(roomId)).map(u => u.recheck(roomId)));
+  await recheckRooms([roomId]);
 }
 
 function leaveRoom(roomId: number, user: User) {
@@ -150,7 +198,11 @@ function leaveRoom(roomId: number, user: User) {
   }));
 }
 
-async function checkUser(token: string): Promise<{ userId: string, email: string, name: string } | null> {
+interface Login { userId: string, email: string, name: string | null }
+
+const nameOf = (id: string) => createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY }).users.getUser(id);
+
+async function checkUser(token: string): Promise<Login | null> {
   const secretKey = process.env.CLERK_SECRET_KEY;
   if (!secretKey) {
     console.error("CRITICAL: CLERK_SECRET_KEY is missing in backend env!");
@@ -164,7 +216,7 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
     return {
       userId: decoded.sub,
       email: (decoded as any).email || (decoded as any).email_address || `${decoded.sub}@clerk.com`,
-      name: (decoded as any).name || (decoded as any).first_name || "User"
+      name: (decoded as any).name || (decoded as any).first_name || null
     };
   } catch (e: any) {
     console.error("WS Auth Failed:", e.message || e);
@@ -173,43 +225,49 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
   }
 }
 
-/**
- * Ends a connection that is not logged in. The goodbye goes first: without it, the network of the host
- * tells the browser only after 20 seconds, and what is drawn until then is lost. We do not wait for the
- * answer, and read nothing more.
- */
-function refuse(ws: WebSocket) {
-  ws.close();
-  setTimeout(() => ws.terminate(), 1000);
+/** Answers "no" instead of opening the WebSocket. */
+function refuse(socket: Duplex, status: '401 Unauthorized' | '503 Service Unavailable') {
+  if (!socket.writable) return;
+  socket.once('finish', () => socket.destroy());
+  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-wss.on('connection', async function connection(ws, request) {
+/**
+ * The WebSocket opens only after the login is checked. If we opened it first, the board would look
+ * connected and send drawings that nobody saves: our host tells a browser up to 20 seconds late that
+ * we closed it again. Until then we read nothing, so nobody without an account can fill our memory.
+ */
+server.on('upgrade', async (request, socket, head) => {
+  // Without a listener, someone who leaves while they wait ends the whole process.
+  const onError = (e: Error) => console.warn("Connection error before the login:", e.message);
+  socket.on('error', onError);
+  waiting.add(socket);
+  const loginLimit = setTimeout(() => refuse(socket, '503 Service Unavailable'), LOGIN_LIMIT_MS).unref();
+  try {
+    const login = await checkUser(new URLSearchParams(request.url?.split('?')[1]).get('token') || "");
+    if (!login) return refuse(socket, '401 Unauthorized');
+    const name = await syncUser(prismaClient, { id: login.userId, email: login.email, name: login.name }, nameOf);
+    // They left, or the time was up
+    if (!socket.writable) return;
+    socket.off('error', onError);
+    wss.handleUpgrade(request, socket, head, ws => connected(ws, login.userId, name));
+  } catch (error) {
+    console.error("Failed to sync user to local DB:", error);
+    refuse(socket, '503 Service Unavailable');
+  } finally {
+    waiting.delete(socket);
+    clearTimeout(loginLimit);
+  }
+});
+
+function connected(ws: WebSocket, userId: string, name: string) {
   // Without a listener, one malformed frame from anyone ends the whole process.
   ws.on('error', (e) => console.warn("WS connection error:", e.message));
   ws.on('pong', () => silent.delete(ws));
 
-  const url = request.url;
-  if (!url) {
-    return;
-  }
-  const queryParams = new URLSearchParams(url.split('?')[1]);
-  const token = queryParams.get('token') || "";
-  // 1. Read nothing before the login is checked. What was sent already, such as 'join_room', waits in the
-  // network. If we kept it here, anyone without an account could fill the memory of the server.
-  ws.pause();
-  const loginLimit = setTimeout(() => refuse(ws), LOGIN_LIMIT_MS);
-
-  // 2. Perform authentication and sync in background
-  const userData = await checkUser(token);
-  if (userData == null) {
-    clearTimeout(loginLimit);
-    refuse(ws);
-    return;
-  }
-
-  const userId = userData.userId;
-
   const joined = new Map<string, Promise<Entry> | null>();
+  /** The room behind each key. The same room can be open by its number and by its name. */
+  const roomOf = new Map<string, number>();
 
   /**
    * Access for a room this connection asked to join, or null. Events that arrive
@@ -232,6 +290,7 @@ wss.on('connection', async function connection(ws, request) {
     }
     if (access.status !== "ok" || joined.get(key) !== pending) return null;
     const { roomId } = access;
+    roomOf.set(key, roomId);
     const user = users.find(u => u.ws === ws);
     if (user) changeRoom(roomId, user, () => user.rooms.set(roomId, key));
     return access;
@@ -253,20 +312,46 @@ wss.on('connection', async function connection(ws, request) {
     const parsed = parseRoomKey(key);
     if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
     try {
-      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, lastOpenedAt: new Date() } });
-      return { status: "ok", roomId: room.id, role: "OWNER" };
+      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, shareKey: newShareKey(), lastOpenedAt: new Date() } });
+      return { status: "ok", roomId: room.id, role: "OWNER", canEdit: true };
     } catch {
       // Someone else may have created it at the same moment
       return getRoomAccess(prismaClient, userId, key);
     }
   }
 
-  async function recheck(roomId: number) {
+  const tellAccess = (key: string, { roomId, role, canEdit }: Extract<RoomAccess, { status: 'ok' }>) =>
+    ws.send(JSON.stringify({ type: "room_access", roomId: key, id: roomId, role, canEdit }));
+
+  /** For an entry in `joined`: what the newest check said, and the entry that took its place because of it. */
+  const checked = new WeakMap<Promise<Entry>, { order: number, access: Entry, next?: Promise<Entry> }>();
+  let checks = 0;
+
+  async function recheck(roomId: number, asked: Promise<RoomAccess>) {
+    // Two checks can overlap. An answer that was asked for earlier must not undo a newer one.
+    const order = ++checks;
+    // The list is copied before anything is waited for: who joins later was let in by a newer answer
     for (const [key, pending] of [...joined]) {
       const known = await pending?.catch(() => null);
       if (known?.status !== "ok" || known.roomId !== roomId) continue;
-      const now = await getRoomAccess(prismaClient, userId, String(roomId));
-      if (now.status === "ok" || joined.get(key) !== pending) continue;
+      const now = await asked;
+      let entry = pending!;
+      for (let next = checked.get(entry)?.next; next; next = checked.get(entry)?.next) entry = next;
+      const last = checked.get(entry);
+      if (joined.get(key) !== entry || (last && last.order > order)) continue;
+      if (now.status === "ok") {
+        const before = last?.access ?? known;
+        if (before.status === "ok" && now.role === before.role && now.canEdit === before.canEdit) {
+          checked.set(entry, { order, access: now });
+          continue;
+        }
+        const next = Promise.resolve<Entry>(now);
+        checked.set(entry, { order, access: now, next });
+        checked.set(next, { order, access: now });
+        joined.set(key, next);
+        tellAccess(key, now);
+        continue;
+      }
       joined.delete(key);
       codeRooms.leave(ws, key);
       const user = users.find(u => u.ws === ws);
@@ -275,42 +360,19 @@ wss.on('connection', async function connection(ws, request) {
     }
   }
 
-  try {
-    await syncUser(prismaClient, { id: userId, email: userData.email, name: userData.name })
-      .finally(() => clearTimeout(loginLimit));
+  users.push({ userId, rooms: new Map(), ws, name, inCall: new Set(), recheck });
 
-    // Closed while logging in, so its close event will not remove it again
-    if (ws.readyState !== WebSocket.OPEN) return;
-
-    users.push({
-      userId,
-      rooms: new Map(),
-      ws,
-      name: userData.name,
-      inCall: new Set(),
-      recheck
-    });
-
-    ws.on('close', () => {
-      codeRooms.leave(ws);
-      const index = users.findIndex(u => u.ws === ws);
-      if (index !== -1) {
-        const user = users[index];
-        if (user) {
-          [...user.rooms.keys()].forEach(roomId => leaveRoom(roomId, user));
-          users.splice(index, 1);
-        }
+  ws.on('close', () => {
+    codeRooms.leave(ws);
+    const index = users.findIndex(u => u.ws === ws);
+    if (index !== -1) {
+      const user = users[index];
+      if (user) {
+        [...user.rooms.keys()].forEach(roomId => leaveRoom(roomId, user));
+        users.splice(index, 1);
       }
-    });
-
-    // 3. Now read what waited, and everything after it
-    ws.on('message', handleMessage);
-    ws.resume();
-  } catch (error) {
-    console.error("Failed to sync user to local DB:", error);
-    refuse(ws);
-    return;
-  }
+    }
+  });
 
   async function handleMessage(data: any) {
     let parsedData;
@@ -346,6 +408,7 @@ wss.on('connection', async function connection(ws, request) {
 
   // Messages are handled side by side, so a change can arrive while its new shape is still being saved
   const saving = new Set<Promise<unknown>>();
+  ws.on('message', handleMessage);
 
   async function processMessage(event: ClientMessage) {
     if (event.type === "join_room") {
@@ -364,11 +427,11 @@ wss.on('connection', async function connection(ws, request) {
         }
       }
       const latest = joined.get(event.roomId);
-      const status = (await latest)?.status;
-      if (status && status !== "ok" && joined.get(event.roomId) === latest) {
-        joined.delete(event.roomId); // so asking again after an invite is checked afresh
-        ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason: status }));
-      }
+      const entry = await latest;
+      if (!entry || joined.get(event.roomId) !== latest) return;
+      if (entry.status === "ok") return tellAccess(event.roomId, entry);
+      joined.delete(event.roomId); // so asking again after an invite is checked afresh
+      ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason: entry.status }));
       return;
     }
 
@@ -377,7 +440,11 @@ wss.on('connection', async function connection(ws, request) {
       codeRooms.leave(ws, event.roomId);
       const user = users.find(u => u.ws === ws);
       user?.rooms.forEach((key, id) => {
-        if (key === event.roomId) leaveRoom(id, user);
+        if (key !== event.roomId) return;
+        // Still open under its other key, so they stay among the people in it
+        const other = [...roomOf].find(([k, room]) => room === id && joined.has(k))?.[0];
+        if (other) user.rooms.set(id, other);
+        else leaveRoom(id, user);
       });
       return;
     }
@@ -392,8 +459,9 @@ wss.on('connection', async function connection(ws, request) {
       return;
     }
     const { roomId } = access;
+    busyRooms.add(roomId);
+    if (!access.canEdit && WORK_EVENTS.includes(event.type)) return;
     if (access.role === "CANDIDATE" && WORK_EVENTS.includes(event.type) && Date.now() >= (workLocks.get(roomId) ?? Infinity)) return;
-    const name = userData?.name || "User";
     const self = users.find(u => u.ws === ws);
 
     switch (event.type) {
@@ -510,7 +578,11 @@ wss.on('connection', async function connection(ws, request) {
 
       case "member_removed":
         if (!canControlInterview(access.role)) return;
-        await Promise.all(users.filter(u => u.userId === event.userId).map(u => u.recheck(roomId)));
+        await recheckRooms([roomId]);
+        return;
+
+      case "sharing_changed":
+        if (access.role === "OWNER") await recheckRooms([roomId]);
         return;
 
       case "interview_refresh": {
@@ -539,4 +611,4 @@ wss.on('connection', async function connection(ws, request) {
         return;
     }
   }
-});
+}

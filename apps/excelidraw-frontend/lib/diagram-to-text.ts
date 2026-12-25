@@ -47,7 +47,8 @@ function arrowsToText(shapes: Shape[]): string {
 }
 
 const KINDS: Partial<Record<Shape["type"], string>> = { rect: "Box", circle: "Circle", icon: "Icon", image: "Picture", class: "Unnamed" };
-const ownName = (shape: Shape) => shape.type === "class" ? shape.name : shape.type === "icon" ? shape.label : shape.type === "text" ? shape.text : undefined;
+const ownName = (shape: Shape) => shape.type === "class" ? shape.name : shape.type === "icon" ? shape.label : shape.type === "text" ? shape.text
+    : shape.type === "rect" || shape.type === "circle" ? shape.label : undefined;
 
 /** The words in each rectangle and circle. A text belongs to the smallest one around it, and the text at the top is the name. */
 function textInShapes(shapes: Shape[]): Map<string, string> {

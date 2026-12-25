@@ -37,7 +37,7 @@ export function StageBar({ live, track, roundMinutes, canControl: inCharge, canc
     const onStage: StageBarProps["onStage"] = (stage, minutes) => {
         const question = track
             ? "Start the interview? The candidate will see the problem, and it cannot be hidden again."
-            : "You have not chosen a question. After the start you can no longer choose one, and the candidate sees no problem. Start anyway?";
+            : "You have not chosen a question. After the start you can only show built-in problems: pick one in HLD, LLD or DSA above the board, and the candidate sees it. Start anyway?";
         if (confirmStart && !live.startedAt && !window.confirm(question)) return;
         setStage(stage, minutes || undefined);
     };

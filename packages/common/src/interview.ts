@@ -35,10 +35,17 @@ export function missingFrom({ title, description, requirements }: Pick<Question,
     ];
 }
 
+/** A built-in problem that the interviewer shows in an interview without a chosen question. */
+const ShownProblem = z.object({ screen: z.enum(['hld', 'lld', 'dsa']), problemId: z.string().regex(/^[a-z0-9-]{1,64}$/) });
+export type ShownProblem = z.infer<typeof ShownProblem>;
+/** null takes it away again. */
+export const ShowProblemSchema = z.object({ shown: ShownProblem.nullable() });
+
 /** Stored with an interview. The question is a copy, so editing the original changes nothing here. */
 export const SetupSchema = z.object({
     roundMinutes: roundMinutes.default(DEFAULT_ROUND_MINUTES),
-    question: QuestionDraftSchema.optional()
+    question: QuestionDraftSchema.optional(),
+    shown: ShownProblem.optional()
 });
 export type Setup = z.infer<typeof SetupSchema>;
 

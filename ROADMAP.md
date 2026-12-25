@@ -13,6 +13,7 @@ This document outlines the planned features and improvements for QuickDraw.
 ## Phase 2: Enhanced Creativity (In Progress 🏗️)
 - [ ] **Hand-drawn mode**: Toggle between perfect shapes and Excalidraw-style "rough" strokes.
 - [x] **Joined arrows**: Arrows stay joined to shapes when they move, and can carry words.
+- [x] **Words and looks of shapes**: Write inside rectangles and circles, and choose the fill, the line and the text size.
 - [x] **Live pointers**: See where the other people in the room point, with their names.
 - [x] **My boards**: Find, name and delete the boards you made.
 - [x] **DSA practice**: Search and filter the 150 problems, solve each on its own page, and come back to your code. With earlier answers, progress by topic, days in a row, and a timer of 20, 30 or 45 minutes.
@@ -23,7 +24,7 @@ This document outlines the planned features and improvements for QuickDraw.
 ## Phase 3: Team Collaboration (Upcoming 📅)
 - [x] **Video Calls**: Camera, microphone, screen sharing and recording in every room.
 - [x] **Email Invitations and Reminders**: Invite a candidate from QuickDraw. The candidate and the person who booked it are reminded one day and one hour before.
-- [ ] **Permissions System**: Read-only vs. Editor access for room members.
+- [x] **Permissions System**: Secret links, and people who can edit or only look.
 - [ ] **Recording & Playback**: Record a drawing session and play it back like a video.
 - [ ] **Templates Gallery**: Pre-built templates for flowcharts, wireframes, and mind maps.
 

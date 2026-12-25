@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import net, { type Socket } from 'node:net';
 import WebSocket from 'ws';
 import { MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES } from '@repo/common/limits';
 
@@ -6,7 +7,7 @@ const db = vi.hoisted(() => {
     process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
     return {
         user: { upsert: vi.fn() },
-        room: { findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+        room: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
         chat: { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
         roomMessage: { create: vi.fn() },
         interview: { findUnique: vi.fn(), update: vi.fn() }
@@ -24,12 +25,12 @@ vi.mock('@clerk/backend', () => ({
 }));
 
 const timers = vi.spyOn(globalThis, 'setInterval');
-const { wss } = await import('./index');
+const { server, wss, recheckBusyRooms } = await import('./index');
 /** Pings everyone, and ends connections that did not answer the last time. */
 const heartbeat = timers.mock.calls.find(([, ms]) => ms === 30_000)![0] as () => void;
 timers.mockRestore();
 
-interface Row { id: number; slug: string; adminId: string; visibility: string; members: { userId: string; role: string }[] }
+interface Row { id: number; slug: string; adminId: string; visibility: string; shareKey: string | null; members: { userId: string; role: string }[] }
 let rooms: Row[];
 const open: WebSocket[] = [];
 const pause = (ms = 60) => new Promise(r => setTimeout(r, ms));
@@ -37,16 +38,21 @@ const pause = (ms = 60) => new Promise(r => setTimeout(r, ms));
 beforeEach(() => {
     vi.clearAllMocks();
     rooms = [
-        { id: 1, slug: 'open', adminId: 'owner', visibility: 'LINK', members: [] },
-        { id: 2, slug: 'secret', adminId: 'owner', visibility: 'PRIVATE', members: [{ userId: 'cand', role: 'CANDIDATE' }] }
+        { id: 1, slug: 'open', adminId: 'owner', visibility: 'LINK', shareKey: null, members: [] },
+        { id: 2, slug: 'secret', adminId: 'owner', visibility: 'PRIVATE', shareKey: null, members: [{ userId: 'cand', role: 'CANDIDATE' }] },
+        { id: 3, slug: 'shared', adminId: 'owner', visibility: 'LINK', shareKey: 'k', members: [{ userId: 'ed', role: 'EDITOR' }, { userId: 'vi', role: 'VIEWER' }] }
     ];
+    db.room.findMany.mockImplementation(async ({ where, select }: any) => {
+        await pause(15);
+        return rooms.filter(r => where.id.in.includes(r.id)).map(r => ({ ...r, members: r.members.filter(m => select.members.where.userId.in.includes(m.userId)) }));
+    });
     db.room.findUnique.mockImplementation(async ({ where, select }: any) => {
         await pause(15); // slow enough for events to overtake the join
         const r = rooms.find(r => (where.id ? r.id === where.id : r.slug === where.slug));
         return r ? { ...r, members: r.members.filter(m => m.userId === select.members?.where.userId) } : null;
     });
     db.room.create.mockImplementation(async ({ data }: any) => {
-        const r = { id: 50, visibility: 'LINK', members: [], ...data };
+        const r = { id: 50, visibility: 'LINK', shareKey: null, members: [], ...data };
         rooms.push(r);
         return r;
     });
@@ -57,7 +63,7 @@ beforeEach(() => {
 afterEach(async () => { clients.length = 0; open.splice(0).forEach(w => w.terminate()); await pause(); });
 afterAll(() => { wss.close(); });
 
-interface Client { got: any[]; /** The answers to `room_people`, which come with every join. */ others: number[]; ws: WebSocket; send(m: unknown): void }
+interface Client { got: any[]; /** What this window was told it may do. */ access: any[]; /** The answers to `room_people`, which come with every join. */ others: number[]; ws: WebSocket; send(m: unknown): void }
 const clients: Client[] = [];
 const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 10 });
 
@@ -66,13 +72,15 @@ async function connect(user: string): Promise<Client> {
     open.push(ws);
     const got: any[] = [];
     const others: number[] = [];
+    const access: any[] = [];
     ws.on('message', d => {
         const message = JSON.parse(d.toString());
         if (message.type === 'room_people') others.push(message.others);
+        else if (message.type === 'room_access') access.push(message);
         else got.push(message);
     });
     await new Promise((ok, bad) => { ws.on('open', ok); ws.on('error', bad); });
-    const client = { got, others, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+    const client = { got, access, others, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
     clients.push(client);
     return client;
 }
@@ -461,9 +469,9 @@ it('a tab that closes while logging in does not replace the live one', async () 
     // Long enough later for the user to be saved again, which is the slow part of logging in
     const later = Date.now() + 11 * 60_000;
     const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
-    const dead = await connect('owner');
+    const dead = new WebSocket(`ws://localhost:${process.env.PORT}?token=owner`).on('error', () => {});
     await until(() => expect(finish).toBeDefined()).finally(() => clock.mockRestore());
-    dead.ws.terminate();
+    dead.terminate();
     await pause(100);
     finish();
     await pause(40);
@@ -477,7 +485,7 @@ it('creates a room for an unknown name but not an unknown number', async () => {
     await until(() => expect(a.got).toEqual([{ type: 'room_denied', roomId: '999', reason: 'missing' }]));
     expect(db.room.create).not.toHaveBeenCalled();
     await join(a, 'brand-new');
-    expect(db.room.create).toHaveBeenCalledWith({ data: { slug: 'brand-new', adminId: 'owner', lastOpenedAt: expect.any(Date) } });
+    expect(db.room.create).toHaveBeenCalledWith({ data: { slug: 'brand-new', adminId: 'owner', shareKey: expect.any(String), lastOpenedAt: expect.any(Date) } });
 });
 
 it('someone who only watches gets in despite a brief database error', async () => {
@@ -525,8 +533,9 @@ it('health answers anyone without the database, and nothing else is served over 
     expect(db.room.findUnique).not.toHaveBeenCalled();
 });
 
-it('survives a malformed frame from someone who is not logged in', async () => {
-    const bad = await connect('');
+it('survives a malformed frame', async () => {
+    const bad = await connect('owner');
+    bad.ws.on('error', () => {});
     (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));
     await pause(100);
     await join(await connect('owner'), '1');
@@ -534,35 +543,32 @@ it('survives a malformed frame from someone who is not logged in', async () => {
 
 describe('before the login is checked', () => {
     const MiB = 1024 * 1024;
-    /** 1006 would mean that the connection was only cut, which browsers learn late on our host. */
-    const SAID_GOODBYE = 1005;
     let finish = () => {};
     beforeEach(() => { checking = new Promise(done => { finish = done; }); });
     afterEach(() => { finish(); checking = undefined; });
-    /** Sends 40 MiB, and gives back how much of it the server has taken. */
-    const flood = async (c: Client) => {
-        const [there] = [...wss.clients].slice(-1);
-        for (let i = 0; i < 40; i++) c.ws.send(Buffer.alloc(MiB, 0x20), () => {});
-        await pause(500);
-        return (there as any)._socket.bytesRead as number;
-    };
 
-    it('nothing is read, and what was sent is handled in order afterwards', async () => {
-        const c = await connect('owner');
-        c.send({ type: 'join_room', roomId: '1' });
-        c.send({ type: 'group_message', roomId: '1', message: 'first' });
-        expect(await flood(c)).toBeLessThan(MiB);
-        c.send({ type: 'group_message', roomId: '1', message: 'last' });
-        expect(db.roomMessage.create).not.toHaveBeenCalled();
-        finish();
-        await until(() => expect(c.got.map(m => m.message)).toEqual(['first', 'last']));
-    });
+    /** Asks for a connection without waiting for the answer. `there` is the server's end of it. */
+    async function knock(user: string) {
+        const arrived = new Promise<Socket>(done => server.once('upgrade', (_, socket) => done(socket as Socket)));
+        const here = net.connect(Number(process.env.PORT), 'localhost');
+        let answer = '';
+        here.on('data', d => { answer += d; }).on('error', () => {});
+        here.write(`GET /?token=${user} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
+            + 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+        const there = await arrived;
+        return { here, there, answer: () => answer.split('\r\n')[0] };
+    }
 
-    it('a slow login is not taken for a dead connection', async () => {
-        const c = await connect('owner');
-        heartbeat();
+    it('the connection is not open, and works normally afterwards', async () => {
+        const opening = connect('owner');
+        let opened = false;
+        void opening.then(() => { opened = true; });
+        await pause(200);
+        expect(opened).toBe(false);
+        heartbeat(); // a slow login is not taken for a dead connection
         heartbeat();
         finish();
+        const c = await opening;
         await join(c, '1');
         heartbeat(); // from now on it has to answer, which it does
         await pause(100);
@@ -570,26 +576,61 @@ describe('before the login is checked', () => {
         await ping(c, '1');
     });
 
-    it('a login that takes too long ends the connection', async () => {
+    it('what someone sends anyway is not taken in, and the login still gets its answer', async () => {
+        const { here, there, answer } = await knock('expired');
+        for (let i = 0; i < 40; i++) here.write(Buffer.alloc(MiB, 0x20));
+        await pause(500);
+        expect(there.bytesRead).toBeLessThan(MiB);
+        finish();
+        await until(() => expect(there.destroyed).toBe(true));
+        expect(answer()).not.toContain('101');
+        here.destroy();
+    });
+
+    it('a wrong login is answered with 401 at once', async () => {
+        const { here, there, answer } = await knock('expired');
+        const gone = new Promise(done => here.on('close', done));
+        finish();
+        await gone;
+        expect(answer()).toBe('HTTP/1.1 401 Unauthorized');
+        expect(there.destroyed).toBe(true);
+        expect(db.user.upsert).not.toHaveBeenCalled();
+    });
+
+    it('a database that is down is answered with 503', async () => {
+        db.user.upsert.mockRejectedValueOnce(new Error('down'));
+        const { here, answer } = await knock('newcomer'); // someone known is not saved again for a while
+        const gone = new Promise(done => here.on('close', done));
+        finish();
+        await gone;
+        expect(answer()).toBe('HTTP/1.1 503 Service Unavailable');
+    });
+
+    it('a login that takes too long is answered with 503, and never opens', async () => {
         const limits = vi.spyOn(globalThis, 'setTimeout');
-        const c = await connect('owner');
+        const { here, answer } = await knock('owner');
         const giveUp = limits.mock.calls.find(([, ms]) => ms === 90_000)![0] as () => void;
         limits.mockRestore();
-        const gone = new Promise(done => { c.ws.on('close', done); });
+        const gone = new Promise(done => here.on('close', done));
         giveUp();
-        expect(await gone).toBe(SAID_GOODBYE);
+        await gone;
         finish();
         await pause();
+        expect(answer()).toBe('HTTP/1.1 503 Service Unavailable');
         expect(wss.clients.size).toBe(0);
     });
 
-    it('a refused login ends the connection within a moment, and says so first', async () => {
-        const c = await connect('expired');
-        expect(await flood(c)).toBeLessThan(MiB);
-        const gone = new Promise(done => { c.ws.on('close', done); });
+    it.each([['closes', false], ['is cut off', true]])('someone who %s while they wait leaves nothing behind', async (_, cut) => {
+        const { here } = await knock('owner');
+        if (cut) here.resetAndDestroy(); else here.destroy();
+        await pause(100);
         finish();
-        expect(await gone).toBe(SAID_GOODBYE);
-        await until(() => expect(wss.clients.size).toBe(0));
+        await pause(100);
+        expect(wss.clients.size).toBe(0);
+        checking = undefined;
+        const a = await connect('friend');
+        await join(a, '1');
+        expect(a.others.at(-1)).toBe(0);
     });
 });
 
@@ -785,5 +826,154 @@ describe('interview stage and timer', () => {
         o.send({ ...stage('CODE'), roomId: '1' });
         await settle(o);
         expect(db.interview.update).not.toHaveBeenCalled();
+    });
+});
+
+describe('a board with a secret link', () => {
+    const work = [
+        draw('3'), { type: 'update_shape', roomId: '3', shape: { id: 'abc' } }, { type: 'delete_shape', roomId: '3', shapeId: 'abc' },
+        { type: 'code_update', roomId: '3', update: 'AAA=' }
+    ];
+    const roles = (c: Client) => c.access.map(m => [m.role, m.canEdit]);
+
+    it('tells everyone what they may do, and keeps strangers out', async () => {
+        const o = await connect('owner'), e = await connect('ed'), v = await connect('vi'), s = await connect('stranger');
+        await join(o, '3'); await join(e, 'shared'); await join(v, '3');
+        expect([o, e, v].map(roles)).toEqual([[['OWNER', true]], [['EDITOR', true]], [['VIEWER', false]]]);
+        expect(e.access[0]).toMatchObject({ roomId: 'shared', id: 3 });
+        for (const key of ['3', 'shared']) s.send({ type: 'join_room', roomId: key });
+        await until(() => expect(s.got.map(m => [m.type, m.reason])).toEqual([['room_denied', 'denied'], ['room_denied', 'denied']]));
+    });
+
+    it('someone who may only look changes nothing, but can chat, point and be in the call', async () => {
+        const o = await connect('owner'), v = await connect('vi');
+        await join(o, '3'); await join(v, '3');
+        reset();
+        for (const event of work) v.send(event);
+        for (const event of [{ type: 'pointer', x: 1, y: 2 }, { type: 'laser_pointer', x: 1, y: 2 }, { type: 'call_presence', inCall: true }]) v.send({ roomId: '3', ...event });
+        await ping(v, '3');
+        await until(() => expect(withoutPings(o).map(m => m.type).sort()).toEqual(['call_people', 'laser_pointer', 'pointer']));
+        for (const change of [db.chat.create, db.chat.deleteMany, db.chat.findFirst, db.chat.update]) expect(change).not.toHaveBeenCalled();
+        o.send(draw('3'));
+        await until(() => expect(v.got.some(m => m.type === 'chat')).toBe(true));
+    });
+
+    it('someone who may edit can', async () => {
+        const e = await connect('ed');
+        await join(e, '3');
+        work.slice(0, 3).forEach(e.send);
+        await until(() => { for (const change of [db.chat.create, db.chat.deleteMany, db.chat.update]) expect(change).toHaveBeenCalledTimes(1); });
+    });
+
+    it('a change by the owner counts at once in every window, with one question to the database', async () => {
+        const o = await connect('owner'), e = await connect('ed'), e2 = await connect('ed'), v = await connect('vi');
+        await join(o, '3'); await join(e, '3'); await join(e2, 'shared'); await join(v, '3');
+        rooms[2]!.members[0]!.role = 'VIEWER'; rooms[2]!.members[1]!.role = 'EDITOR';
+        // Only the owner may ask for it
+        e.send({ type: 'sharing_changed', roomId: '3' }); await ping(e, '3'); await pause();
+        expect(db.room.findMany).not.toHaveBeenCalled();
+        o.send({ type: 'sharing_changed', roomId: '3' });
+        await until(() => expect([e, e2, v].map(c => roles(c).at(-1))).toEqual([['VIEWER', false], ['VIEWER', false], ['EDITOR', true]]));
+        expect(roles(o)).toHaveLength(1);
+        expect(db.room.findMany).toHaveBeenCalledTimes(1);
+        reset();
+        e.send(draw('3')); v.send(draw('3', 'def')); await ping(e, '3'); await ping(v, '3');
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+        expect(db.chat.create.mock.calls[0]![0].data.userId).toBe('vi');
+    });
+
+    it('an older board that gets a secret link closes for people who never joined', async () => {
+        const o = await connect('owner'), g = await connect('stranger');
+        await join(o, '1'); await join(g, '1');
+        expect(roles(g)).toEqual([['GUEST', true]]);
+        rooms[0]!.shareKey = 'new';
+        o.send({ type: 'sharing_changed', roomId: '1' });
+        await until(() => expect(withoutPings(g)).toContainEqual({ type: 'room_denied', roomId: '1', reason: 'denied' }));
+    });
+
+    it('a new room gets a secret link', async () => {
+        const o = await connect('owner');
+        await join(o, 'brand-new');
+        expect(db.room.create.mock.calls[0]![0].data.shareKey).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    });
+});
+
+describe('two checks at the same time', () => {
+    /** Holds the answers of the next checks. Each call of the result answers one, with what the room was then. */
+    const hold = () => {
+        const waiting: (() => void)[] = [];
+        db.room.findMany.mockImplementation(({ where }: any) => {
+            const rows = structuredClone(rooms.filter(r => where.id.in.includes(r.id)));
+            return new Promise(done => waiting.push(() => done(rows)));
+        });
+        return waiting;
+    };
+    const editor = () => { rooms[2]!.members = [{ userId: 'vi', role: 'EDITOR' }]; };
+
+    it.each([
+        ['a removal', () => { rooms[2]!.members = []; }], ['a role that is what they had', () => { rooms[2]!.members = [{ userId: 'vi', role: 'VIEWER' }]; }]
+    ])('the older answer does not undo %s, whichever comes first', async (_, change) => {
+        for (const order of [[0, 1], [1, 0]]) {
+            rooms[2]!.members = [{ userId: 'vi', role: 'VIEWER' }];
+            const o = await connect('owner'), v = await connect('vi');
+            await join(o, '3'); await join(v, '3');
+            const answers = hold();
+            editor();
+            o.send({ type: 'sharing_changed', roomId: '3' });
+            await until(() => expect(answers).toHaveLength(1));
+            change();
+            o.send({ type: 'sharing_changed', roomId: '3' });
+            await until(() => expect(answers).toHaveLength(2));
+            for (const i of order) { answers[i]!(); await pause(30); }
+            db.chat.create.mockClear();
+            v.send(draw('3'));
+            await pause(80);
+            expect(db.chat.create).not.toHaveBeenCalled();
+        }
+    });
+});
+
+it('a room open by its number and its name is still checked after one of them is left', async () => {
+    const o = await connect('owner'), e = await connect('ed');
+    await join(o, '3'); await join(e, '3'); await join(e, 'shared');
+    e.send({ type: 'leave_room', roomId: 'shared' });
+    await pause(80); // and then they send nothing more
+    rooms[2]!.members = [];
+    await ping(o, '3');
+    await recheckBusyRooms();
+    await until(() => expect(e.got).toContainEqual({ type: 'room_denied', roomId: '3', reason: 'denied' }));
+});
+
+describe('without a message from the browser', () => {
+    it('someone who was removed loses a busy room, and a quiet one asks nothing', async () => {
+        await recheckBusyRooms(); // what the tests before left
+        const o = await connect('owner'), e = await connect('ed'), c = await connect('cand');
+        await join(o, '3'); await join(e, '3'); await join(c, '2');
+        await recheckBusyRooms();
+        db.room.findMany.mockClear();
+        rooms[2]!.members = []; rooms[1]!.members = [];
+        await recheckBusyRooms();
+        expect(db.room.findMany).not.toHaveBeenCalled();
+        o.send(draw('3')); await ping(o, '3'); await ping(c, '2');
+        await recheckBusyRooms();
+        expect(db.room.findMany).toHaveBeenCalledTimes(1);
+        await until(() => expect(e.got).toContainEqual({ type: 'room_denied', roomId: '3', reason: 'denied' }));
+        await until(() => expect(c.got).toContainEqual({ type: 'room_denied', roomId: '2', reason: 'denied' }));
+        reset();
+        o.send(draw('3')); await ping(o, '3');
+        expect(e.got).toEqual([]);
+    });
+
+    it('nobody loses a room because the database is down, and it is asked again', async () => {
+        const e = await connect('ed');
+        await join(e, '3');
+        vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+        db.room.findMany.mockRejectedValueOnce(new Error('down'));
+        await recheckBusyRooms();
+        await ping(e, '3');
+        db.room.findMany.mockClear();
+        await recheckBusyRooms();
+        expect(db.room.findMany).toHaveBeenCalledTimes(1);
+        expect(e.got.filter(m => m.type === 'room_denied')).toEqual([]);
     });
 });

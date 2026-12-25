@@ -38,7 +38,7 @@ const SHEETS = ["Problem", "Submissions"] as const;
 const PARTS = ["Problem", "Code", "Submissions", "Scratchpad"] as const;
 type Part = (typeof PARTS)[number];
 
-type Connection = ReturnType<typeof useRoomSocket>;
+type Connection = Omit<ReturnType<typeof useRoomSocket>, "access">;
 /** The code is kept in a room of its own, which the page never mentions. */
 function Connect({ roomId, onChange }: { roomId: string; onChange: (connection: Connection) => void }) {
     const { error, finished, socket, status, token, everLive, server } = useRoomSocket(roomId);

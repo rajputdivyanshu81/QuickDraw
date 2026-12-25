@@ -23,7 +23,7 @@ vi.mock('livekit-server-sdk', async load => ({
 vi.mock('@stream-io/node-sdk', () => ({ StreamClient: class { constructor() { throw new Error('not in this test'); } } }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({
-    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; },
+    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t, name: t }; },
     createClerkClient: () => ({ users: { getUser } })
 }));
 
@@ -59,6 +59,7 @@ function matches(row: any, where: any = {}): boolean {
             if (op === 'not') return has !== value;
             if (has === null) return false; // as in SQL
             if (op === 'in') return value.includes(has);
+            if (op === 'notIn') return !value.includes(has);
             return { gt: has > value, gte: has >= value, lt: has < value }[op] ?? expect.fail(`unknown operator ${op}`);
         });
     });
@@ -96,7 +97,7 @@ beforeEach(() => {
 
     rooms = [
         { id: SOLO, visibility: 'LINK' }, { id: COMPANY, visibility: 'PRIVATE' }, { id: OTHER, visibility: 'PRIVATE' }
-    ].map(r => ({ ...r, slug: `s${r.id}`, adminId: 'owner', track: 'LLD', problemId: 'parking-lot', document: 'PRIVATE-doc' }));
+    ].map(r => ({ ...r, slug: `s${r.id}`, adminId: 'owner', track: 'LLD', problemId: 'parking-lot', document: 'PRIVATE-doc', shareKey: null as string | null }));
     members = [['owner', 'OWNER'], ['int', 'INTERVIEWER'], ['cand', 'CANDIDATE']]
         .map(([userId, role]) => ({ roomId: COMPANY, userId, role, user: user(userId!) }));
     interviews = rooms.map(r => ({
@@ -242,6 +243,7 @@ const routes: [string, string, unknown, number, number, number, number, number, 
     ['PUT', '/ai', { enabled: true }, 200, 200, 403, 403, 200, 403],
     ['PUT', '/schedule', plan, 200, 200, 403, 403, 409, 403],
     ['PUT', '/question', { track: 'LLD', problemId: 'elevator' }, 200, 200, 403, 403, 409, 403],
+    ['PUT', '/shown-problem', { shown: null }, 409, 409, 403, 403, 409, 403], // these rooms have a chosen question
     ['PUT', '/cancelled', { cancelled: true }, 200, 200, 403, 403, 409, 403]
 ];
 const writes = () => [
@@ -278,7 +280,7 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 
 describe('what each role sees', () => {
     const publicKeys = ['aiEnabled', 'cancelledAt', 'candidateNotes', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
-        'role', 'roomClosed', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
+        'role', 'roomClosed', 'roomId', 'roundMinutes', 'shownProblem', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
         const { body } = await call('cand', 'GET', '/2');
@@ -359,7 +361,7 @@ describe('what each role sees', () => {
         expect(mine.body.interviews[0].ownScore).toBeNull();
         expect(mine.text).not.toMatch(/PRIVATE-/);
         expect(db.interview.findMany.mock.calls[0]![0].where.room).toEqual({
-            OR: [{ adminId: 'cand' }, { members: { some: { userId: 'cand' } } }]
+            OR: [{ adminId: 'cand' }, { members: { some: { userId: 'cand', role: { notIn: ['EDITOR', 'VIEWER'] } } } }]
         });
         expect((await call('outsider', 'GET', '')).body).toEqual({ interviews: [], nextBefore: null });
         expect((await call('owner', 'GET', '?before=30')).body.interviews.map((i: any) => i.roomId)).toEqual([2, 1]);
@@ -388,6 +390,8 @@ describe('creating', () => {
             members: { create: { userId: 'u', role: 'OWNER' } }, interview: { create: { aiEnabled: false } }
         });
         expect(data.slug).toMatch(/^lld-[0-9a-f-]{36}$/);
+        // Practice is closed until it is shared
+        expect([data.linkAccess, typeof data.shareKey]).toEqual(mode === 'solo' ? ['NONE', 'string'] : [undefined, 'undefined']);
     });
 
     it('turns the AI on only when asked', async () => {
@@ -462,6 +466,33 @@ describe('planning', () => {
         expect(room().document).toBe('<div>my notes<br></div><div>more</div>');
         room().document = null;
         expect((await put('int', '/question', { track: 'HLD', problemId: 'url-shortener' })).status).toBe(200);
+    });
+
+    it('without a question, an interviewer shows problems to the candidate, also after the start', async () => {
+        Object.assign(room(), { track: null, problemId: null });
+        mine().setup = { roundMinutes: 90 };
+        const shown = { screen: 'dsa', problemId: 'two-sum' };
+        expect((await put('int', '/shown-problem', { shown })).body.interview).toMatchObject({ shownProblem: shown, roundMinutes: 90 });
+        expect((await call('cand', 'GET', '/2')).text).not.toContain('two-sum'); // not before the start
+        mine().startedAt = new Date();
+        expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toEqual(shown);
+        await put('owner', '/shown-problem', { shown: { screen: 'lld', problemId: 'elevator' } });
+        expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toEqual({ screen: 'lld', problemId: 'elevator' });
+        await put('int', '/shown-problem', { shown: null });
+        expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toBeNull();
+        expect(mine().setup.roundMinutes).toBe(90);
+
+        expect((await put('cand', '/shown-problem', { shown })).status).toBe(403);
+        for (const bad of [{ screen: 'board', problemId: 'two-sum' }, { screen: 'dsa', problemId: '<b>' }, { screen: 'dsa' }]) {
+            expect((await put('int', '/shown-problem', { shown: bad })).status).toBe(400);
+        }
+    });
+
+    it('a chosen question takes the place of a shown problem', async () => {
+        Object.assign(room(), { track: null, problemId: null });
+        await put('int', '/shown-problem', { shown: { screen: 'dsa', problemId: 'two-sum' } });
+        expect((await put('int', '/question', { track: 'LLD', problemId: 'elevator' })).body.interview).toMatchObject({ problemId: 'elevator', shownProblem: null });
+        expect(mine().setup).toEqual({ roundMinutes: 60 });
     });
 
     it('nothing changes after the start, not even when it starts at that moment', async () => {
@@ -704,6 +735,24 @@ describe('practice', () => {
         expect((await call('owner', 'GET', '/1')).body.interview.clues.CLARIFY.shown).toHaveLength(2);
         expect((await call('guest', 'GET', '/1')).body.interview.clues).toBeUndefined();
         expect((await call('owner', 'GET', '/2')).body.interview.clues).toBeUndefined();
+    });
+
+    it.each(['EDITOR', 'VIEWER'])('shared with an %s shows no more than a guest sees', async role => {
+        const asGuest = (await call('guest', 'GET', '/1')).body;
+        const { role: _, ...publicPart } = asGuest.interview;
+        rooms[0].shareKey = 'k'.repeat(43);
+        expect((await call('guest', 'GET', '/1')).status).toBe(403);
+        members.push({ roomId: SOLO, userId: 'friend', role, user: user('friend') });
+        interviews.find(i => i.roomId === SOLO).endedAt = new Date();
+        reviews.forEach(r => { r.shared = true; });
+        const res = await call('friend', 'GET', '/1');
+        expect(res.body.reviews).toEqual([]);
+        expect(Object.keys(res.body.interview).sort()).toEqual(['role', ...Object.keys(publicPart)].sort());
+        expect(res.text).not.toContain('PRIVATE-');
+        for (const [method, path, body] of [
+            ['GET', '/1/report'], ['GET', '/1/guide'], ['POST', '/1/clues', { stage: 'CLARIFY', current: 0 }], ['PUT', '/1/ai', { enabled: true }],
+            ['PUT', '/1/notes', { body: 'x' }], ['PUT', '/1/scorecard', { scores, summary: 'x' }], ['POST', '/1/review', {}], ['POST', '/1/hints', { current: 0 }], ['GET', '/1/invites'], ['PUT', '/1/question', { track: 'LLD', problemId: 'parking-lot' }], ['POST', '/1/invites', { role: 'INTERVIEWER' }], ['DELETE', '/1/members/friend']
+        ] as const) expect([path, (await call('friend', method, path, body)).status >= 400]).toEqual([path, true]);
     });
 
     it('unlocks the model answer after finishing', async () => {

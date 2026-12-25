@@ -84,4 +84,4 @@ Press **Finish** in the last stage. You can still change your work after it.
 Your rounds stay in the list **Your practice so far**. Open one to see your score or your work again. **Try again** makes a new empty room with the same question.
 
 > [!NOTE]
-> The room of a design round is not private. Like an [ordinary room](/docs/getting-started#share-the-room), it can be opened by everyone who is signed in and has its link. The page of a DSA problem is private.
+> Only you can open the room of a design round, until you press **Share** in it and choose **Can edit** or **Can only look**. See [Share the room](/docs/getting-started#share-the-room). The others never see your hints, the model answer or your reviews. Rounds made before QuickDraw had secret links (December 2026) still open by their number, until you make a secret link. The page of a DSA problem is always private.

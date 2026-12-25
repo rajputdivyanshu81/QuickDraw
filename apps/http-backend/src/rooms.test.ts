@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({
     user: { upsert: vi.fn() },
     room: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    roomMember: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     chat: { deleteMany: vi.fn() },
     roomMessage: { deleteMany: vi.fn() },
     roomCall: { findMany: vi.fn(), updateMany: vi.fn() },
@@ -39,6 +40,7 @@ beforeEach(() => {
     db.room.findFirst.mockImplementation(async (q: any) => (mine(q) ? { id: 7 } : null));
     db.room.updateMany.mockImplementation(async (q: any) => ({ count: mine(q) ? 1 : 0 }));
     db.room.findUnique.mockResolvedValue({ ...board, title: 'Payments' });
+    db.roomMember.findMany.mockResolvedValue([]);
     db.roomCall.findMany.mockResolvedValue([]);
     db.callRecording.findMany.mockResolvedValue([]);
     db.callRecording.deleteMany.mockResolvedValue({ count: 1 });
@@ -64,9 +66,23 @@ it('lists only my own boards, without interviews, last used first', async () => 
     expect(body.boards.map((b: any) => [b.roomId, b.title])).toEqual([[9, 'Payments'], [8, 'my-old-name'], [7, null]]);
     expect(body.boards[0].lastOpenedAt).toBe('2026-12-20T10:00:00.000Z');
     expect(body.more).toBe(false);
+    expect(body.shared).toEqual([]);
     const query = db.room.findMany.mock.calls[0]![0];
     expect(query.where).toEqual({ adminId: 'me', interview: null, NOT: { visibility: 'PRIVATE', slug: { startsWith: 'practice-' } } });
     expect(query.orderBy).toEqual([{ lastOpenedAt: { sort: 'desc', nulls: 'last' } }, { id: 'desc' }]);
+});
+
+it('lists the boards others shared with me, and their role', async () => {
+    db.room.findMany.mockResolvedValue([]);
+    db.roomMember.findMany.mockResolvedValue([
+        { role: 'EDITOR', createdAt: new Date(0), room: { id: 3, slug: 'room-mabc123defgh', title: 'Plan', admin: { name: 'Ann' } } },
+        { role: 'VIEWER', createdAt: new Date(0), room: { id: 4, slug: 'old', title: null, admin: { name: null } } }
+    ]);
+    expect((await call('me', '/rooms')).body.shared).toEqual([
+        { roomId: 3, title: 'Plan', ownerName: 'Ann', canEdit: true, joinedAt: new Date(0).toISOString() },
+        { roomId: 4, title: 'old', ownerName: null, canEdit: false, joinedAt: new Date(0).toISOString() }
+    ]);
+    expect(db.roomMember.findMany.mock.calls[0]![0].where).toEqual({ userId: 'me', role: { in: ['EDITOR', 'VIEWER'] } });
 });
 
 it('needs a login', async () => {

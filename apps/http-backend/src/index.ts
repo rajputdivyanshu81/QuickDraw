@@ -4,6 +4,7 @@ import { createInterviewsRouter } from './interviews.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
+import { newShareKey } from '@repo/db/share-key';
 import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
 import PptxGenJS from "pptxgenjs";
@@ -62,7 +63,8 @@ app.post("/room", middleware, async (req: Request, res: Response) => {
         const room = await prismaClient.room.create({
             data: {
                 slug: parsedData.data.name,
-                adminId: userId
+                adminId: userId,
+                shareKey: newShareKey()
             }
         })
 
@@ -124,11 +126,11 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
     }
 })
 
-// Public, so it returns only what is needed to open a link room.
+// Public, so it returns only what is needed to open a room, and only one that opens without a secret link.
 app.get("/room/:slug", async (req: Request, res: Response) => {
     try {
         const room = await prismaClient.room.findFirst({
-            where: { slug: req.params.slug as string, visibility: "LINK" },
+            where: { slug: req.params.slug as string, visibility: "LINK", shareKey: null },
             select: { id: true, slug: true }
         });
         res.json({ room });
@@ -189,6 +191,11 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
         }
         if (access.status === "denied") {
             res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
+
+        if (!access.canEdit) {
+            res.status(403).json({ message: "You can only look at this board" });
             return;
         }
 
@@ -270,6 +277,13 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                 for (const el of slideData.elements) {
                     const colorVal = (el.color || "ffffff").replace("#", "");
                     const color = colorVal === "black" ? "000000" : colorVal;
+                    // How the board draws them, in points
+                    const line = {
+                        color,
+                        width: el.stroke === "thin" ? 0.75 : el.stroke === "thick" ? 3 : 1.5,
+                        dashType: el.dash === true ? "dash" as const : "solid" as const
+                    };
+                    const tint = el.fill === true ? { color, transparency: 84 } : shapeFill;
 
                     switch (el.type) {
                         case "rect":
@@ -278,8 +292,8 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: el.y * scaleY,
                                 w: el.width * scaleX,
                                 h: el.height * scaleY,
-                                line: { color, width: 1.5 },
-                                fill: shapeFill,
+                                line,
+                                fill: tint,
                             });
                             break;
                         case "circle":
@@ -288,8 +302,8 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: (el.centerY - el.radius) * scaleY,
                                 w: el.radius * 2 * scaleX,
                                 h: el.radius * 2 * scaleY,
-                                line: { color, width: 1.5 },
-                                fill: shapeFill,
+                                line,
+                                fill: tint,
                             });
                             break;
                         case "line":
@@ -302,7 +316,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: ly * scaleY,
                                 w: lw * scaleX,
                                 h: lh * scaleY,
-                                line: { color, width: 1.5 },
+                                line,
                                 flipV: (el.startX < el.endX) !== (el.startY < el.endY),
                             });
                             break;
@@ -312,7 +326,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: Math.min(el.startY, el.endY) * scaleY,
                                 w: Math.abs(el.endX - el.startX) * scaleX,
                                 h: Math.abs(el.endY - el.startY) * scaleY,
-                                line: { color, width: 1.5, endArrowType: "triangle" },
+                                line: { ...line, endArrowType: "triangle" },
                                 flipH: el.startX > el.endX,
                                 flipV: el.startY > el.endY,
                             });
@@ -345,7 +359,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 w: el.width * scaleX,
                                 h: el.height * scaleY,
                                 fontSize: Math.max(1, el.fontSize * Math.min(scaleX, scaleY) * 72),
-                                fontFace: "Consolas",
+                                fontFace: el.font === "Arial" ? "Arial" : "Consolas",
                                 bold: el.bold === true,
                                 italic: el.italic === true,
                                 align: el.align,
@@ -355,18 +369,20 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 color,
                             });
                             break;
-                        case "text":
+                        case "text": {
+                            const size = el.textSize === "small" ? 14 : el.textSize === "large" ? 28 : 20;
                             slide.addText(el.text, {
                                 x: el.x * scaleX,
-                                y: (el.y - 20) * scaleY,
-                                w: Math.max((el.text.length * 12) * scaleX, 1),
-                                h: 0.4,
-                                fontSize: 15,
+                                y: (el.y - size) * scaleY,
+                                w: Math.max((el.text.length * size * 0.6) * scaleX, 1),
+                                h: 0.02 * size,
+                                fontSize: size * 0.75,
                                 fontFace: "Arial",
                                 color: color,
                                 autoFit: true,
                             });
                             break;
+                        }
                         case "image":
                             slide.addImage({
                                 data: el.data,
@@ -390,7 +406,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                         y: ly * scaleY,
                                         w: Math.max(lw, 0.1) * scaleX,
                                         h: Math.max(lh, 0.1) * scaleY,
-                                        line: { color, width: 1.5 },
+                                        line,
                                         flipV: (p1.x < p2.x) !== (p1.y < p2.y),
                                     });
                                 }
@@ -424,14 +440,16 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
 });
 
 const tokenRateLimiter = rateLimit({
-    windowMs: 1 * 60 * 1000, // 1 minute
-    max: 20, // Limit each IP to 20 requests per `window` (here, per 1 minute)
-    message: { message: 'Too many token requests from this IP, please try again later' },
+    windowMs: 60 * 1000,
+    limit: 20,
+    // Not by address: behind the proxy of our host, many people share one
+    keyGenerator: userIdOf,
+    message: { message: 'You have started the voice many times. Wait a minute and try again.' },
     standardHeaders: 'draft-7',
     legacyHeaders: false,
 });
 
-app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request, res: Response) => {
+app.post("/api/livekit/token", middleware, tokenRateLimiter, async (req: Request, res: Response) => {
     // @ts-ignore
     const userId = req.userId;
     const requested = req.body.roomName;

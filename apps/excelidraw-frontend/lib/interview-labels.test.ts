@@ -21,6 +21,12 @@ describe("a pasted link", () => {
         expect(path(`${HOME}/interviews/42`)).toBe("/interviews/42");
     });
 
+    it("keeps the secret key of a shared board", () => {
+        const link = `${HOME}/canvas/42?screen=lld#k=${token}`;
+        expect(open(link)).toEqual({ path: `/canvas/42?screen=lld#k=${token}`, invite: false });
+        expect(problem(link.slice(0, -1))).toMatch(/incomplete/);
+    });
+
     it("opens invites", () => {
         expect(open(`${HOME}/invite#${token}`)).toEqual({ path: `/invite#${token}`, invite: true });
         expect(open(`/invite#${token}`)).toEqual({ path: `/invite#${token}`, invite: true });

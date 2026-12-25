@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({ initDraw: vi.fn(), mounts: { code: 0, notes: 0
 vi.mock("@/draw", () => ({ initDraw: mocks.initDraw }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
-vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "me", getToken: async () => "jwt" }) }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "me", getToken: async () => "jwt" }), useUser: () => ({ user: null }) }));
 vi.mock("next/dynamic", async () => {
     const { useEffect } = await import("react");
     return {
@@ -33,8 +33,8 @@ vi.mock("./DocumentEditor", async () => {
     };
 });
 vi.mock("./RoomRail", () => ({
-    RoomRail: ({ view, onView, textLabel, ai, talk }: { view: string; onView: (view: string) => void; textLabel: string; ai: React.ReactNode; talk: React.ReactNode }) => (
-        <nav data-view={view} data-text={textLabel}>
+    RoomRail: ({ view, onView, textLabel, ai, talk, onShare }: { view: string; onView: (view: string) => void; textLabel: string; ai: React.ReactNode; talk: React.ReactNode; onShare?: () => void }) => (
+        <nav data-view={view} data-text={textLabel} data-share={onShare ? "window" : "address"}>
             {["document", "both", "canvas"].map((v) => <button key={v} data-to={v} onClick={() => onView(v)} />)}{ai}{talk}
         </nav>
     )
@@ -47,6 +47,7 @@ vi.mock("./UmlEditor", () => ({ UmlEditor: () => null }));
 vi.mock("./SequenceEditor", () => ({ MARGIN: 0, MAX_HEIGHT: 0, SequenceEditor: () => null }));
 vi.mock("./interview/InterviewerPanel", () => ({ panelTitle: () => "Tools", InterviewerPanel: ({ open }: { open: boolean }) => <i data-tools={String(open)} /> }));
 
+import type { RoomAccessMessage } from "@repo/common/share";
 import { Canvas } from "./Canvas";
 
 let root: Root, box: HTMLElement;
@@ -61,7 +62,7 @@ const interview = (change: Partial<LiveInterview>) => ({
     } }
 }) as unknown as InterviewStatus;
 
-const show = (status = ORDINARY) => act(async () => root.render(<Canvas roomId="1" socket={socket} token={`a.${btoa('{"sub":"me"}')}.c`} interviewStatus={status} />));
+const show = (status = ORDINARY, access?: RoomAccessMessage) => act(async () => root.render(<Canvas roomId="1" socket={socket} token={`a.${btoa('{"sub":"me"}')}.c`} interviewStatus={status} access={access} />));
 const open = async (query: string, status?: InterviewStatus) => {
     window.history.replaceState(null, "", `/canvas/1${query}`);
     await show(status);
@@ -99,6 +100,48 @@ it("an ordinary room opens on the board, with a switch", async () => {
     expect(switcher()!.textContent).toBe("BoardHLDLLDDSA");
     expect([view(), tabs(), $("nav")!.dataset.text]).toEqual(["canvas", "", "Notes"]);
     expect(mocks.mounts).toEqual({ code: 0, notes: 0 });
+});
+
+it("someone who may only look changes nothing, and that can change while the board is open", async () => {
+    await open("?screen=lld");
+    await press("Code");
+    const editor = { id: 1, role: "EDITOR", canEdit: true } as const;
+    await show(ORDINARY, editor);
+    expect($('[aria-label="Undo"]')).not.toBeNull();
+    expect(box.textContent).not.toContain("You can only look");
+    const loads = mocks.initDraw.mock.calls.length;
+
+    await show(ORDINARY, { id: 1, role: "VIEWER", canEdit: false });
+    expect($('[role="status"]')!.textContent).toContain("You can only look at this board");
+    for (const label of ["Undo", "Redo", "Upload an image", "Icons", "Slides"]) expect([label, $(`button[aria-label="${label}"]`)]).toEqual([label, null]);
+    expect($('[aria-label="AI Assistant"]')).not.toBeNull();
+    expect([mocks.codeProps.readOnly, mocks.notesProps.readOnly]).toEqual([true, true]);
+    // What the server refused goes away
+    expect(mocks.initDraw).toHaveBeenCalledTimes(loads + 1);
+
+    await show(ORDINARY, editor);
+    expect($('[aria-label="Undo"]')).not.toBeNull();
+    expect([mocks.codeProps.readOnly, mocks.notesProps.readOnly]).toEqual([false, false]);
+});
+
+it("a shared practice for looking does not say that the work is finished", async () => {
+    await open("");
+    await show(interview({ mode: "solo", role: "VIEWER", track: "LLD", problemId: "parking-lot" }), { id: 1, role: "VIEWER", canEdit: false });
+    expect(box.textContent).toContain("You can only look at this board");
+    expect(box.textContent).not.toContain("can no longer be changed");
+});
+
+it("the Share window is for boards and practice, not for company interviews or guests", async () => {
+    await open("");
+    const shares = async (status: InterviewStatus, role?: RoomAccessMessage["role"]) => {
+        await show(status, role && { id: 1, role, canEdit: role !== "VIEWER" });
+        return $("nav")!.dataset.share;
+    };
+    for (const role of ["OWNER", "EDITOR", "VIEWER"] as const) expect(await shares(ORDINARY, role)).toBe("window");
+    expect(await shares(interview({ mode: "solo" }), "OWNER")).toBe("window");
+    expect(await shares(ORDINARY, "GUEST")).toBe("address");
+    expect(await shares(ORDINARY)).toBe("address");
+    for (const role of ["OWNER", "INTERVIEWER", "CANDIDATE"] as const) expect(await shares(interview({ role }), role)).toBe("address");
 });
 
 it("switching keeps the board, the notes and the code, and remembers the tab", async () => {
@@ -145,28 +188,71 @@ it("keeps the problem in the address, one for each screen", async () => {
     expect(window.location.search).toBe("?screen=lld&problemId=elevator");
 });
 
-it("an interviewer keeps the problem, but the address they may share does not have it", async () => {
-    const pick = async (id: string) => {
-        const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
-        await act(async () => {
-            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, id);
-            picker.dispatchEvent(new Event("change", { bubbles: true }));
-        });
-    };
-    await open("?screen=dsa&problemId=valid-brackets", interview({}));
+/** Chooses in the list of problems. */
+const pick = async (id: string) => {
+    const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, id);
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+};
+
+it("an interviewer shows a problem to the candidate, and it is not in the address", async () => {
+    const status = interview({}), patch = vi.fn();
+    const saved = { screen: "dsa", problemId: "two-sum" };
+    const fetched = vi.fn(async (..._: [string, RequestInit]) => new Response(JSON.stringify({ interview: { shownProblem: saved } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetched);
+    await open("?screen=dsa&problemId=valid-brackets", { ...status, patch } as InterviewStatus);
+    // What an old address says is only for ordinary rooms
+    expect($<HTMLSelectElement>('select[aria-label="Problem"]')!.value).toBe("");
     await pick("two-sum");
-    expect(window.location.search).toBe("?screen=dsa");
+    expect(patch).toHaveBeenCalledWith({ shownProblem: saved });
+    const [url, init] = fetched.mock.calls.find(([url]) => url.includes("shown-problem"))!;
+    expect(url).toContain("/interviews/1/shown-problem");
+    expect(JSON.parse(init.body as string)).toEqual({ shown: saved });
+
+    await show(interview({ shownProblem: { screen: "dsa", problemId: "two-sum" } }));
     expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
     await press("LLD");
     await press("DSA");
     expect(window.location.search).toBe("?screen=dsa");
-    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+    expect(box.textContent).toContain("The candidate sees the problem you choose here.");
+    vi.unstubAllGlobals();
+});
 
-    for (const other of [{ mode: "solo" }, { role: "CANDIDATE" }] as const) {
-        await show(interview(other));
-        await pick("valid-brackets");
-        expect(window.location.search).toBe("?screen=dsa&problemId=valid-brackets");
-    }
+it("says so when the candidate does not get the problem", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"message":"This interview already has a question"}', { status: 409 })));
+    const patch = vi.fn();
+    await open("?screen=dsa", { ...interview({}), patch } as InterviewStatus);
+    await pick("two-sum");
+    await vi.waitFor(() => expect(patch).toHaveBeenLastCalledWith({ shownProblem: null }));
+    expect($('[role="alert"]')!.textContent).toContain("The candidate does not see this problem.");
+    vi.unstubAllGlobals();
+});
+
+it("a candidate is taken to the problem that the interviewer shows, without a list", async () => {
+    await open("", interview({ role: "CANDIDATE" }));
+    expect(view()).toBe("canvas");
+    await show(interview({ role: "CANDIDATE", shownProblem: { screen: "dsa", problemId: "two-sum" } }));
+    expect(tabs()).toBe("Problem* Notes Code");
+    expect(view()).toBe("both");
+    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+    expect($('select[aria-label="Problem"]')).toBeNull();
+    expect(mocks.codeProps.run).toMatchObject({ problemId: "two-sum" });
+    expect(window.location.search).toBe("?screen=dsa");
+    // They may look elsewhere, until the next problem comes
+    await press("Board");
+    await show(interview({ role: "CANDIDATE", shownProblem: { screen: "lld", problemId: "elevator" } }));
+    expect(tabs()).toBe("Problem* Notes Code");
+    expect(window.location.search).toBe("?screen=lld");
+    await show(interview({ role: "CANDIDATE", shownProblem: null }));
+    expect(tabs()).toBe("Notes* Code");
+});
+
+it("practice keeps the problem in the address", async () => {
+    await open("?screen=dsa", interview({ mode: "solo" }));
+    await pick("valid-brackets");
+    expect(window.location.search).toBe("?screen=dsa&problemId=valid-brackets");
 });
 
 it("opens an old practice link on the HLD screen, and writes nothing into the notes", async () => {
@@ -218,6 +304,20 @@ it("interviews with a round have no switch and ignore the address", async () => 
     expect(visible("fake notes")).toBe(true);
     expect([tabs(), $("nav")!.dataset.text]).toEqual(["", "Notes"]);
     expect(mocks.notesProps).toMatchObject({ problemId: "tinyurl", tabbed: false });
+});
+
+it("a candidate can switch the screen, but gets no list of problems", async () => {
+    await open("?screen=dsa&problemId=two-sum", interview({ role: "CANDIDATE" }));
+    expect(switcher()).not.toBeNull();
+    expect(tabs()).toBe("Notes* Code");
+    expect($('[aria-label="Problem"]')).toBeNull();
+    expect(mocks.codeProps.run).toMatchObject({ problemId: null });
+    await press("HLD");
+    expect($('[aria-label="Problem"]')).toBeNull();
+    expect($('[aria-label="fake notes"]')).not.toBeNull();
+
+    await open("?screen=dsa", interview({ role: "INTERVIEWER" }));
+    expect($('[aria-label="Problem"]')).not.toBeNull();
 });
 
 it("a candidate who waits sees only that, with or without a round", async () => {

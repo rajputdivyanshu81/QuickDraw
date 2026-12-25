@@ -309,7 +309,9 @@ describe('reminders', () => {
         await invited();
         row.startedAt = new Date();
         await call('owner', 'GET', '/interviews/2');
-        await soon(() => expect(waitingAtBrevo()).toEqual([]));
+        await soon(() => expect([waitingAtBrevo(), row.oldReminders]).toEqual([[], []]));
+        // That run goes on in the background, and would hand them over itself once this looks not started
+        await new Promise(done => setTimeout(done, 50));
         Object.assign(row, { startedAt: null });
         await reminders.runReminders();
         expect(waitingAtBrevo()).toHaveLength(4);

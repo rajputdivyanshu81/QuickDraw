@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useAuth, useUser } from "@clerk/nextjs";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import { interviewRoomPath } from "@/lib/interview-labels";
-import { InterviewApiError } from "@/lib/interviews-api";
+import { InterviewApiError, canControl } from "@/lib/interviews-api";
 import { forgetInviteToken, isInviteFinished, takeInviteToken, type InviteToken } from "@/lib/invite-token";
 import { ErrorNote } from "./ErrorNote";
 
@@ -21,6 +21,8 @@ export function AcceptInvite() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
     const [finished, setFinished] = useState(false);
+    /** The room, for someone who runs this interview and only looked at the link they made. */
+    const [ownRoom, setOwnRoom] = useState<number | null>(null);
 
     useEffect(() => {
         const take = () => setInvite(takeInviteToken(window.location, window.history, storage));
@@ -29,6 +31,7 @@ export function AcceptInvite() {
             if (!window.location.hash) return;
             setError(null);
             setFinished(false);
+            setOwnRoom(null);
             take();
         };
         take();
@@ -40,8 +43,14 @@ export function AcceptInvite() {
         setBusy(true);
         setError(null);
         try {
-            const { roomId } = await api.acceptInvite(token);
+            const { roomId, role, joined } = await api.acceptInvite(token);
             forgetInviteToken(storage);
+            // Going on would show them the interviewer's tools, as if a candidate had those too
+            if (!joined && canControl(role)) {
+                setOwnRoom(roomId);
+                setBusy(false);
+                return;
+            }
             router.replace(interviewRoomPath(roomId));
         } catch (e) {
             setError(e);
@@ -64,6 +73,19 @@ export function AcceptInvite() {
                         ? "Part of the link is missing. Copy the whole link from your message and open it again."
                         : "Open the invite link you were sent. If that doesn't work, ask for a new one."}
                 </p>
+            </>
+        );
+    }
+
+    if (ownRoom !== null) {
+        return (
+            <>
+                <h1>You run this interview</h1>
+                <p className="iv-lead" role="status">
+                    With this account you are an interviewer here, so you would see the interviewer tools. A candidate never does. Opening the link did not use it up.
+                </p>
+                <p>To see what the candidate sees, open the link in a private window and log in with another account.</p>
+                <Link href={interviewRoomPath(ownRoom)} className="qd-btn">Open the room as interviewer</Link>
             </>
         );
     }

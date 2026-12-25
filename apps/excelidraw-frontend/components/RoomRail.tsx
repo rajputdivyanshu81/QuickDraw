@@ -8,15 +8,14 @@ import { ThemeToggle } from "./ThemeToggle";
 
 export type RoomView = "document" | "both" | "canvas";
 
-/** Copies the address of this room. The clipboard only works over HTTPS, so there is a second way. */
-async function copyRoomLink() {
-    const link = window.location.href;
+/** The clipboard only works over HTTPS, so there is a second way. `near`: a window that is open keeps the focus. */
+export async function copyLink(link: string, near: HTMLElement = document.body) {
     if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(link);
     const field = document.createElement("textarea");
     field.value = link;
     field.style.position = "fixed";
     field.style.left = "-9999px";
-    document.body.append(field);
+    near.append(field);
     field.select();
     const copied = document.execCommand("copy");
     field.remove();
@@ -24,7 +23,7 @@ async function copyRoomLink() {
 }
 
 /** Everything about the room rather than the drawing. `ai` and `talk` are the buttons that depend on the room. */
-export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed, boards }: {
+export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed, boards, onShare }: {
     view: RoomView;
     onView: (view: RoomView) => void;
     /** What the panel beside the board is called. */
@@ -36,10 +35,12 @@ export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed, bo
     themed: boolean;
     /** A way back to their own boards. Not in an interview. */
     boards: boolean;
+    /** Opens the Share window. Without it, Share copies the address of the room. */
+    onShare?: () => void;
 }) {
     const [copied, setCopied] = useState<boolean | null>(null);
     const share = async () => {
-        setCopied(await copyRoomLink().then(() => true, () => false));
+        setCopied(await copyLink(window.location.href).then(() => true, () => false));
         setTimeout(() => setCopied(null), 2500);
     };
     const views = [
@@ -59,7 +60,7 @@ export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed, bo
             <div className="flex-1" />
             {boards && <Link href="/boards" title="My boards" className="rm-rail-item"><LayoutGrid />Boards</Link>}
             {talk}
-            <button type="button" title="Copy the link to this room" onClick={share} className="rm-rail-item">
+            <button type="button" title={onShare ? "Share this board" : "Copy the link to this room"} aria-haspopup={onShare && "dialog"} onClick={onShare ?? share} className="rm-rail-item">
                 {copied ? <Check /> : <Link2 />}<span role="status">{copied === null ? "Share" : copied ? "Copied" : "Failed"}</span>
             </button>
             <button type="button" title="Keyboard Shortcuts (?)" onClick={onHelp} className="rm-rail-item max-md:hidden"><Keyboard />Keys</button>

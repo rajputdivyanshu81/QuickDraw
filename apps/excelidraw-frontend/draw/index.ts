@@ -10,6 +10,8 @@ import {
 import { drawClass, drawConnector } from "./uml-render";
 import { umlSlideElements } from "./uml-slides";
 import { ICON_SIZE, MAX_ICON_LABEL, drawIcon, freePlace, iconArea, iconFontSize, iconLabelBox, iconSlideElements, resizeIcon } from "./icon";
+import { MAX_SHAPE_LABEL, drawPlainShape, labelElements, labelLayout, labelRoom, restyled, styleFor, textSizeOf, type PlainShape, type Style } from "./style";
+import { textWidth } from "./text";
 import { sequenceBox } from "./sequence";
 import { drawSequence } from "./sequence-render";
 import { LIGHT_SHEET, MARK, inkOn, isDark } from "./ink";
@@ -26,6 +28,8 @@ interface BoardOptions {
     pointerLayer?: HTMLElement | null;
     /** Called with the number of other people in the room when it changes. */
     onOthers?: (count: number) => void;
+    /** Called when other shapes are chosen, or when they get another look. */
+    onChosen?: (shapes: Shape[]) => void;
 }
 
 export type Tool = "rect" | "circle" | "pencil" | "eraser" | "text" | "select" | "line" | "pan" | "ppt-capture" | "laser" | "arrow" | "marquee-copy" | "lasso-copy" | "class" | "connector" | "sequence";
@@ -49,7 +53,7 @@ const isTextShape = (shape: Shape): shape is Extract<Shape, { type: "text" }> =>
     return shape.type === "text";
 };
 
-export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = LIGHT_SHEET, onCapture?: (captureData: any) => void, onEdit?: (target: UmlTarget | SequenceTarget) => void, { getToken, onShapes, pointerLayer, onOthers }: BoardOptions = {}) {
+export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket: WebSocket, initialTool: Tool, token: string, onZoomChange?: (scale: number) => void, initialBackgroundColor: string = LIGHT_SHEET, onCapture?: (captureData: any) => void, onEdit?: (target: UmlTarget | SequenceTarget) => void, { getToken, onShapes, pointerLayer, onOthers, onChosen }: BoardOptions = {}) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -59,6 +63,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     /** You can look around and point, but not change anything. */
     let readOnly = false;
     let selectedColor: string = "black";
+    /** For the next shape. */
+    let nextStyle: Style = {};
     let classKind: ClassKind = "class";
     let relation: Relation = "association";
     let backgroundColor: string = initialBackgroundColor;
@@ -68,13 +74,11 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     // Identity for local laser/interactions
     let myUserId = "anon";
-    let myUserName = "User";
     try {
         const parts = token.split('.');
         if (parts.length >= 2) {
             const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
             myUserId = (payload.sub || payload.userId || "anon").toString();
-            myUserName = (payload.name || payload.first_name || "User").toString();
         }
     } catch (e) {
         console.warn("Could not decode token for identity", e);
@@ -217,7 +221,19 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         const joining = draftArrow ?? (draggedEnd ? selectedShape : null);
         renderScene(board, canvas, ctx, camera, backgroundColor, imageCache, { selectedShape, selectedShapes, joining, laserPointers, redraw });
         pointers?.place();
+        tellChosen();
         if (onShapes) shapesTimer ??= setTimeout(() => { shapesTimer = undefined; onShapes(existingShapes); }, 500);
+    };
+
+    /** null: a new board tells it once, because the page may still show what was selected on the last one. */
+    let toldChosen: string | null = null;
+    const tellChosen = () => {
+        if (!onChosen) return;
+        const chosen = selectedIds().flatMap(id => shapeById(id) ?? []);
+        const now = JSON.stringify(chosen.map(s => [s.id, styleFor(s.type, s)]));
+        if (now === toldChosen) return;
+        toldChosen = now;
+        onChosen(chosen.map(cloneShape));
     };
 
     const noteRecent = (message: { type: string; message?: string; shape?: { id: string }; shapeId?: string }) => {
@@ -280,10 +296,14 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         // Do not pull a shape out of the user's hand. Letting go sends their version.
         const held = [startDragShape, ...(startDragShapes ?? [])].find(s => s?.id === updated.id);
         const moved = held && JSON.stringify(held) !== JSON.stringify(existingShapes[index]);
-        if (moved && updated.type !== "class" && updated.type !== "sequence" && updated.type !== "icon" && updated.type !== "arrow") return;
         existingShapes[index] = moved ? mergeWhileDragging(existingShapes[index], updated) : updated;
-        if (startDragShape?.id === updated.id) startDragShape = cloneShape(updated);
-        if (startDragShapes) startDragShapes = startDragShapes.map(s => s.id === updated.id ? cloneShape(updated) : s);
+        // The drag goes on from where it began, so their new place must not become its start
+        const startOf = (start: Shape) => moved ? mergeWhileDragging(start, cloneShape(updated)) : cloneShape(updated);
+        if (startDragShape?.id === updated.id) {
+            startDragShape = startOf(startDragShape);
+            startDragShapeBox = null; // worked out again from the shape above
+        }
+        if (startDragShapes) startDragShapes = startDragShapes.map(s => s.id === updated.id ? startOf(s) : s);
         syncSelection();
     };
 
@@ -296,6 +316,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             editIconLabel(shape);
         } else if (shape.type === "arrow") {
             editArrowLabel(shape);
+        } else if (shape.type === "rect" || shape.type === "circle") {
+            editShapeLabel(shape);
         }
     };
 
@@ -356,10 +378,22 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     /** The arrow from the press to `to`, with its ends joined to what is under them. */
     const arrowTo = (to: Point, looseEnd: boolean): Arrow | null => {
         if (Math.hypot(to.x - startX, to.y - startY) <= 3) return null;
-        const arrow: Arrow = { type: "arrow", id: draftId, startX, startY, endX: to.x, endY: to.y, color: selectedColor };
+        const arrow: Arrow = { type: "arrow", id: draftId, startX, startY, endX: to.x, endY: to.y, color: selectedColor, ...styleFor("arrow", nextStyle) };
         const fromId = looseStart ? undefined : shapeAtEnd(existingShapes, arrow, "start", joinReach());
         const toId = looseEnd ? undefined : shapeAtEnd(existingShapes, arrow, "end", joinReach());
         return { ...arrow, ...(fromId && { fromId }), ...(toId && { toId }) };
+    };
+
+    /** What this tool makes between the press and `to`. Null for a click, which would leave something that nobody can see. */
+    const plainShapeTo = (to: Point): PlainShape | null => {
+        const width = to.x - startX, height = to.y - startY, length = Math.hypot(width, height);
+        const look = { id: newShapeId(), color: selectedColor, ...styleFor(selectedTool, nextStyle) };
+        if (selectedTool === "pencil") return { type: "pencil", points: currentPath, ...look };
+        if (length * camera.scale <= 3) return null;
+        if (selectedTool === "rect") return { type: "rect", x: startX, y: startY, width, height, ...look };
+        if (selectedTool === "circle") return { type: "circle", centerX: startX, centerY: startY, radius: length, ...look };
+        if (selectedTool === "line") return { type: "line", startX, startY, endX: to.x, endY: to.y, ...look };
+        return null;
     };
 
     /** The end of the selected arrow or line that is at this point. */
@@ -561,7 +595,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         input.style.background = backgroundColor;
         input.style.border = `1px solid ${MARK}`;
         input.style.outline = "none";
-        input.style.font = "20px Arial";
+        const size = textSizeOf(existingShape ?? nextStyle);
+        input.style.font = `${size}px Arial`;
         input.style.color = inkOn(backgroundColor, existingShape?.color ?? selectedColor);
         input.style.padding = "4px";
         input.style.margin = "0";
@@ -575,8 +610,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             // Adjust position to match existing text
             const screenPos = worldToScreen(existingShape.x, existingShape.y);
             input.style.left = `${screenPos.x + canvas.getBoundingClientRect().left}px`;
-            input.style.top = `${screenPos.y + canvas.getBoundingClientRect().top - 20 * camera.scale}px`;
-            input.style.font = `${20 * camera.scale}px Arial`;
+            input.style.top = `${screenPos.y + canvas.getBoundingClientRect().top - size * camera.scale}px`;
+            input.style.font = `${size * camera.scale}px Arial`;
         }
 
         input.onmousedown = (e) => e.stopPropagation();
@@ -608,7 +643,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                     text,
                     x: worldPos.x,
                     y: worldPos.y,
-                    color: selectedColor
+                    color: selectedColor,
+                    ...styleFor("text", nextStyle)
                 };
                 commit([{ after: newShape }]);
             }
@@ -629,15 +665,16 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         };
     };
 
-    /** Types over a short text on the board. `box` is where the text is. It may be left empty. */
-    const typeOver = (text: string, box: { x: number, y: number, width: number }, { name, size, max, color, save }: {
-        name: string; size: number; max: number; color?: string; save: (text: string) => void;
+    /** Types over a short text on the board. `box` is where the text is. It may be left empty. With `lines`, `box` is the room around it. */
+    const typeOver = (text: string, box: { x: number, y: number, width: number }, { name, size, max, color, lines, save }: {
+        name: string; size: number; max: number; color?: string; lines?: { height: number }; save: (text: string) => void;
     }) => {
-        const input = document.createElement("input");
+        const input = document.createElement(lines ? "textarea" : "input");
         const board = canvas.getBoundingClientRect();
         const middle = worldToScreen(box.x + box.width / 2, box.y);
         const font = Math.max(12, size * camera.scale);
-        const width = Math.max(140, box.width * camera.scale + 40);
+        // With lines, as wide as the shape, so they break at the same words. 10 is the padding and the border.
+        const width = Math.max(140, box.width * camera.scale + (lines ? 10 : 40));
         input.value = text;
         input.maxLength = max;
         input.setAttribute("aria-label", name);
@@ -646,14 +683,29 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             font: `${font}px Arial`, textAlign: "center", padding: "2px 4px", outline: "none", zIndex: "1000",
             border: `1px solid ${MARK}`, background: backgroundColor, color: inkOn(backgroundColor, color),
         });
+        if (lines) {
+            input.style.resize = "none";
+            input.style.overflow = "hidden";
+            const middleY = board.top + middle.y + lines.height * camera.scale / 2;
+            const fit = () => {
+                input.style.height = "0";
+                const height = input.scrollHeight + 2; // the border
+                input.style.height = `${height}px`;
+                input.style.top = `${middleY - height / 2}px`;
+            };
+            input.oninput = fit;
+            setTimeout(fit, 0);
+        }
         let keep = true;
         input.onblur = () => {
             const typed = input.value.trim();
             if (keep && typed !== text) save(typed);
             input.remove();
         };
-        input.onkeydown = (event) => {
+        input.onkeydown = (event: KeyboardEvent) => {
             if (event.key !== "Enter" && event.key !== "Escape") return;
+            if (lines && event.key === "Enter" && event.shiftKey) return;
+            if (event.isComposing) return;
             event.stopPropagation(); // Escape also resets the board
             keep = event.key === "Enter";
             input.blur();
@@ -679,13 +731,24 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         },
     });
 
+    const editShapeLabel = (shape: Extract<Shape, { type: "rect" | "circle" }>) => {
+        const room = labelRoom(shape);
+        typeOver(shape.label ?? "", room, {
+            name: "Words in the shape", size: textSizeOf(shape), max: MAX_SHAPE_LABEL, color: shape.color, lines: { height: room.height },
+            save: (label) => {
+                const current = shapeById(shape.id);
+                if (current?.type === "rect" || current?.type === "circle") commit([{ before: current, after: { ...current, label: label || undefined } }]);
+            },
+        });
+    };
+
     const handleDoubleClick = (e: MouseEvent) => {
         if (readOnly) return;
         const worldPos = screenToWorld(e.offsetX, e.offsetY);
         const shape = findShapeAt(worldPos.x, worldPos.y, existingShapes, ctx);
         if (shape && shape.type === "text") {
             showTextInput(e.clientX, e.clientY, worldPos, shape);
-        } else if (shape && (selectedTool === "select" || selectedTool === "class" || selectedTool === "connector" || (selectedTool === "arrow" && shape.type === "arrow"))) {
+        } else if (shape && (selectedTool === "select" || selectedTool === "class" || selectedTool === "connector" || selectedTool === shape.type)) {
             openEditor(shape, e.clientX, e.clientY);
         }
     };
@@ -762,6 +825,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                             }
                             
                             elements.push(normalized);
+                            if (shape.type === "rect" || shape.type === "circle") elements.push(...labelElements(shape, shape.color, { x, y }));
                             if (shape.type === "arrow") elements.push(...arrowLabelElements(shape, shape.color, { x, y }));
                         }
                     }
@@ -784,51 +848,10 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
         let shape: Shape | null = null;
         const width = worldPos.x - startX;
-        const height = worldPos.y - startY;
 
-        if (selectedTool === "rect") {
-            shape = {
-                type: "rect",
-                id: newShapeId(),
-                x: startX,
-                y: startY,
-                width: width,
-                height: height,
-                color: selectedColor
-            };
-        } else if (selectedTool === "circle") {
-            const radius = Math.sqrt(width * width + height * height);
-            shape = {
-                type: "circle",
-                id: newShapeId(),
-                centerX: startX,
-                centerY: startY,
-                radius: radius,
-                color: selectedColor
-            };
-        } else if (selectedTool === "pencil") {
-            shape = {
-                type: "pencil",
-                id: newShapeId(),
-                points: currentPath,
-                color: selectedColor
-            };
-        } else if (selectedTool === "arrow") {
+        if (selectedTool === "arrow") {
             shape = arrowTo(worldPos, e.altKey);
             if (shape) aimArrows([...existingShapes, shape]);
-        } else if (selectedTool === "line") {
-            const dragLength = Math.sqrt(Math.pow(worldPos.x - startX, 2) + Math.pow(worldPos.y - startY, 2));
-            if (dragLength > 3) {
-                shape = {
-                    type: "line",
-                    id: newShapeId(),
-                    startX: startX,
-                    startY: startY,
-                    endX: worldPos.x,
-                    endY: worldPos.y,
-                    color: selectedColor
-                };
-            }
         } else if (selectedTool === "class") {
             const pressed = classAt(existingShapes, { x: startX, y: startY });
             if (pressed && Math.abs(width) < MIN_CLASS_WIDTH) {
@@ -841,7 +864,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             const to = classAt(existingShapes, worldPos);
             if (from && to && (to.id !== from.id || leftSourceBox)) {
                 shape = { type: "connector", id: newShapeId(), fromId: from.id, toId: to.id, relation, color: selectedColor };
-            } else if (!from && Math.hypot(width, height) < 5) {
+            } else if (!from && Math.hypot(width, worldPos.y - startY) < 5) {
                 const pressed = findShapeAt(worldPos.x, worldPos.y, existingShapes, ctx);
                 if (pressed) openEditor(pressed, e.clientX, e.clientY);
             }
@@ -850,6 +873,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             const pressed = findShapeAt(worldPos.x, worldPos.y, existingShapes, ctx);
             if (pressed?.type === "sequence") openEditor(pressed, e.clientX, e.clientY);
             else shape = { type: "sequence", id: newShapeId(), title: "", text: "", x: worldPos.x, y: worldPos.y, color: selectedColor };
+        } else {
+            shape = plainShapeTo(worldPos);
         }
 
         if (shape) {
@@ -930,49 +955,31 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             ctx.strokeStyle = inkOn(backgroundColor, selectedColor);
             ctx.lineWidth = 2;
 
-            if (selectedTool === "rect" || selectedTool === "ppt-capture") {
-                if (selectedTool === "ppt-capture") {
-                    ctx.fillStyle = `${MARK}26`;
-                    ctx.fillRect(startX, startY, width, height);
-                    ctx.strokeStyle = MARK;
-                }
-                ctx.strokeRect(startX, startY, width, height);
+            if (selectedTool === "pencil" || selectedTool === "lasso-copy") currentPath.push({ x: worldPos.x, y: worldPos.y });
+            const draft = plainShapeTo(worldPos);
+            if (draft) drawPlainShape(ctx, draft, inkOn(backgroundColor, selectedColor));
 
-            } else if (selectedTool === "circle") {
-                const radius = Math.sqrt(width * width + height * height);
+            if (selectedTool === "ppt-capture") {
+                ctx.fillStyle = `${MARK}26`;
+                ctx.fillRect(startX, startY, width, height);
+                ctx.strokeStyle = MARK;
+                ctx.strokeRect(startX, startY, width, height);
+            } else if (selectedTool === "lasso-copy") {
                 ctx.beginPath();
-                ctx.arc(startX, startY, radius, 0, 2 * Math.PI);
+                currentPath.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+                ctx.closePath();
+                ctx.fillStyle = `${MARK}1a`;
+                ctx.fill();
+                ctx.strokeStyle = MARK;
+                ctx.setLineDash([5, 5]);
                 ctx.stroke();
-            } else if (selectedTool === "pencil" || selectedTool === "lasso-copy") {
-                currentPath.push({ x: worldPos.x, y: worldPos.y });
-                ctx.beginPath();
-                ctx.moveTo(startX, startY);
-                for (let i = 1; i < currentPath.length; i++) {
-                    ctx.lineTo(currentPath[i].x, currentPath[i].y);
-                }
-                
-                if (selectedTool === "lasso-copy") {
-                    ctx.closePath();
-                    ctx.fillStyle = `${MARK}1a`;
-                    ctx.fill();
-                    ctx.strokeStyle = MARK;
-                    ctx.setLineDash([5, 5]);
-                    ctx.stroke();
-                    ctx.setLineDash([]);
-                } else {
-                    ctx.stroke();
-                }
+                ctx.setLineDash([]);
             } else if (selectedTool === "class") {
                 if (!classAt(existingShapes, { x: startX, y: startY }) || Math.abs(width) >= MIN_CLASS_WIDTH) {
                     drawClass(ctx, { ...draftClass(worldPos), color: selectedColor }, backgroundColor);
                 }
             } else if (selectedTool === "connector") {
                 drawConnectorPreview(worldPos);
-            } else if (selectedTool === "line") {
-                ctx.beginPath();
-                ctx.moveTo(startX, startY);
-                ctx.lineTo(worldPos.x, worldPos.y);
-                ctx.stroke();
             } else if (selectedTool === "eraser") {
                 const shapeToErace = findShapeAt(worldPos.x, worldPos.y, existingShapes, ctx);
                 if (shapeToErace) {
@@ -1113,7 +1120,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             } else {
                 laserPointers.set(myUserId, {
                     points: [newPoint],
-                    name: myUserName,
+                    name: "You",
                     lastUpdate: now
                 });
             }
@@ -1257,6 +1264,16 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     const updateColor = (newColor: string) => {
         selectedColor = newColor;
     };
+
+    /** For the next shape. */
+    const updateStyle = (style: Style) => { nextStyle = style; };
+
+    /** Gives the chosen shapes another look, as one undo step. */
+    const restyleChosen = (change: Style) => commit(selectedIds().flatMap(id => {
+        const before = shapeById(id);
+        const after = before && restyled(before, change);
+        return JSON.stringify(before) === JSON.stringify(after) ? [] : [{ before, after }];
+    }));
 
     /** `forPictures` is the colour behind exports and slides, when it is not the one on the screen. */
     const updateBackgroundColor = (newColor: string, forPictures = newColor) => {
@@ -1403,6 +1420,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         updateTool,
         setReadOnly,
         updateColor,
+        updateStyle,
+        restyleChosen,
         updateBackgroundColor,
         hidePointers: (hidden: boolean) => pointers?.setHidden(hidden),
         picture,
@@ -1489,10 +1508,8 @@ function shapeIntersectRect(shape: Shape, x: number, y: number, w: number, h: nu
         const maxY = Math.max(shape.startY, shape.endY);
         return !(minX > rx + rw || maxX < rx || minY > ry + rh || maxY < ry);
     } else if (shape.type === "text") {
-        ctx.font = "20px Arial";
-        const textWidth = ctx.measureText(shape.text).width;
-        const textHeight = 20;
-        return !(shape.x > rx + rw || shape.x + textWidth < rx || shape.y - textHeight > ry + rh || shape.y < ry);
+        const textHeight = textSizeOf(shape);
+        return !(shape.x > rx + rw || shape.x + textWidth(shape.text, textHeight) < rx || shape.y - textHeight > ry + rh || shape.y < ry);
     } else if (shape.type === "pencil") {
         for (const p of shape.points) {
             if (p.x >= rx && p.x <= rx + rw && p.y >= ry && p.y <= ry + rh) return true;
@@ -1519,8 +1536,8 @@ function findShapeAt(x: number, y: number, existingShapes: Shape[], ctx: CanvasR
         } else if (shape.type === "pencil") {
             if (shape.points.some(p => Math.sqrt(Math.pow(x - p.x, 2) + Math.pow(y - p.y, 2)) < threshold)) return shape;
         } else if (shape.type === "text") {
-            const width = ctx.measureText(shape.text).width;
-            const height = 20;
+            const height = textSizeOf(shape);
+            const width = textWidth(shape.text, height);
             if (x >= shape.x && x <= shape.x + width && y >= shape.y - height && y <= shape.y) return shape;
         } else if (shape.type === "line" || shape.type === "arrow") {
             if (shape.type === "arrow" && shape.label && boxContains(arrowLabelBox(shape), { x, y })) return shape;
@@ -1575,12 +1592,12 @@ function getShapeBoundingBox(shape: Shape, ctx: CanvasRenderingContext2D, connec
         };
     }
     if (shape.type === "text") {
-        const textWidth = ctx.measureText(shape.text).width;
+        const size = textSizeOf(shape);
         return {
             x: shape.x - 4,
-            y: shape.y - 20,
-            width: textWidth + 8,
-            height: 24
+            y: shape.y - size,
+            width: textWidth(shape.text, size) + 8,
+            height: size * 1.2
         };
     }
     if (shape.type === "line" || shape.type === "arrow") {
@@ -1617,12 +1634,12 @@ function getShapeBoundingBox(shape: Shape, ctx: CanvasRenderingContext2D, connec
 /** The area that holds everything on the board, or null when it is empty. */
 function boxAround(shapes: Shape[], ctx: CanvasRenderingContext2D): { x: number, y: number, width: number, height: number } | null {
     const paths = layoutConnectors(shapes);
-    ctx.font = "20px Arial"; // text is measured with it
     let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const shape of shapes) {
         const boxes = [
             shape.type === "icon" ? iconArea(shape) : getShapeBoundingBox(shape, ctx, paths),
-            shape.type === "arrow" && shape.label ? arrowLabelBox(shape) : null
+            shape.type === "arrow" && shape.label ? arrowLabelBox(shape) : null,
+            (shape.type === "rect" || shape.type === "circle") && shape.label ? labelLayout(shape) : null
         ];
         for (const box of boxes) {
             if (!box) continue;
@@ -1703,29 +1720,12 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
         const color = inkOn(backgroundColor, shape.color);
         ctx.strokeStyle = color;
         ctx.lineWidth = 2;
-        if (shape.type === "rect") {
-            ctx.strokeRect(shape.x, shape.y, shape.width, shape.height);
-        } else if (shape.type === "circle") {
-            ctx.beginPath();
-            ctx.arc(shape.centerX, shape.centerY, shape.radius, 0, 2 * Math.PI);
-            ctx.stroke();
-        } else if (shape.type === "pencil") {
-            if (shape.points.length < 2) return;
-            ctx.beginPath();
-            ctx.moveTo(shape.points[0].x, shape.points[0].y);
-            for (let i = 1; i < shape.points.length; i++) {
-                ctx.lineTo(shape.points[i].x, shape.points[i].y);
-            }
-            ctx.stroke();
+        if (shape.type === "rect" || shape.type === "circle" || shape.type === "line" || shape.type === "pencil") {
+            drawPlainShape(ctx, shape, color);
         } else if (shape.type === "text") {
-            ctx.font = "20px Arial";
+            ctx.font = `${textSizeOf(shape)}px Arial`;
             ctx.fillStyle = color;
             ctx.fillText(shape.text, shape.x, shape.y);
-        } else if (shape.type === "line") {
-            ctx.beginPath();
-            ctx.moveTo(shape.startX, shape.startY);
-            ctx.lineTo(shape.endX, shape.endY);
-            ctx.stroke();
         } else if (shape.type === "arrow") {
             drawArrow(ctx, shape, color);
         } else if (shape.type === "image") {

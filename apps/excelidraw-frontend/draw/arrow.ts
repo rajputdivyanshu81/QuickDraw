@@ -1,6 +1,8 @@
 /** Arrows, and the shapes their ends are joined to. Only the drawing needs a canvas. */
 import type { Box, Point, Shape } from "./shapes";
 import { iconLabelBox } from "./icon";
+import { pen, textSizeOf, type Style } from "./style";
+import { textWidth } from "./text";
 import { boxContains, classBox, edgeToEdge, sideBySide, type Outline } from "./uml";
 import type { SlideElement } from "./uml-slides";
 
@@ -27,16 +29,6 @@ const GAP = 6;
 const around = (box: Box, gap: number): Box => ({ x: box.x - gap, y: box.y - gap, width: box.width + 2 * gap, height: box.height + 2 * gap });
 const middleOf = (box: Box): Point => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
 
-let measuring: CanvasRenderingContext2D | null | undefined;
-
-/** Has its own canvas, because the font of the board changes while it is drawn. A guess where there is no canvas. */
-function textWidth(text: string, size: number): number {
-    if (measuring === undefined) measuring = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-    if (!measuring) return text.length * size * 0.56;
-    measuring.font = `${size}px Arial`;
-    return measuring.measureText(text).width;
-}
-
 /** Where arrows to a shape stop. Null when arrows cannot be joined to it. */
 export function outlineOf(shape: Shape): Outline | null {
     switch (shape.type) {
@@ -60,9 +52,11 @@ export function outlineOf(shape: Shape): Outline | null {
                 ...around({ x: shape.x, y: shape.y, width: shape.size, height: shape.size }, GAP),
                 ...(shape.label && { label: around(iconLabelBox(shape), GAP) })
             };
-        case "text":
+        case "text": {
             // `y` is the line that the letters stand on
-            return around({ x: shape.x, y: shape.y - 16, width: textWidth(shape.text, 20), height: 20 }, GAP);
+            const size = textSizeOf(shape);
+            return around({ x: shape.x, y: shape.y - size * 0.8, width: textWidth(shape.text, size), height: size }, GAP);
+        }
         default:
             return null;
     }
@@ -137,20 +131,22 @@ export function arrowLabelBox({ startX, startY, endX, endY, label = "" }: ArrowS
     return { x: (startX + endX) / 2 + x * away - width / 2, y: (startY + endY) / 2 + y * away - height / 2, width, height };
 }
 
-export function drawArrow(ctx: CanvasRenderingContext2D, arrow: ArrowShape, color: string): void {
+export function drawArrow(ctx: CanvasRenderingContext2D, arrow: ArrowShape & Style, color: string): void {
     const { startX, startY, endX, endY, label } = arrow;
     const angle = Math.atan2(endY - startY, endX - startX);
+    const thick = arrow.stroke === "thick", head = thick ? HEAD_LENGTH * 1.5 : HEAD_LENGTH;
+    // A thick line would be wider than the tip, so it ends inside the head
+    const short = thick ? Math.min(head / 2, Math.hypot(endX - startX, endY - startY)) : 0;
     // Nothing set here may stay, because text is measured with the font that was used last
     ctx.save();
-    ctx.strokeStyle = ctx.fillStyle = color;
-    ctx.lineWidth = 2;
+    pen(ctx, arrow, color);
     ctx.beginPath();
     ctx.moveTo(startX, startY);
-    ctx.lineTo(endX, endY);
+    ctx.lineTo(endX - short * Math.cos(angle), endY - short * Math.sin(angle));
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(endX, endY);
-    for (const side of [-Math.PI / 6, Math.PI / 6]) ctx.lineTo(endX - HEAD_LENGTH * Math.cos(angle + side), endY - HEAD_LENGTH * Math.sin(angle + side));
+    for (const side of [-Math.PI / 6, Math.PI / 6]) ctx.lineTo(endX - head * Math.cos(angle + side), endY - head * Math.sin(angle + side));
     ctx.closePath();
     ctx.fill();
     if (label) {

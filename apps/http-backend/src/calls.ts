@@ -7,7 +7,7 @@ import {
     type CallInfo, type CallTicket, type Recording, type RecordingList
 } from '@repo/common/call';
 import { prismaClient } from '@repo/db/client';
-import { getRoomAccess, type RoomAccessRole } from '@repo/db/access';
+import { getRoomAccess, parseRoomKey, type RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, canControlInterview, interviewMode, interviewTimes } from '@repo/db/interview-access';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
@@ -40,6 +40,16 @@ async function enterRoom(req: Request) {
     if (access.status === 'missing') throw new HttpError(404, 'Room not found');
     if (access.status === 'denied') throw new HttpError(403, 'You do not have access to this room');
     return { userId, roomId: access.roomId, host: canControlInterview(access.role) };
+}
+
+/**
+ * For the recordings of a room. The link to one that was shared with the room works for everyone who has it,
+ * also when they were never let into the board. It never does in a company interview.
+ */
+async function enterForRecordings(req: Request) {
+    const where = keyOf(req) && parseRoomKey(req.params.roomId as string);
+    const room = where && await prismaClient.room.findFirst({ where: { ...where, visibility: 'LINK' }, select: { id: true } });
+    return room ? { userId: userIdOf(req), roomId: room.id } : enterRoom(req);
 }
 
 async function enterAsHost(req: Request) {
@@ -175,7 +185,7 @@ const view = (row: RecordingRow, room: RoomRow, callId: string, host: boolean): 
 });
 
 /** The numbers of rooms and recordings can be guessed, so someone who is not a member also needs the id of the call. */
-const hasKey = (role: RoomAccessRole, callId: string, key: string | undefined) => role !== 'GUEST' || key === callId;
+const hasKey = (role: RoomAccessRole, callId: string, key: string | undefined) => !['GUEST', 'EDITOR', 'VIEWER'].includes(role) || key === callId;
 /** One that is not valid counts as none, so the answer does not differ. */
 const keyOf = (req: Request) => RecordingKeySchema.safeParse(req.query.key).data;
 
@@ -284,8 +294,9 @@ async function findRecording(req: Request) {
     });
     if (!row) throw new HttpError(404, NOT_FOUND);
     const access = await getRoomAccess(prismaClient, userIdOf(req), String(row.call.room.id));
-    const host = access.status === 'ok' && canControlInterview(access.role);
-    if (access.status !== 'ok' || (!host && !row.shared) || !hasKey(access.role, row.callId, keyOf(req))) throw new HttpError(404, NOT_FOUND);
+    const role = access.status === 'ok' ? access.role : row.call.room.visibility === 'LINK' ? 'GUEST' : null;
+    const host = !!role && canControlInterview(role);
+    if (!role || (!host && !row.shared) || !hasKey(role, row.callId, keyOf(req))) throw new HttpError(404, NOT_FOUND);
     return { row, room: row.call.room, host };
 }
 
@@ -361,7 +372,7 @@ export function createCallsRouter(): Router {
     }));
 
     router.get('/rooms/:roomId/recordings', ready, handle(async req => {
-        const { userId, roomId } = await enterRoom(req);
+        const { userId, roomId } = await enterForRecordings(req);
         return listRecordings(userId, { id: roomId }, keyOf(req));
     }));
 
