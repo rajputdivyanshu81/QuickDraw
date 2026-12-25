@@ -534,6 +534,8 @@ it('survives a malformed frame from someone who is not logged in', async () => {
 
 describe('before the login is checked', () => {
     const MiB = 1024 * 1024;
+    /** 1006 would mean that the connection was only cut, which browsers learn late on our host. */
+    const SAID_GOODBYE = 1005;
     let finish = () => {};
     beforeEach(() => { checking = new Promise(done => { finish = done; }); });
     afterEach(() => { finish(); checking = undefined; });
@@ -575,18 +577,18 @@ describe('before the login is checked', () => {
         limits.mockRestore();
         const gone = new Promise(done => { c.ws.on('close', done); });
         giveUp();
-        await gone;
+        expect(await gone).toBe(SAID_GOODBYE);
         finish();
         await pause();
         expect(wss.clients.size).toBe(0);
     });
 
-    it('a refused login ends the connection at once', async () => {
+    it('a refused login ends the connection within a moment, and says so first', async () => {
         const c = await connect('expired');
         expect(await flood(c)).toBeLessThan(MiB);
         const gone = new Promise(done => { c.ws.on('close', done); });
         finish();
-        await gone;
+        expect(await gone).toBe(SAID_GOODBYE);
         await until(() => expect(wss.clients.size).toBe(0));
     });
 });

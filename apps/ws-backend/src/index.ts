@@ -173,6 +173,16 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
   }
 }
 
+/**
+ * Ends a connection that is not logged in. The goodbye goes first: without it, the network of the host
+ * tells the browser only after 20 seconds, and what is drawn until then is lost. We do not wait for the
+ * answer, and read nothing more.
+ */
+function refuse(ws: WebSocket) {
+  ws.close();
+  setTimeout(() => ws.terminate(), 1000);
+}
+
 wss.on('connection', async function connection(ws, request) {
   // Without a listener, one malformed frame from anyone ends the whole process.
   ws.on('error', (e) => console.warn("WS connection error:", e.message));
@@ -187,14 +197,13 @@ wss.on('connection', async function connection(ws, request) {
   // 1. Read nothing before the login is checked. What was sent already, such as 'join_room', waits in the
   // network. If we kept it here, anyone without an account could fill the memory of the server.
   ws.pause();
-  const loginLimit = setTimeout(() => ws.terminate(), LOGIN_LIMIT_MS);
+  const loginLimit = setTimeout(() => refuse(ws), LOGIN_LIMIT_MS);
 
   // 2. Perform authentication and sync in background
   const userData = await checkUser(token);
   if (userData == null) {
     clearTimeout(loginLimit);
-    // Not close(), which would go on reading for up to 30 seconds
-    ws.terminate();
+    refuse(ws);
     return;
   }
 
@@ -299,7 +308,7 @@ wss.on('connection', async function connection(ws, request) {
     ws.resume();
   } catch (error) {
     console.error("Failed to sync user to local DB:", error);
-    ws.terminate();
+    refuse(ws);
     return;
   }
 
