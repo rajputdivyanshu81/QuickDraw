@@ -40,6 +40,9 @@ beforeAll(async () => {
 }, 60000);
 afterAll(() => { server.close(); });
 
+const asCandidate = (change = {}) => ({
+    id: 90, roomId: 9, title: 'Backend, Asha Rao', candidateNotes: 'Mail asha@x.test', candidateEmail: 'asha@x.test' as string | null, room: { members: [] as object[], invites: [] as object[] }, ...change
+});
 let own: { id: number; interview: { id: number } | null }[], tombstone: boolean;
 beforeEach(() => {
     vi.resetAllMocks();
@@ -54,12 +57,12 @@ beforeEach(() => {
     db.room.findMany.mockImplementation(async () => [...own]);
     db.room.count.mockImplementation(async () => own.length);
     db.roomCall.findMany.mockResolvedValue([{ roomId: 2 }, { roomId: 9 }]);
-    db.interview.findMany.mockResolvedValue([{ id: 90, roomId: 9, title: 'Backend, Asha Rao', candidateNotes: 'Mail asha@x.test' }]);
+    db.interview.findMany.mockResolvedValue([asCandidate()]);
     db.$queryRaw.mockImplementation(async () => { order.push('lock'); });
     db.$transaction.mockImplementation(async (work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
     steps.isVideoReady.mockReturnValue(true);
     steps.syncReminders.mockResolvedValue(true);
-    steps.cancelForDeletion.mockImplementation(async (_: string, id: number) => { order.push(`cancel ${id}`); return ['late@x.test']; });
+    steps.cancelForDeletion.mockImplementation(async (_: string, id: number, onNotTold: (email: string) => void) => { order.push(`cancel ${id}`); onNotTold('late@x.test'); });
     steps.deleteRoomRecordings.mockImplementation(async (id: number) => { order.push(`files ${id}`); });
     steps.deleteRows.mockImplementation(async (id: number) => { order.push(`rows ${id}`); own = own.filter(r => r.id !== id); });
     steps.forgetPerson.mockImplementation(async () => { order.push('video name'); });
@@ -115,14 +118,37 @@ describe('deleting', () => {
         await remove();
         const query = db.interview.findMany.mock.calls[0]![0].where;
         expect(query.OR[1]).toEqual({ candidateEmail: { in: ['asha@x.test'] } }); // and not the address that is not confirmed
-        expect(db.interview.updateMany).toHaveBeenCalledExactlyOnceWith({
-            where: { id: 90 },
-            data: { candidateEmail: null, candidateAddedAt: expect.any(Date), invitedAt: null, title: 'Backend, the candidate', candidateNotes: 'Mail the candidate' }
-        });
+        expect(db.interview.updateMany.mock.calls).toEqual([
+            [{ where: { id: 90 }, data: { invitedAt: null, candidateAddedAt: expect.any(Date) } }],
+            [{ where: { id: 90 }, data: { candidateEmail: null, title: 'Backend, the candidate', candidateNotes: 'Mail the candidate' } }]
+        ]);
         expect(db.roomInvite.deleteMany).toHaveBeenCalledWith({ where: { roomId: 9, emailed: true, usedAt: null } });
         expect(steps.stopReminders).toHaveBeenCalledWith(90);
         expect(steps.syncReminders).toHaveBeenCalledWith(90);
         expect(steps.removeFromCall).toHaveBeenCalledWith(9, me);
+    });
+
+    it.each([
+        ['another candidate was booked', { members: [{ userId: 'other' }], invites: [{ id: 'used' }] }],
+        ['nobody used the link in our email', { members: [], invites: [] }]
+    ])('leaves the address, invitation and reminders of someone else alone: %s', async (_, room) => {
+        db.interview.findMany.mockResolvedValue([asCandidate({ candidateEmail: 'other@x.test', room })]);
+        expect((await remove()).body.state).toBe('done');
+        expect(db.interview.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 90 }, data: { title: 'Backend, the candidate', candidateNotes: 'Mail the candidate' } });
+        expect([db.roomInvite.deleteMany.mock.calls, steps.stopReminders.mock.calls, steps.syncReminders.mock.calls]).toEqual([[], [], []]);
+    });
+
+    it('takes an address they do not sign in with, when they came with the link we sent there', async () => {
+        db.interview.findMany.mockResolvedValue([asCandidate({ candidateEmail: 'work@x.test', room: { members: [], invites: [{ id: 'used' }] } })]);
+        await remove();
+        expect(db.interview.updateMany.mock.calls.at(-1)![0].data.candidateEmail).toBeNull();
+    });
+
+    it('keeps the address until the reminders are taken back, and is not done before', async () => {
+        steps.syncReminders.mockResolvedValueOnce(false);
+        expect((await remove()).status).toBe(502);
+        expect(db.interview.updateMany.mock.calls.some(([q]) => 'candidateEmail' in q.data)).toBe(false);
+        expect((await remove()).body.state).toBe('done');
     });
 
     it('changes nothing while a recording is not ready', async () => {
@@ -191,12 +217,11 @@ describe('deleting', () => {
         vi.mocked(Date.now).mockRestore();
     });
 
-    it('goes on when a room appears just before the end', async () => {
+    it('also deletes a room that appears just before the end', async () => {
         db.$queryRaw.mockImplementationOnce(async () => { own.push({ id: 5, interview: null }); });
-        expect((await remove()).body).toMatchObject({ state: 'working', left: 1 });
-        expect(tombstone).toBe(false);
         expect((await remove()).body.state).toBe('done');
-        expect(order).toContain('rows 5');
+        expect(own).toEqual([]);
+        expect(order.indexOf('rows 5')).toBeLessThan(order.indexOf('login'));
     });
 
     it.each([{}, { confirm: 'delete' }, { confirm: 'DELETE ' }, { confirm: true }])('needs the word, not %j', async body => {

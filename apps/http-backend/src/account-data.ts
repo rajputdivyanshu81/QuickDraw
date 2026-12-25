@@ -42,7 +42,7 @@ async function ownRoom(userId: string, id: number) {
                 select: {
                     title: true, startsAt: true, startedAt: true, endedAt: true, cancelledAt: true, candidateNotes: true,
                     notes: { where: { authorId: userId }, select: { body: true } },
-                    reviews: { where: { authorId: userId, author: 'HUMAN' }, select: { scores: true, summary: true, createdAt: true } }
+                    reviews: { where: { OR: [{ authorId: userId }, { author: 'AI' }] }, select: { author: true, scores: true, summary: true, createdAt: true } }
                 }
             }
         }
@@ -59,7 +59,14 @@ async function ownRoom(userId: string, id: number) {
             name: boardName(room),
             createdAt: room.createdAt,
             ...(room.track && { track: room.track, problem: room.problemId }),
-            ...(interview && { interview: { ...interview, notes: interview.notes.map(n => n.body) } }),
+            ...(interview && {
+                interview: {
+                    ...interview,
+                    notes: interview.notes.map(n => n.body),
+                    // Feedback of the AI is about them only when they practised
+                    reviews: interview.reviews.filter(r => r.author === 'HUMAN' || room.visibility === 'LINK')
+                }
+            }),
             documentHtml: room.document ?? '',
             // The browser turns this into files
             code,

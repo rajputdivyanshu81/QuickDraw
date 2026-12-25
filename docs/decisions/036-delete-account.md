@@ -7,7 +7,7 @@ Accepted.
 Nobody could delete their account, and the privacy page said to ask on GitHub. An account is tied to much more than its own rows: boards that others have open, interviews with candidates, recordings at Stream, reminders at Brevo and the login at Clerk. None of these can be changed together in one step.
 
 ## Decision
-**What goes and what stays.** Everything the person made goes: boards, practice, submissions, questions, chat messages, and interviews with their recordings. Planned interviews are cancelled first, in the same way as by hand, so candidates with an emailed invitation are told. Where the person was the candidate, the interviewer keeps the work and the scores, but the name, the address and the recordings go. Drawings on boards of others stay without a name. So do scorecards the person wrote about others. Their private notes in interviews of others are deleted, because those were never meant for sharing.
+**What goes and what stays.** Everything the person made goes: boards, practice, submissions, questions, chat messages, and interviews with their recordings. Planned interviews are cancelled first, in the same way as by hand, so candidates with an emailed invitation are told. Where the person was the candidate, the interviewer keeps the work and the scores, but the name, the address and the recordings go. If somebody else was booked for the same interview, their address and invitation stay. Drawings on boards of others stay without a name. So do scorecards the person wrote about others. Their private notes in interviews of others are deleted, because those were never meant for sharing.
 
 **The user row stays, empty.** Drawings and scores point to it. It gets the name "Deleted account", a random address and a mark in the password field, which is not used with Clerk. So the database needs no change. The mark also has a second use: a login token lives for about a minute longer than the login, and `syncUser` would make the user again. Now it refuses.
 
@@ -15,7 +15,7 @@ Nobody could delete their account, and the privacy page said to ask on GitHub. A
 
 **Short requests instead of a job.** One request works for about 15 seconds and answers `working` or `done`. The browser asks again. There is no queue to run and nothing that can be forgotten in the background.
 
-**The row of the user is locked while the last rows go.** Whoever saves something for this person at the same moment waits, and then we look for new rooms and rows once more.
+**The row of the user is locked while the last rows go.** Whoever saves something for this person at the same moment waits, and is refused after that. Then we look for new rooms and rows once more, so an open window cannot keep the deletion from ending.
 
 **The drawing server asks the database at every connection.** After the deletion the browser tries to connect once. The server sees the mark, closes the windows of that person, and closes the deleted boards for everyone else. If the browser does not do this, the server finds out within a minute.
 
@@ -28,7 +28,8 @@ Nobody could delete their account, and the privacy page said to ask on GitHub. A
 
 ## Consequences
 - A recording that is not ready yet blocks the deletion for some minutes.
-- Candidates who got no email from us are shown at the end, so that the person can tell them.
+- Reminders that Brevo does not take back block the deletion too, until it answers again.
+- Candidates who got no email from us are shown at the end, so that the person can tell them. A server that restarts halfway forgets those it found before.
 - What others typed is not searched for the name, apart from the title and the notes for the candidate in the interview.
 - Old payments stay with their amount and number, without a name.
 - Recordings in interviews of others where the person was not the candidate stay until Stream deletes them after 14 days.

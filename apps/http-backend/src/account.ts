@@ -81,7 +81,7 @@ async function deleteOwnRooms(userId: string, until: number, notTold: Set<string
         const work = async () => {
             for (let room = rooms.shift(); room; room = rooms.shift()) {
                 if (Date.now() > until) return;
-                if (room.interview) for (const email of await cancelForDeletion(userId, room.id)) notTold.add(email);
+                if (room.interview) await cancelForDeletion(userId, room.id, email => notTold.add(email));
                 await deleteRoomRecordings(room.id);
                 await deleteRows(room.id);
             }
@@ -106,32 +106,43 @@ async function leaveInterviewsAsCandidate(userId: string, person: Person) {
     const booked = person.emails.length ? [{ candidateEmail: { in: person.emails } }] : [];
     const interviews = await prismaClient.interview.findMany({
         where: { room: { adminId: { not: userId } }, OR: [{ room: { members: { some: { userId, role: 'CANDIDATE' } } } }, ...booked] },
-        select: { id: true, roomId: true, title: true, candidateNotes: true }
+        select: {
+            id: true, roomId: true, title: true, candidateNotes: true, candidateEmail: true,
+            room: {
+                select: {
+                    members: { where: { role: 'CANDIDATE', userId: { not: userId } }, select: { userId: true }, take: 1 },
+                    invites: { where: { emailed: true, usedAt: { not: null } }, select: { id: true }, take: 1 }
+                }
+            }
+        }
     });
-    for (const { id, roomId, title, candidateNotes } of interviews) {
-        await stopReminders(id);
-        await prismaClient.$transaction([
-            prismaClient.interview.updateMany({
-                where: { id },
-                data: { candidateEmail: null, candidateAddedAt: new Date(), invitedAt: null, title: without(title, person), candidateNotes: without(candidateNotes, person) }
-            }),
-            prismaClient.roomInvite.deleteMany({ where: { roomId, emailed: true, usedAt: null } })
-        ]);
-        // What the email service does not take back now is written down, and the daily job tries again
-        await syncReminders(id);
+    for (const { id, roomId, title, candidateNotes, candidateEmail, room } of interviews) {
+        // There can be two candidates, and the address of the other one stays. When the link in our email was used
+        // and there is only this candidate, it was sent to them, even if they sign in with another address.
+        const isTheirs = !!candidateEmail && (person.emails.includes(candidateEmail) || (!room.members.length && room.invites.length > 0));
+        if (isTheirs) {
+            await prismaClient.interview.updateMany({ where: { id }, data: { invitedAt: null, candidateAddedAt: new Date() } });
+            await prismaClient.roomInvite.deleteMany({ where: { roomId, emailed: true, usedAt: null } });
+            await stopReminders(id);
+            // The address goes only after this, because it is how we find the interview again
+            if (!await syncReminders(id)) throw new HttpError(502, 'The email service did not take back the reminders of an interview. Try again in a moment.');
+        }
+        await prismaClient.interview.updateMany({
+            where: { id },
+            data: { title: without(title, person), candidateNotes: without(candidateNotes, person), ...(isTheirs && { candidateEmail: null }) }
+        });
         await removeFromCall(roomId, userId);
     }
 }
 
-/** false when they made something new meanwhile. Nothing is changed then. */
-async function deleteRest(userId: string): Promise<boolean> {
+/** From here on nobody can save anything for this account. */
+async function deleteRest(userId: string): Promise<void> {
     // Before the transaction, because this can be a lot
     await prismaClient.roomMessage.deleteMany({ where: { userId } });
     await prismaClient.dsaSubmission.deleteMany({ where: { userId } });
-    return prismaClient.$transaction(async tx => {
+    await prismaClient.$transaction(async tx => {
         // Whoever adds a row that belongs to this account waits here until we are done
         await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
-        if (await tx.room.count({ where: { adminId: userId } })) return false;
         for (const table of [tx.roomMessage, tx.dsaSubmission, tx.dsaProgress, tx.dsaDay, tx.emailUse] as { deleteMany(q: object): Promise<unknown> }[]) {
             await table.deleteMany({ where: { userId } });
         }
@@ -145,7 +156,6 @@ async function deleteRest(userId: string): Promise<boolean> {
             data: { name: NOBODY, email: `${randomUUID()}@deleted.invalid`, photo: null, password: DELETED_ACCOUNT },
             select: { id: true }
         });
-        return true;
     }, { timeout: 20_000, maxWait: 10_000 });
 }
 
@@ -167,10 +177,11 @@ async function deleteAccount(userId: string): Promise<DeleteAccountResult> {
     if (!await deleteRecordings(userId, until)) return working();
     if (!await deleteOwnRooms(userId, until, notTold)) return working();
     await leaveInterviewsAsCandidate(userId, person);
-    if (!await deleteRest(userId)) return working();
+    await deleteRest(userId);
     forgetUser(userId);
-    // A request that was already on its way may have saved something after all
-    if (!await deleteOwnRooms(userId, Date.now() + WORK_MS, notTold) || !await deleteRest(userId)) return working();
+    // What another window, or a request that was already on its way, saved until then
+    if (!await deleteOwnRooms(userId, Date.now() + WORK_MS, notTold)) return working();
+    await deleteRest(userId);
     await forgetPerson(userId, NOBODY);
     await deleteLogin(userId);
     notToldYet.delete(userId);

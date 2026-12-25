@@ -530,20 +530,21 @@ export const stillPlanned = () => ({ startedAt: null, endedAt: null, cancelledAt
 
 /**
  * Before an interview is deleted with the account of its owner: cancels it if it was still to come, tells the
- * candidate as usual, and takes back the reminders. Returns the address of a candidate who got no email about it.
+ * candidate as usual, and takes back the reminders. Names a candidate who got no email about it, before anything
+ * after that can fail: the next try finds the interview cancelled.
  */
-export async function cancelForDeletion(userId: string, roomId: number): Promise<string[]> {
+export async function cancelForDeletion(userId: string, roomId: number, onNotTold: (email: string) => void): Promise<void> {
     const interview = await findInterview(roomId);
-    if (!interview) return [];
+    if (!interview) return;
     const { id, candidateEmail } = interview;
     const cancelledAt = new Date();
     const { count } = await prismaClient.interview.updateMany({ where: { id, ...stillPlanned() }, data: { cancelledAt } });
     const viewer: Viewer = { userId, roomId, role: 'OWNER', mode: interviewMode(interview.room.visibility), interview };
     const told = count ? await tellCandidate(viewer, { ...interview, cancelledAt }, 'cancelled') : undefined;
+    if (count && candidateEmail && told !== 'sent') onNotTold(candidateEmail);
     await stopReminders(id);
     // Once the row is gone, nobody would know what to take back
     if (!await syncReminders(id)) throw new HttpError(502, 'The email service did not take back the reminders of an interview. Try again in a moment.');
-    return count && candidateEmail && told !== 'sent' ? [candidateEmail] : [];
 }
 
 /**
