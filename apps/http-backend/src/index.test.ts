@@ -18,6 +18,7 @@ vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }
 }));
 
+const roles: Record<string, string> = { cand: 'CANDIDATE', editor: 'EDITOR', viewer: 'VIEWER' };
 // '.ts' is needed: src/ also holds an old compiled index.js
 let server: Server, base: string;
 beforeAll(async () => {
@@ -32,13 +33,14 @@ beforeEach(() => {
     db.chat.findMany.mockResolvedValue([{ id: 1, message: 'm' }]);
     db.room.findUnique.mockImplementation(async ({ where, select }: any) => {
         const row = [
-            { id: 1, slug: 'open', visibility: 'LINK' },
+            { id: 1, slug: 'open', visibility: 'LINK', shareKey: null },
+            { id: 3, slug: 'shared', visibility: 'LINK', shareKey: 'k'.repeat(43) },
             { id: 2, slug: 'secret', visibility: 'PRIVATE' }
         ].find(r => r.id === where.id || r.slug === where.slug);
         if (!row) return null;
         if (select.document) return { document: 'notes' };
         if (!select.members) return { visibility: row.visibility, track: null, problemId: null };
-        return { ...row, adminId: 'owner', members: select.members.where.userId === 'cand' ? [{ role: 'CANDIDATE' }] : [] };
+        return { ...row, adminId: 'owner', members: roles[select.members.where.userId] ? [{ role: roles[select.members.where.userId] }] : [] };
     });
 });
 
@@ -71,7 +73,7 @@ it('strangers are refused everything in a private room', async () => {
     expect(db.chat.findMany).not.toHaveBeenCalled();
 });
 
-it.each([['cand', 2], ['owner', 2], ['stranger', 1]])('%s can use room %i', async (user, id) => {
+it.each([['cand', 2], ['owner', 2], ['stranger', 1], ['owner', 3], ['editor', 3]])('%s can use room %i', async (user, id) => {
     expect((await call(user, `/chats/${id}`)).body.messages).toHaveLength(1);
     expect((await call(user, `/document/${id}`)).body).toEqual({ document: 'notes' });
     expect((await call(user, `/document/${id}`, 'PUT', { document: 'x' })).body).toEqual({ success: true });
@@ -79,6 +81,20 @@ it.each([['cand', 2], ['owner', 2], ['stranger', 1]])('%s can use room %i', asyn
     expect(token.body.roomName).toBe(`interview-${id}`);
     const grant = JSON.parse(Buffer.from(token.body.token.split('.')[1], 'base64url').toString());
     expect(grant.video.room).toBe(`interview-${id}`);
+});
+
+it('someone who may only look reads everything and saves nothing', async () => {
+    expect((await call('viewer', '/chats/3')).body.messages).toHaveLength(1);
+    expect((await call('viewer', '/document/3')).body).toEqual({ document: 'notes' });
+    expect((await call('viewer', '/document/3', 'PUT', { document: 'x' })).status).toBe(403);
+    expect(db.room.update).not.toHaveBeenCalled();
+});
+
+it('the number or name of a board with a secret link opens nothing', async () => {
+    for (const path of ['/chats/3', '/chats/shared', '/document/3']) expect((await call('stranger', path)).status).toBe(403);
+    expect((await call('stranger', '/document/3', 'PUT', { document: 'x' })).status).toBe(403);
+    expect((await voice('stranger', 'interview-3')).status).toBe(403);
+    expect(db.chat.findMany).not.toHaveBeenCalled();
 });
 
 it.each([['waiting', null, null, ''], ['finished', new Date(0), new Date(Date.now() - 60_000), 'notes']])(
@@ -137,7 +153,7 @@ it('public lookup only covers link rooms and never asks for notes', async () => 
     db.room.findFirst.mockResolvedValue(null);
     await call('', '/room/secret');
     expect(db.room.findFirst).toHaveBeenCalledWith({
-        where: { slug: 'secret', visibility: 'LINK' }, select: { id: true, slug: true }
+        where: { slug: 'secret', visibility: 'LINK', shareKey: null }, select: { id: true, slug: true }
     });
 });
 

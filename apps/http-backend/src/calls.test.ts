@@ -5,7 +5,7 @@ import type { CallTicket, RecordingList } from '@repo/common/call';
 
 const db = vi.hoisted(() => ({
     user: { upsert: vi.fn(), findUnique: vi.fn() },
-    room: { findUnique: vi.fn() },
+    room: { findUnique: vi.fn(), findFirst: vi.fn() },
     interview: { findUnique: vi.fn(), updateMany: vi.fn() },
     roomMember: { deleteMany: vi.fn() },
     roomCall: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
@@ -88,7 +88,7 @@ beforeEach(() => {
         { id: SIMPLE, slug: 'design chat', visibility: 'LINK', track: null },
         { id: COMPANY, slug: 'lld-0b6a683f-c31d-4ea6-b359-8da5d4dbdcd7', visibility: 'PRIVATE', track: 'LLD' },
         { id: OTHER, slug: 'room-0b6a683f-c31d-4ea6-b359-8da5d4dbdcd7', visibility: 'PRIVATE', track: null, adminId: 'someone' }
-    ].map(r => ({ adminId: 'owner', ...r }));
+    ].map(r => ({ adminId: 'owner', shareKey: null, ...r }));
     members = [['int', 'INTERVIEWER'], ['cand', 'CANDIDATE']].map(([userId, role]) => ({ roomId: COMPANY, userId, role }));
     interview = {
         roomId: COMPANY, id: 20, title: 'Backend round', startsAt: null, startedAt: null, endedAt: null, cancelledAt: null,
@@ -99,6 +99,8 @@ beforeEach(() => {
     db.user.findUnique.mockImplementation(async ({ where }: any) => ({ name: `Name ${where.id}` }));
     db.room.findUnique.mockImplementation(async ({ where, select }: any) =>
         roomRow(rooms.find(r => r.id === where.id || r.slug === where.slug), select.members?.where.userId));
+    db.room.findFirst.mockImplementation(async ({ where }: any) =>
+        rooms.find(r => (r.id === where.id || r.slug === where.slug) && r.visibility === where.visibility) ?? null);
     db.interview.findUnique.mockImplementation(async ({ where }: any) => where.roomId === COMPANY ? interview : null);
     db.roomMember.deleteMany.mockImplementation(async ({ where }: any) => {
         const before = members.length;
@@ -698,6 +700,24 @@ describe('a recording shared in an ordinary room', () => {
             expect((await listed('member', query)).sort()).toEqual([1, 2]);
             for (const who of ['owner', 'member']) expect((await link(who, 1, query)).status).toBe(200);
         }
+    });
+
+    it('still opens with its key when the board has a secret link, and nothing else does', async () => {
+        rooms[0].shareKey = 'k'.repeat(43);
+        members.push({ roomId: SIMPLE, userId: 'viewer', role: 'VIEWER' }, { roomId: SIMPLE, userId: 'editor', role: 'EDITOR' });
+        expect(await listed('stranger', `?key=${KEY}`)).toEqual([1]);
+        expect((await link('stranger', 1, `?key=${KEY}`)).status).toBe(200);
+        expect((await link('stranger', 2, `?key=${KEY}`)).status).toBe(404);
+        expect((await list('stranger', `/rooms/${SIMPLE}/recordings`)).status).toBe(403);
+        expect((await join('stranger', SIMPLE)).status).toBe(403);
+        for (const who of ['viewer', 'editor']) {
+            expect((await listed(who)).sort()).toEqual([1, 2]);
+            expect((await link(who, 3)).status).toBe(404);
+            expect((await call(who, 'PUT', '/recordings/1/share', { shared: false })).status).toBe(403);
+            expect((await call(who, 'DELETE', '/recordings/1')).status).toBeGreaterThanOrEqual(403);
+            expect((await join(who, SIMPLE)).body).toMatchObject({ host: false });
+        }
+        expect(recordings).toHaveLength(3);
     });
 
     it('gives the key to the owner only, and never logs it', async () => {

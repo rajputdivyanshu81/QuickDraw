@@ -4,6 +4,7 @@ import { createInterviewsRouter } from './interviews.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
+import { newShareKey } from '@repo/db/share-key';
 import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
 import PptxGenJS from "pptxgenjs";
@@ -62,7 +63,8 @@ app.post("/room", middleware, async (req: Request, res: Response) => {
         const room = await prismaClient.room.create({
             data: {
                 slug: parsedData.data.name,
-                adminId: userId
+                adminId: userId,
+                shareKey: newShareKey()
             }
         })
 
@@ -124,11 +126,11 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
     }
 })
 
-// Public, so it returns only what is needed to open a link room.
+// Public, so it returns only what is needed to open a room, and only one that opens without a secret link.
 app.get("/room/:slug", async (req: Request, res: Response) => {
     try {
         const room = await prismaClient.room.findFirst({
-            where: { slug: req.params.slug as string, visibility: "LINK" },
+            where: { slug: req.params.slug as string, visibility: "LINK", shareKey: null },
             select: { id: true, slug: true }
         });
         res.json({ room });
@@ -189,6 +191,11 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
         }
         if (access.status === "denied") {
             res.status(403).json({ message: "You do not have access to this room" });
+            return;
+        }
+
+        if (!access.canEdit) {
+            res.status(403).json({ message: "You can only look at this board" });
             return;
         }
 

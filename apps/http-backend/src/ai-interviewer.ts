@@ -39,7 +39,7 @@ export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole)
         where: { id: roomId },
         select: { track: true, problemId: true, visibility: true, interview: { select: { setup: true } } }
     });
-    if (!room) return { allowed: false };
+    if (!room || role === 'VIEWER') return { allowed: false };
 
     // PRIVATE is the test for a company interview, not the Interview row: solo rooms
     // get an Interview row too, with aiEnabled false, once they have a review.

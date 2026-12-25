@@ -11,6 +11,7 @@ import { calledIn, fullWhen, invitationSubject, invitationText } from '@repo/com
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
+import { newShareKey } from '@repo/db/share-key';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { endRoomCall, removeFromCall } from './calls.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
@@ -380,6 +381,8 @@ async function createInterview(userId: string, { mode, track, problemId, aiEnabl
             track,
             problemId,
             visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
+            // Practice is for one person, until they share it
+            ...(mode === 'solo' && { shareKey: newShareKey(), linkAccess: 'NONE' as const }),
             members: { create: { userId, role: 'OWNER' } },
             interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
         },
@@ -588,7 +591,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const rows = await prismaClient.interview.findMany({
             where: {
                 ...(before ? { id: { lt: before } } : {}),
-                room: { OR: [{ adminId: userId }, { members: { some: { userId } } }] }
+                // Practice that somebody shared is with the boards
+                room: { OR: [{ adminId: userId }, { members: { some: { userId, role: { notIn: ['EDITOR', 'VIEWER'] } } } }] }
             },
             orderBy: { id: 'desc' },
             take: PAGE_SIZE + 1,

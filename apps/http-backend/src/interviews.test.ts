@@ -59,6 +59,7 @@ function matches(row: any, where: any = {}): boolean {
             if (op === 'not') return has !== value;
             if (has === null) return false; // as in SQL
             if (op === 'in') return value.includes(has);
+            if (op === 'notIn') return !value.includes(has);
             return { gt: has > value, gte: has >= value, lt: has < value }[op] ?? expect.fail(`unknown operator ${op}`);
         });
     });
@@ -96,7 +97,7 @@ beforeEach(() => {
 
     rooms = [
         { id: SOLO, visibility: 'LINK' }, { id: COMPANY, visibility: 'PRIVATE' }, { id: OTHER, visibility: 'PRIVATE' }
-    ].map(r => ({ ...r, slug: `s${r.id}`, adminId: 'owner', track: 'LLD', problemId: 'parking-lot', document: 'PRIVATE-doc' }));
+    ].map(r => ({ ...r, slug: `s${r.id}`, adminId: 'owner', track: 'LLD', problemId: 'parking-lot', document: 'PRIVATE-doc', shareKey: null as string | null }));
     members = [['owner', 'OWNER'], ['int', 'INTERVIEWER'], ['cand', 'CANDIDATE']]
         .map(([userId, role]) => ({ roomId: COMPANY, userId, role, user: user(userId!) }));
     interviews = rooms.map(r => ({
@@ -359,7 +360,7 @@ describe('what each role sees', () => {
         expect(mine.body.interviews[0].ownScore).toBeNull();
         expect(mine.text).not.toMatch(/PRIVATE-/);
         expect(db.interview.findMany.mock.calls[0]![0].where.room).toEqual({
-            OR: [{ adminId: 'cand' }, { members: { some: { userId: 'cand' } } }]
+            OR: [{ adminId: 'cand' }, { members: { some: { userId: 'cand', role: { notIn: ['EDITOR', 'VIEWER'] } } } }]
         });
         expect((await call('outsider', 'GET', '')).body).toEqual({ interviews: [], nextBefore: null });
         expect((await call('owner', 'GET', '?before=30')).body.interviews.map((i: any) => i.roomId)).toEqual([2, 1]);
@@ -388,6 +389,8 @@ describe('creating', () => {
             members: { create: { userId: 'u', role: 'OWNER' } }, interview: { create: { aiEnabled: false } }
         });
         expect(data.slug).toMatch(/^lld-[0-9a-f-]{36}$/);
+        // Practice is closed until it is shared
+        expect([data.linkAccess, typeof data.shareKey]).toEqual(mode === 'solo' ? ['NONE', 'string'] : [undefined, 'undefined']);
     });
 
     it('turns the AI on only when asked', async () => {
@@ -704,6 +707,24 @@ describe('practice', () => {
         expect((await call('owner', 'GET', '/1')).body.interview.clues.CLARIFY.shown).toHaveLength(2);
         expect((await call('guest', 'GET', '/1')).body.interview.clues).toBeUndefined();
         expect((await call('owner', 'GET', '/2')).body.interview.clues).toBeUndefined();
+    });
+
+    it.each(['EDITOR', 'VIEWER'])('shared with an %s shows no more than a guest sees', async role => {
+        const asGuest = (await call('guest', 'GET', '/1')).body;
+        const { role: _, ...publicPart } = asGuest.interview;
+        rooms[0].shareKey = 'k'.repeat(43);
+        expect((await call('guest', 'GET', '/1')).status).toBe(403);
+        members.push({ roomId: SOLO, userId: 'friend', role, user: user('friend') });
+        interviews.find(i => i.roomId === SOLO).endedAt = new Date();
+        reviews.forEach(r => { r.shared = true; });
+        const res = await call('friend', 'GET', '/1');
+        expect(res.body.reviews).toEqual([]);
+        expect(Object.keys(res.body.interview).sort()).toEqual(['role', ...Object.keys(publicPart)].sort());
+        expect(res.text).not.toContain('PRIVATE-');
+        for (const [method, path, body] of [
+            ['GET', '/1/report'], ['GET', '/1/guide'], ['POST', '/1/clues', { stage: 'CLARIFY', current: 0 }], ['PUT', '/1/ai', { enabled: true }],
+            ['PUT', '/1/notes', { body: 'x' }], ['PUT', '/1/scorecard', { scores, summary: 'x' }], ['POST', '/1/review', {}], ['POST', '/1/hints', { current: 0 }], ['GET', '/1/invites'], ['PUT', '/1/question', { track: 'LLD', problemId: 'parking-lot' }], ['POST', '/1/invites', { role: 'INTERVIEWER' }], ['DELETE', '/1/members/friend']
+        ] as const) expect([path, (await call('friend', method, path, body)).status >= 400]).toEqual([path, true]);
     });
 
     it('unlocks the model answer after finishing', async () => {
