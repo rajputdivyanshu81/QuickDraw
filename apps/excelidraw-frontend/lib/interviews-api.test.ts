@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { InterviewNoteSchema, ScoresSchema, AcceptInviteSchema } from "../../../packages/common/src/interview";
+import { MAX_BOARD_CHARS } from "@repo/common/ai";
 import { InterviewApiError, MAX_CODE_CHARS, MAX_DIAGRAM_CHARS, createInterviewsApi } from "./interviews-api";
 import { MAX_NOTE_LENGTH } from "./notes-autosave";
 import { RUBRIC } from "./rubric";
@@ -63,6 +64,16 @@ describe("requests", () => {
         expect(body.code).toHaveLength(MAX_CODE_CHARS);
         expect(body.ai).toEqual(ai);
         expect(send.mock.calls[0]![0]).toBe("http://api/interviews/7/review");
+    });
+
+    it("sends the assistant what is on the board, but not more than it accepts, and nothing when it is empty", async () => {
+        const { api, send } = setup(reply(200), reply(200));
+        const ai = { provider: "groq", apiKey: "gsk_my-own-key", model: "m" } as const;
+        await api.askAssistant([{ role: "user", content: "Hi" }], ai, "b".repeat(MAX_BOARD_CHARS + 1));
+        await api.askAssistant([{ role: "user", content: "Hi" }], ai, "");
+        const [long, empty] = send.mock.calls.map(([, init]) => JSON.parse(init.body as string));
+        expect(long.board).toHaveLength(MAX_BOARD_CHARS);
+        expect(empty).toEqual({ messages: [{ role: "user", content: "Hi" }], ai });
     });
 
     it("sends an AI key in the body, never in the URL, and does not repeat a refused one", async () => {
@@ -149,6 +160,65 @@ describe("error messages", () => {
         const slowClerk = createInterviewsApi({ baseUrl: "", getToken: () => never, fetch: vi.fn(), timeoutMs: 20 });
         expect(await failure(slowServer.get(7))).toMatchObject({ status: 0 });
         expect(await failure(slowClerk.get(7))).toMatchObject({ status: 0 });
+    });
+});
+
+describe("while the server is starting", () => {
+    function sleeping(send: (url: string, init: RequestInit) => Promise<Response>) {
+        let wake!: (awake: boolean) => void;
+        const awake = new Promise<boolean>((resolve) => { wake = resolve; });
+        const api = createInterviewsApi({ baseUrl: "", getToken: async () => "t", fetch: send as unknown as typeof fetch, timeoutMs: 20, awake: () => awake });
+        return { api, wake };
+    }
+    const longerThanTheLimit = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+    it("waits, and counts the time limit from when it is awake", async () => {
+        let answer!: (response: Response) => void;
+        const { api, wake } = sleeping(() => new Promise((resolve) => { answer = resolve; }));
+        const asked = api.get(7);
+        await longerThanTheLimit();
+        answer(reply(200, { fine: true }));
+        expect(await asked).toEqual({ fine: true });
+        wake(true); // later than the answer, so nothing is left to give up
+
+        const awakeButStuck = sleeping(() => new Promise(() => {}));
+        const failed = failure(awakeButStuck.api.get(7));
+        awakeButStuck.wake(true);
+        expect(await failed).toMatchObject({ status: 0, retryable: true });
+    });
+
+    it("gives up when it never wakes", async () => {
+        const { api, wake } = sleeping(() => new Promise(() => {}));
+        const failed = failure(api.get(7));
+        wake(false);
+        expect(await failed).toMatchObject({ status: 0, retryable: true });
+    });
+
+    it.each([["does not answer", new TypeError("Failed to fetch")], ["answers for it", reply(503)]])(
+        "reads again when the host %s, but never sends a change twice", async (_, refusal) => {
+            const send = vi.fn(async () => {
+                if (send.mock.calls.length > 1) return reply(200, { fine: true });
+                if (refusal instanceof Error) throw refusal;
+                return refusal.clone();
+            });
+            const reading = sleeping(send);
+            const read = reading.api.get(7);
+            await longerThanTheLimit();
+            expect(send).toHaveBeenCalledTimes(1);
+            reading.wake(true);
+            expect(await read).toEqual({ fine: true });
+
+            send.mockClear();
+            const changing = sleeping(send);
+            expect((await failure(changing.api.again(7))).retryable).toBe(true);
+            changing.wake(true);
+            await longerThanTheLimit();
+            expect(send).toHaveBeenCalledTimes(1);
+        });
+
+    it("says no at once when the server itself said no", async () => {
+        const { api } = sleeping(async () => reply(404));
+        expect((await failure(api.get(7))).status).toBe(404);
     });
 });
 

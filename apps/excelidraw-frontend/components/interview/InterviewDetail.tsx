@@ -16,6 +16,7 @@ import { InviteManager } from "./InviteManager";
 import { People } from "./People";
 import { RoomRecordings } from "./RecordingList";
 import { ReviewCard } from "./ReviewCard";
+import { SendInvitation } from "./SendInvitation";
 import { WorkReport } from "./WorkReport";
 
 type Loaded = InterviewDetails & { report?: Report };
@@ -76,7 +77,7 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                     )}
                 </div>
                 <div className="iv-row iv-actions">
-                    <Link href={interviewRoomPath(roomId)} className="qd-btn">Open the room</Link>
+                    {!interview.roomClosed && <Link href={interviewRoomPath(roomId)} className="qd-btn">Open the room</Link>}
                     {canPlan && !interview.cancelledAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => setOpen("edit")}>Edit</button>}
                     {canPlan && !interview.cancelledAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => setOpen("cancel")}>Cancel interview</button>}
                     {inCharge && isCompany && <Link href={`/interviews/${roomId}/console`} target="_blank" className="qd-btn qd-btn-quiet">Open my private window</Link>}
@@ -96,6 +97,7 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                     onKeep={() => setOpen(null)}
                 />
             )}
+            {interview.roomClosed && <p className="iv-confirm">This interview is finished and its room is closed. Anything your interviewer shares with you appears on this page.</p>}
             {!inCharge && interview.cancelledAt && <p className="iv-confirm">This interview was cancelled. Ask your interviewer if you have questions.</p>}
             {open === "edit" && <EditInterview interview={interview} onClose={() => setOpen(null)} onSaved={reload} />}
             {interview.candidateNotes && (
@@ -119,6 +121,14 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
             {inCharge && (
                 <div className="iv-columns">
                     <div>
+                        {canPlan && !interview.cancelledAt && interview.canEmail && (
+                            <section aria-labelledby="iv-invitation-title">
+                                <h2 id="iv-invitation-title">Invitation</h2>
+                                {interview.candidateEmail
+                                    ? <SendInvitation interview={interview} onSent={reload} />
+                                    : <p className="iv-lead">To send the invitation from here, press Edit and add the candidate&apos;s email.</p>}
+                            </section>
+                        )}
                         {isCompany && !interview.cancelledAt && <InviteManager roomId={roomId} interview={interview} />}
                         <RoomRecordings roomId={roomId} always={isCompany && !!interview.startedAt} />
 

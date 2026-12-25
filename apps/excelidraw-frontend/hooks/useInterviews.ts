@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { HTTP_BACKEND } from "@/config";
 import { createInterviewsApi, InterviewApiError, type Interview, type InterviewDetails, type LiveInterview } from "@/lib/interviews-api";
+import { wakeBackends } from "@/lib/wake-backends";
 
 /** The same client for the life of the component, whatever Clerk re-renders. */
 export function useInterviewsApi() {
@@ -13,6 +14,7 @@ export function useInterviewsApi() {
     return useMemo(() => createInterviewsApi({
         baseUrl: HTTP_BACKEND,
         getToken: (options) => latest.current(options),
+        awake: () => wakeBackends().http,
     }), []);
 }
 

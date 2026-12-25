@@ -24,15 +24,19 @@ The provider bills you for what you use.
 
 ## Assistant
 
-Press the button for the assistant above the board. You can ask about a design, a tradeoff or how to use the board. It **cannot see your drawing**, so describe it in words.
+Press the button for the assistant above the board. You can ask about a design, a tradeoff or how to use the board.
+
+It can read the class diagrams, the sequence diagrams and the [arrows that join two shapes](/docs/board#arrows). They are sent to your AI provider as text with each question, up to 12,000 characters. It cannot see loose arrows, pictures or freehand drawings, so describe those in words.
+
+A candidate in an interview has no assistant, also when the AI interviewer is on.
 
 ## Feedback on a design
 
-In an LLD practice round or interview, **Get AI feedback** reads your class diagram, code and notes and scores them with quotes from your work. The AI also gets the model answer of the question to compare with. Long work is cut, and then the AI reads only the first part. In an interview, only interviewers can ask for this.
+In an LLD practice round or interview, **Get AI feedback** reads your diagrams, joined arrows, code and notes and scores them with quotes from your work. The AI also gets the model answer of the question to compare with. Long work is cut, and then the AI reads only the first part. In an interview, only interviewers can ask for this.
 
 ## AI interviewer with voice
 
-Press **AI voice** in the bar of a room to talk with an AI interviewer. It speaks and listens. In rooms with code, it also gets your class diagram and code as text.
+Press **AI voice** in the bar of a room to talk with an AI interviewer. It speaks and listens. In rooms with code, it also gets your diagrams, joined arrows and code as text.
 
 - In an interview with a person, the AI is **off** until an interviewer turns it on. Then the room shows to everyone that it is on.
 - It uses the key of the interviewer. A candidate's key is never used.

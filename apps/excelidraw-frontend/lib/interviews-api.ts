@@ -1,6 +1,8 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
-import type { AiSettings } from "@repo/common/ai";
+import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
+import type { Board, BoardList } from "@repo/common/board";
+import type { DsaProgress, DsaProgressList, DsaSubmission, SaveDsaProgress } from "@repo/common/dsa";
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
 import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
 import type { RunCode, RunResult } from "@repo/common/run";
@@ -27,6 +29,8 @@ export interface Interview {
     endedAt: string | null;
     /** When a candidate can no longer change anything. null before the start. */
     workLocksAt: string | null;
+    /** The interview is over and this candidate cannot open the room any more. */
+    roomClosed?: boolean;
     aiEnabled: boolean;
     revealedHints: number;
     /** Seconds left while the timer is paused. */
@@ -39,6 +43,10 @@ export interface Interview {
     cancelledAt: string | null;
     /** Only for interviewers. */
     candidateEmail?: string | null;
+    /** When QuickDraw emailed the invitation to that address */
+    invitedAt?: string | null;
+    /** Whether this server can send email. Without it, nothing about email is shown. */
+    canEmail?: boolean;
     /** Who joined as the candidate, or null. Only in lists, for interviewers. */
     candidateName?: string | null;
     /** The average score someone gave themselves. Only in lists. */
@@ -89,7 +97,7 @@ export interface SavedQuestion { id: number; updatedAt: string; question: Questi
 export interface Clues { shown: string[]; total: number }
 
 export interface Note { authorId: string; authorName: string | null; body: string; updatedAt: string }
-export interface Invite { id: string; role: InviteRole; expiresAt: string; usedAt: string | null; createdAt: string }
+export interface Invite { id: string; role: InviteRole; expiresAt: string; usedAt: string | null; createdAt: string; emailed?: boolean }
 /** The only response that holds the token. The server keeps just a hash of it. */
 export interface NewInvite { id: string; role: InviteRole; expiresAt: string; token: string }
 
@@ -114,6 +122,9 @@ export interface Report {
     /** The code files, as a Yjs update in base64. null when the code was never opened. */
     code: string | null;
 }
+
+/** What became of the email to the candidate about a change. Left out when there was nobody to tell. */
+export type Told = "sent" | "failed" | "limit";
 
 /** One of the two ids. */
 export interface QuestionChoice { track: Track; problemId?: string; questionId?: number }
@@ -198,9 +209,14 @@ interface ClientOptions {
     getToken: GetToken;
     fetch?: typeof fetch;
     timeoutMs?: number;
+    /**
+     * Whether the server woke up. The host can hold a request for a minute while the server
+     * starts, so the time limit counts from the moment it is awake.
+     */
+    awake?: () => Promise<boolean>;
 }
 
-export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs = 20_000 }: ClientOptions) {
+export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs = 20_000, awake }: ClientOptions) {
     async function attempt(method: string, path: string, body: unknown, skipCache: boolean, signal: AbortSignal) {
         // Asked for every time, because Clerk tokens last about a minute.
         const token = await getToken(skipCache ? { skipCache } : undefined);
@@ -222,12 +238,20 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout> | undefined;
         let stop = () => {};
+        let done = false;
+        let starting = Boolean(awake);
         // Raced as well as aborted, because getToken has no way to be aborted.
         const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
+            const giveUp = () => {
                 reject(new InterviewApiError(0, NETWORK_MESSAGE));
                 controller.abort();
-            }, limitMs);
+            };
+            const startTimer = () => { timer = setTimeout(giveUp, limitMs); };
+            if (!awake) startTimer();
+            else void awake().then((isAwake) => {
+                starting = !isAwake;
+                if (!done) (isAwake ? startTimer : giveUp)();
+            });
             stop = () => {
                 reject(signal!.reason);
                 controller.abort();
@@ -239,9 +263,13 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             try {
                 return await attempt(method, path, body, false, controller.signal);
             } catch (e) {
+                if (controller.signal.aborted) throw e;
                 // A refused login never reached the route, so sending it again is safe.
-                if (!(e instanceof InterviewApiError && e.session) || controller.signal.aborted) throw e;
-                return attempt(method, path, body, true, controller.signal);
+                if (e instanceof InterviewApiError && e.session) return attempt(method, path, body, true, controller.signal);
+                // The host may refuse while the server starts. Only for reading, which can always be done twice.
+                const answered = e instanceof InterviewApiError && e.status < 500;
+                if (answered || method !== "GET" || !starting || !(await awake!())) throw e;
+                return attempt(method, path, body, false, controller.signal);
             }
         };
         try {
@@ -250,6 +278,7 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             if (signal?.aborted) throw signal.reason;
             throw e instanceof InterviewApiError ? e : new InterviewApiError(0, NETWORK_MESSAGE);
         } finally {
+            done = true;
             clearTimeout(timer);
             signal?.removeEventListener("abort", stop);
         }
@@ -268,11 +297,14 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         create: (input: NewInterview) => request<{ interview: LiveInterview }>("POST", "", input),
         /** Only before the start, like chooseQuestion. */
         saveSchedule: (roomId: number | string, input: Schedule & { roundMinutes: RoundMinutes }) =>
-            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/schedule`, input),
+            request<{ interview: LiveInterview; told?: Told }>("PUT", `${room(roomId)}/schedule`, input),
+        /** Emails a new link to the saved address. Resolves when it was accepted, which does not mean that it arrived. */
+        sendInvitation: (roomId: number | string, timeZone: string) =>
+            request<{ interview: LiveInterview }>("POST", `${room(roomId)}/invitation`, { timeZone }),
         chooseQuestion: (roomId: number | string, input: QuestionChoice) =>
             request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/question`, input),
         setCancelled: (roomId: number | string, cancelled: boolean) =>
-            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/cancelled`, { cancelled }),
+            request<{ interview: LiveInterview; told?: Told }>("PUT", `${room(roomId)}/cancelled`, { cancelled }),
         /** A new empty room with the same problem and rules. */
         again: (roomId: number | string) => request<{ interview: LiveInterview }>("POST", `${room(roomId)}/again`),
         removeMember: (roomId: number | string, userId: string) =>
@@ -315,6 +347,23 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         setAi: (roomId: number | string, enabled: boolean) =>
             request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
 
+        // The boards someone made themselves
+        boards: () => call<BoardList>("GET", "/rooms"),
+        renameBoard: (roomId: number, title: string) => call<{ board: Board }>("PATCH", `/rooms${room(roomId)}`, { title }),
+        /** With everything in it, for everyone. Its recordings are deleted one by one, so it can take a while. */
+        deleteBoard: (roomId: number) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}`, undefined, 60_000),
+
+        // Which DSA problems this person solved
+        dsaProgress: () => call<DsaProgressList>("GET", "/dsa/progress"),
+        /** Where the code of the practice page is kept. The first visit makes it. */
+        openPractice: (problemId: string) => call<{ roomId: number }>("POST", `/dsa/practice/${encodeURIComponent(problemId)}`),
+        saveDsaProgress: (problemId: string, body: SaveDsaProgress) =>
+            call<{ progress: DsaProgress }>("PUT", `/dsa/progress/${encodeURIComponent(problemId)}`, body),
+        dsaSubmissions: (problemId: string) =>
+            call<{ submissions: DsaSubmission[] }>("GET", `/dsa/submissions/${encodeURIComponent(problemId)}`),
+        dsaSubmission: (problemId: string, id: string) =>
+            call<{ submission: DsaSubmission & { code: string } }>("GET", `/dsa/submissions/${encodeURIComponent(problemId)}/${encodeURIComponent(id)}`),
+
         // Video calls work in every room, so these are not under /interviews.
         callInfo: (roomId: number | string) => call<CallInfo>("GET", `/rooms${room(roomId)}/call`),
         /** Opens the room's call if there is none. Pass callId to only renew the token of that call. */
@@ -340,8 +389,9 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
 
         /** Fails with the reason if the key or model does not work. */
         checkAiKey: (ai: AiSettings) => call<{ ok: true }>("POST", "/ai/check", { ai }, AI_CHAT_TIMEOUT_MS),
-        askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings) =>
-            call<{ content: string }>("POST", "/ai-chat", { messages, ai }, AI_CHAT_TIMEOUT_MS),
+        /** `board` is what is on the board, as text. */
+        askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings, board = "") =>
+            call<{ content: string }>("POST", "/ai-chat", { messages, ai, ...(board && { board: board.slice(0, MAX_BOARD_CHARS) }) }, AI_CHAT_TIMEOUT_MS),
 
         /** Java and C++ only. Aborting the signal rejects with an AbortError. */
         runCode: (body: RunCode, signal?: AbortSignal) => call<RunResult>("POST", "/code/run", body, RUN_TIMEOUT_MS, signal),

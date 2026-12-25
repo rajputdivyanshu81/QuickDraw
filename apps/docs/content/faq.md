@@ -25,7 +25,7 @@ A current version of Chrome or Edge is the best choice, above all for interviews
 
 ### I lost the link to my room
 
-QuickDraw has no list of ordinary rooms. Look in the history of your browser for an address with `/canvas/` in it. Interviews and practice rounds are under **My interviews**.
+If you made it, open [My boards](https://quick-draw-ai.vercel.app/boards). For a room of someone else, ask them, or look in the history of your browser for an address with `/canvas/` in it. Interviews are under **My interviews**.
 
 ### My drawing is gone
 
@@ -35,9 +35,21 @@ It is probably outside your view. Press <kbd>Shift</kbd> + <kbd>1</kbd> to show 
 
 Not an ordinary room. Everyone who is signed in and has its link can open it. An [interview](/docs/interviews) is private.
 
-### Can I delete a room or clear the board at once?
+### Can I delete a room?
+
+Yes, if you made it. Press **Delete** in [My boards](/docs/getting-started#find-a-room-again). It is gone for everyone, and this cannot be undone. Interviews cannot be deleted.
+
+### Can I clear the board at once?
 
 No. There is no button for it. Use the eraser to remove shapes.
+
+### My arrow follows a shape and I do not want that
+
+Hold <kbd>Alt</kbd> while you draw it. For an arrow that is there already, select it and drag its end with <kbd>Alt</kbd>. See [Arrows](/docs/board#arrows).
+
+### Can I hide the pointers of the others?
+
+Yes, with the button **Hide other people's pointers** above the board. See [Pointers](/docs/board#pointers-of-the-others).
 
 ### The exported picture is cut off
 
@@ -51,7 +63,11 @@ This is on purpose. Each person has their own theme and board color, and the col
 
 ### "Can't reach the drawing server. Still trying..."
 
-The server may be starting, or your network blocks the connection. Wait a minute and keep the tab open. If it goes on, reload the page or try another network. Some company networks block WebSocket connections.
+Your network may block the connection, or the server has a problem. Wait a minute and keep the tab open. If it goes on, reload the page or try another network. Some company networks block WebSocket connections.
+
+### "The server was asleep and is waking up. This can take a minute."
+
+The servers sleep when nobody uses QuickDraw, and wake up when someone opens the site. Wait on the page. It goes on by itself.
 
 ### "QuickDraw is starting up. Try again in a moment."
 
@@ -60,6 +76,14 @@ The database is not ready yet. Wait a few seconds and try again.
 ### "This room does not exist. Check the link and try again."
 
 Part of the link is missing, or the number is wrong. Ask for the link again.
+
+### "This board was deleted by its owner."
+
+Its owner deleted it in My boards. It cannot be brought back.
+
+### "This interview is finished, so you cannot open its room any more."
+
+The room closes for the candidate 15 minutes after the finish. Press **See what was shared with you** for feedback and recordings. An interviewer can [open the room again](/docs/interviews/run#finish).
 
 ### "This room is private. Ask the owner for an invite."
 
@@ -83,7 +107,7 @@ A recording has faces, voices and shared screens. Share your screen in the call 
 
 ### There is no Run button
 
-Code runs only on the **DSA** screen of an ordinary room. It does not run on the LLD screen or in interviews. See [Write and run code](/docs/code).
+Code runs only on the **DSA** screen of an ordinary room and on the practice page of a DSA problem. It does not run on the LLD screen or in interviews. See [Write and run code](/docs/code).
 
 ### Python takes long to start
 
@@ -92,6 +116,10 @@ The first run downloads Python, about 5 MB. Later runs in the same tab start fas
 ### My solution is right but was not accepted
 
 Open the test that failed and compare **Expected** with **Your answer**. Check the type of the result, the order of the items, and special cases such as an empty list.
+
+### My solved mark or streak is missing
+
+Only **Submit** counts, not **Run**. Marks and days are saved for your account, and not in interview rooms. Days are counted since this feature exists, so older solutions have no days.
 
 ## Help and ideas
 

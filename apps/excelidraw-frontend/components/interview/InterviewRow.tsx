@@ -12,6 +12,7 @@ import { CancelInterview } from "./CancelInterview";
 import { EditInterview } from "./EditInterview";
 import { ErrorNote } from "./ErrorNote";
 import { INVITE_HOURS, InviteLink, readyInvite, type ReadyInvite } from "./InviteLink";
+import { SendInvitation, canSend } from "./SendInvitation";
 
 const PHASES: Record<Phase, string> = {
     ahead: "", open: "Open now", running: "In progress", late: "Not started, its time is over", untimed: "Not started",
@@ -40,7 +41,7 @@ export const isWaiting = (now: number) => (interview: Interview) => !isForgotten
 
 function InterviewRow({ interview, now, upcoming }: { interview: Interview; now: number; upcoming: Upcoming }) {
     const api = useInterviewsApi();
-    const [open, setOpen] = useState<"edit" | "cancel" | null>(null);
+    const [open, setOpen] = useState<"edit" | "cancel" | "send" | null>(null);
     const [invite, setInvite] = useState<ReadyInvite | null>(null);
     const [inviting, setInviting] = useState(false);
     const [error, setError] = useState<unknown>(null);
@@ -77,7 +78,7 @@ function InterviewRow({ interview, now, upcoming }: { interview: Interview; now:
             </div>
             <Link href={`/interviews/${roomId}`} className="iv-booked-what"><strong>{title}</strong><small>{about}</small></Link>
             <div className="iv-booked-do">
-                {phase !== "cancelled" && (
+                {phase !== "cancelled" && !interview.roomClosed && (
                     <Link href={interviewRoomPath(roomId)} aria-label={isJoinable(phase) ? `Join ${title}` : `Open the room of ${title}`} className={`qd-btn qd-btn-small ${isJoinable(phase) ? "" : "qd-btn-quiet"}`}>
                         {isJoinable(phase) ? "Join" : "Open"}
                     </Link>
@@ -87,6 +88,7 @@ function InterviewRow({ interview, now, upcoming }: { interview: Interview; now:
                         {(close) => (
                             <div className="rm-menu">
                                 <button type="button" onClick={() => { close(); setOpen("edit"); }}>Edit</button>
+                                {canSend(interview) && <button type="button" onClick={() => { close(); setOpen("send"); }}>Send invitation by email</button>}
                                 <button type="button" onClick={() => { close(); void makeInvite(); }}>Copy invitation (new link)</button>
                                 <button type="button" onClick={() => { close(); setOpen("cancel"); }}>Cancel interview</button>
                             </div>
@@ -100,6 +102,12 @@ function InterviewRow({ interview, now, upcoming }: { interview: Interview; now:
                     onDone={(cancelledAt) => { setOpen(null); setInvite(null); return upcoming.setCancelledAt(interview, cancelledAt); }}
                     onKeep={() => setOpen(null)}
                 />
+            )}
+            {open === "send" && canSend(interview) && (
+                <div className="iv-booked-more" role="group" aria-label={`Email the invitation to ${title}`}>
+                    <SendInvitation interview={interview} onSent={upcoming.reload} />
+                    <button type="button" className="iv-link" onClick={() => setOpen(null)}>Close</button>
+                </div>
             )}
             {inviting && <p role="status" className="iv-booked-more iv-hint">Making a new link…</p>}
             {error !== null && <div className="iv-booked-more"><ErrorNote error={error} onRetry={makeInvite} returnTo="/interviews/schedule" /></div>}

@@ -44,14 +44,15 @@ export function casesOf(problemId: string): TestCase[] {
     return [...examplesOf(problemId).map(caseOf), ...DSA_TESTS[problemId].cases];
 }
 
-export function starterFile(problemId: string, language: RunLanguage): { name: string; text: string } {
+export function starterName(problemId: string, language: RunLanguage): string {
     const snake = problemId.replaceAll("-", "_");
     const pascal = `-${problemId}`.replace(/-(.)/g, (_, letter: string) => letter.toUpperCase());
     const base = { java: pascal, python: snake, cpp: snake, typescript: pascal[0].toLowerCase() + pascal.slice(1) }[language];
-    return {
-        name: `${base}.${CODE_LANGUAGE_INFO[language].extension}`,
-        text: WRITERS[language].starter(DSA_TESTS[problemId]),
-    };
+    return `${base}.${CODE_LANGUAGE_INFO[language].extension}`;
+}
+
+export function starterFile(problemId: string, language: RunLanguage): { name: string; text: string } {
+    return { name: starterName(problemId, language), text: WRITERS[language].starter(DSA_TESTS[problemId]) };
 }
 
 /** What a mark line says about its case, or null if it says nothing. */

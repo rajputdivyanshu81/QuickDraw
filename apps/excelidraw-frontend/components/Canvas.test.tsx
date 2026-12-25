@@ -267,6 +267,17 @@ it("the call stays in reach in call view, and the chat does not", async () => {
     expect($('[title="Toggle Room Chat"]')).toBeNull();
 });
 
+it("hides the assistant from a candidate, also when the AI interviewer is on", async () => {
+    const assistant = () => $('[aria-label="AI Assistant"]');
+    localStorage.setItem("qd-call-view", JSON.stringify({ on: false }));
+    await open("", interview({ role: "CANDIDATE", track: "HLD", aiEnabled: true }));
+    expect(assistant()).toBeNull();
+    await show(interview({ role: "OWNER", track: "HLD", aiEnabled: true }));
+    expect(assistant()).not.toBeNull();
+    await show(interview({ role: "OWNER", track: "HLD", mode: "solo" }));
+    expect(assistant()).not.toBeNull();
+});
+
 it("puts the brief of a company interview into the notes only after the start, when the question is final", async () => {
     const hld = { track: "HLD", problemId: "tinyurl" } as const;
     // The socket has said it started, but this tab may still have an older question
@@ -280,4 +291,23 @@ it("puts the brief of a company interview into the notes only after the start, w
     expect(mocks.notesProps.problemId).toBe("instagram");
     await show(interview({ ...hld, mode: "solo", startedAt: null }));
     expect(mocks.notesProps.problemId).toBe("tinyurl");
+});
+
+it("marks solved problems and saves Submit in an ordinary room, and does neither in an interview", async () => {
+    const sent: [string, string, unknown][] = [];
+    const row = { problemId: "two-sum", triedAt: "2026-01-01", solvedAt: "2026-01-01", language: "java", roomId: 1 };
+    vi.stubGlobal("fetch", async (url: string, { method, body }: RequestInit) => {
+        if (url.includes("/dsa/")) sent.push([method!, url.slice(url.indexOf("/dsa/")), body && JSON.parse(body as string)]);
+        return Response.json({ progress: method === "PUT" ? { ...row, problemId: "three-sum", solvedAt: null } : [row] });
+    });
+    const run = () => mocks.codeProps.run as { onSubmitted?: (id: string, result: unknown) => Promise<boolean> };
+    const label = (id: string) => $(`option[value="${id}"]`)!.textContent;
+
+    await open("?screen=dsa", interview({}));
+    expect([sent, run().onSubmitted, label("two-sum")]).toEqual([[], undefined, "Two Sum"]);
+    await show();
+    expect([label("two-sum"), label("three-sum")]).toEqual(["Two Sum ✓", "3Sum"]);
+    await act(async () => { expect(await run().onSubmitted!("three-sum", { solved: false, language: "java" })).toBe(true); });
+    expect(label("three-sum")).toBe("3Sum (tried)");
+    expect(sent).toEqual([["GET", "/dsa/progress", undefined], ["PUT", "/dsa/progress/three-sum", { room: "1", result: { solved: false, language: "java", day: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) } }]]);
 });

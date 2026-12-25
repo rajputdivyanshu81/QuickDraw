@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Columns2, FileText, Keyboard, Link2, PenTool } from "lucide-react";
+import { Check, Columns2, FileText, Keyboard, LayoutGrid, Link2, PenTool } from "lucide-react";
 import Link from "next/link";
 import { LogoMark } from "./landing/Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -24,7 +24,7 @@ async function copyRoomLink() {
 }
 
 /** Everything about the room rather than the drawing. `ai` and `talk` are the buttons that depend on the room. */
-export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed }: {
+export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed, boards }: {
     view: RoomView;
     onView: (view: RoomView) => void;
     /** What the panel beside the board is called. */
@@ -34,6 +34,8 @@ export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed }: 
     onHelp: () => void;
     /** Leave out the theme button where the room is always light. */
     themed: boolean;
+    /** A way back to their own boards. Not in an interview. */
+    boards: boolean;
 }) {
     const [copied, setCopied] = useState<boolean | null>(null);
     const share = async () => {
@@ -55,6 +57,7 @@ export function RoomRail({ view, onView, textLabel, ai, talk, onHelp, themed }: 
             ))}
             {ai}
             <div className="flex-1" />
+            {boards && <Link href="/boards" title="My boards" className="rm-rail-item"><LayoutGrid />Boards</Link>}
             {talk}
             <button type="button" title="Copy the link to this room" onClick={share} className="rm-rail-item">
                 {copied ? <Check /> : <Link2 />}<span role="status">{copied === null ? "Share" : copied ? "Copied" : "Failed"}</span>

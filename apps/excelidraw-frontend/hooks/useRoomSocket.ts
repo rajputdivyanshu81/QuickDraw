@@ -4,15 +4,20 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { WS_URL } from "@/config";
 import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
+import { ASLEEP_AFTER_MS, wakeBackends } from "@/lib/wake-backends";
 
 /** The live connection to a room. `error` is set when the server does not let this person in. */
 export function useRoomSocket(roomId: string) {
+    /** The interview is over. Then there is still a page with what was shared. */
+    const [finished, setFinished] = useState(false);
     const { getToken, isLoaded, isSignedIn } = useAuth();
     const [error, setError] = useState<string | null>(null);
     const [socket, setSocket] = useState<RoomSocket | null>(null);
     const [status, setStatus] = useState<RoomSocketStatus>("connecting");
     const [token, setToken] = useState<string | null>(null);
     const [everLive, setEverLive] = useState(false);
+    /** Why the first connection takes long. null: it does not, or the server did answer. */
+    const [server, setServer] = useState<"waking" | "unreachable" | null>(null);
 
     useEffect(() => {
         if (!isLoaded || !isSignedIn) return;
@@ -32,17 +37,34 @@ export function useRoomSocket(roomId: string) {
             const data = JSON.parse((event as MessageEvent).data);
             if (data.type !== "room_denied" && data.type !== "room_error") return;
             room.close();
+            setFinished(data.reason === "finished");
             setError(data.type === "room_error"
                 ? "Could not open this room. Reload to try again."
-                : data.reason === "missing"
-                    ? "This room does not exist. Check the link and try again."
-                    : "This room is private. Ask the owner for an invite.");
+                : data.reason === "finished"
+                    ? "This interview is finished, so you cannot open its room any more."
+                    : data.reason === "deleted"
+                    ? "This board was deleted by its owner."
+                    : data.reason === "missing"
+                        ? "This room does not exist. Check the link and try again."
+                        : "This room is private. Ask the owner for an invite.");
         });
         setSocket(room);
-        return () => room.close();
+
+        // Beside the connection, not before it, so nobody waits for this
+        const slow = setTimeout(() => { if (navigator.onLine) setServer("waking"); }, ASLEEP_AFTER_MS);
+        void wakeBackends().ws.then((awake) => {
+            clearTimeout(slow);
+            if (room.status === "closed") return;
+            setServer(awake ? null : "unreachable");
+            if (awake) room.retryNow();
+        });
+        return () => {
+            clearTimeout(slow);
+            room.close();
+        };
     }, [roomId, isLoaded, isSignedIn, getToken]);
 
-    return { error, socket, status, token, everLive };
+    return { error, finished, socket, status, token, everLive, server };
 }
 
 const SETTLE_MS = 2000;
@@ -52,7 +74,16 @@ const GIVE_UP_MS = 10_000;
  * Closes the room in every window of someone who was just removed. The pages outside
  * the room have no connection of their own, so this opens one for a moment.
  */
-export function closeRoomFor(roomId: string, userId: string, getToken: () => Promise<string | null>): Promise<boolean> {
+export function closeRoomFor(roomId: string, userId: string, getToken: GetToken): Promise<boolean> {
+    return tellRoom(roomId, { type: "member_removed", userId }, getToken);
+}
+
+/** Closes a board that was just deleted for everyone who still has it open. */
+export const closeDeletedRoom = (roomId: string, getToken: GetToken) => tellRoom(roomId, { type: "room_deleted" }, getToken);
+
+type GetToken = () => Promise<string | null>;
+
+function tellRoom(roomId: string, message: { type: string; userId?: string }, getToken: GetToken): Promise<boolean> {
     return new Promise((resolve) => {
         const room = new RoomSocket(roomId, async () => {
             const token = await getToken();
@@ -66,7 +97,7 @@ export function closeRoomFor(roomId: string, userId: string, getToken: () => Pro
         };
         const giveUp = setTimeout(() => finish(false), GIVE_UP_MS);
         room.addEventListener("open", () => {
-            room.send(JSON.stringify({ type: "member_removed", roomId, userId }));
+            room.send(JSON.stringify({ ...message, roomId }));
             setTimeout(() => finish(true), SETTLE_MS);
         });
     });

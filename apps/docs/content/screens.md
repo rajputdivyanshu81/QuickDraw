@@ -32,7 +32,7 @@ Choose **Our own problem** in the list and write the text in the notes, where ev
 
 On the LLD screen, the notes have the button **Add headings**. It adds a small outline to fill in. The code editor has the button [From diagram](/docs/board/diagrams#from-diagram-to-code), which turns your class boxes into empty classes.
 
-On the DSA screen, you can [run your code and check it](/docs/code) against tests.
+On the DSA screen, you can [run your code and check it](/docs/code) against tests. In the list of problems, a ✓ marks what you solved. To solve these problems alone, use the [practice page](/docs/practice#dsa-problems) of each one.
 
 ## Rooms made for an interview
 

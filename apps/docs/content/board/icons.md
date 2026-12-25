@@ -35,5 +35,6 @@ After you add an icon, the Select tool is on, so you can move it at once.
 
 If nothing is found, try a simpler word such as `cache`. You can add any similar icon and rename it.
 
-> [!NOTE]
-> An icon does not hold on to the arrows around it. When you move the icon, move its arrows too. [Class boxes](/docs/board/diagrams#connect-classes) do keep their connectors.
+## Connect icons
+
+Draw an [arrow](/docs/board#arrows) from one icon to another. It stays joined when you move them, and you can write on it.

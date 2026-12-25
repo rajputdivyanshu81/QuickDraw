@@ -9,7 +9,7 @@ const known = new Map<string, { at: number; emails: string[] }>();
 let clerk: ReturnType<typeof createClerkClient> | undefined;
 
 /**
- * In small letters. Our own copy of the address is not enough: a login token may not have
+ * In small letters, the main one first. Our own copy of the address is not enough: a login token may not have
  * one, and nothing says it was confirmed. null when Clerk did not answer.
  */
 export async function verifiedEmails(userId: string): Promise<string[] | null> {
@@ -22,7 +22,8 @@ export async function verifiedEmails(userId: string): Promise<string[] | null> {
             clerk.users.getUser(userId),
             new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('no answer')), TIMEOUT_MS); })
         ]);
-        const emails = user.emailAddresses
+        const emails = [...user.emailAddresses]
+            .sort((a, b) => Number(b.id === user.primaryEmailAddressId) - Number(a.id === user.primaryEmailAddressId))
             .filter(({ verification }) => verification?.status === 'verified')
             .map(({ emailAddress }) => emailAddress.toLowerCase());
         if (known.size >= MAX_USERS) known.clear();

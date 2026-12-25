@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FilePlus2, ListChecks, Play, Square, X } from "lucide-react";
+import { FilePlus2, ListChecks, Play, RotateCcw, Square, X } from "lucide-react";
 import { MAX_RUN_INPUT_CHARS, MAX_RUN_OUTPUT_CHARS, SERVER_RUN_LANGUAGES, type RunOutcome, type RunResult } from "@repo/common/run";
 import { inputsOf } from "@/config/dsa-cases";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
 import type { Value } from "@/config/dsa-tests";
+import type { SaveResult } from "@/hooks/useDsaProgress";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import type { CodeFile } from "@/lib/code-files";
 import { InterviewApiError } from "@/lib/interviews-api";
@@ -14,11 +15,24 @@ import type { CaseResult, TestReport } from "@/lib/run/types";
 
 type Kind = "run" | "test";
 
+export interface RunSettings {
+    problemId: string | null;
+    /** Saves what Submit said. Leave out where nothing is kept. */
+    onSubmitted?: SaveResult;
+    /** Alone with one problem: the test cases are in view, and there is one file for each language. */
+    isPractice?: boolean;
+}
+
+/** Every test passed. */
+const isAccepted = ({ run, cases }: TestReport) => run.outcome !== "compile_error" && cases.length > 0 && cases.every((c) => c.state === "passed");
+
 /** The last run. It keeps the name and the problem it was started with, because both can change meanwhile. */
 interface Shown {
     kind: Kind;
     name: string;
     problemId: string | null;
+    /** Submit gave a result, but it is not in the list of solved problems. */
+    unsaved?: boolean;
     state:
         | { type: "busy"; text: string }
         | { type: "result"; result: RunResult }
@@ -72,12 +86,12 @@ const reason = (e: unknown) => e instanceof InterviewApiError || (e instanceof E
     : "The code could not be started. Check your connection and try again.";
 
 /** Everything about running code, for one person. The input and the last result stay while they look at another screen. */
-export function useCodeRunner(file: CodeFile | null, on: { problemId: string | null } | undefined) {
+export function useCodeRunner(file: CodeFile | null, on: RunSettings | undefined) {
     const api = useInterviewsApi();
     const [input, setInput] = useState("");
     /** Test cases that this person changed, by problem. */
     const [changed, setChanged] = useState<Record<string, string>>({});
-    const [part, setPart] = useState<"input" | "result" | null>(null);
+    const [part, setPart] = useState<"input" | "result" | null>(on?.isPractice ? "input" : null);
     const [shown, setShown] = useState<Shown | null>(null);
     const runner = useRef<Runner | null>(null);
     /** Of the run in progress. An answer that comes for another one is too late. */
@@ -104,6 +118,7 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
         const toRun = { language: file.language, name: file.name, code: file.text.toString() };
         const own = new AbortController();
         const report = (state: Shown["state"]) => setShown({ kind, name: toRun.name, problemId, state });
+        const save = on?.onSubmitted;
         setPart("result");
         if (!toRun.code.trim()) return report({ type: "failed", message: "This file is empty. Write some code first." });
 
@@ -130,6 +145,14 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
         if (current.current !== own) return;
         current.current = null;
         report(end);
+        if (kind !== "test" || end.type !== "report" || !save) return;
+        // After the result is on screen, so a slow or failed save cannot touch it
+        const { cases: checked } = end.report;
+        const saved = await save(problemId!, {
+            solved: isAccepted(end.report), language: toRun.language,
+            submission: { code: toRun.code, passed: checked.filter((c) => c.state === "passed").length, total: checked.length }
+        });
+        if (!saved) setShown((now) => now && now.state === end ? { ...now, unsaved: true } : now);
     };
 
     // Without the buttons nobody could stop it
@@ -143,7 +166,7 @@ export function useCodeRunner(file: CodeFile | null, on: { problemId: string | n
         runner.current = null;
     }, []);
 
-    return { input, setInput, cases, setCases, isChanged: cases !== examples, part, setPart, shown, problemId, start, stop, busy: shown?.state.type === "busy" ? shown.kind : null };
+    return { isPractice: !!on?.isPractice, input, setInput, cases, setCases, isChanged: cases !== examples, part, setPart, shown, problemId, start, stop, busy: shown?.state.type === "busy" ? shown.kind : null };
 }
 
 type CodeRunner = ReturnType<typeof useCodeRunner>;
@@ -159,13 +182,13 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
     canAdd: boolean;
     onStarter: () => void;
 }) {
-    const { busy, shown, part, setPart, problemId, start, stop } = runner;
+    const { isPractice, busy, shown, part, setPart, problemId, start, stop } = runner;
     const testable = hasTests(problemId);
     const runnable = !!file && file.language !== "text";
 
     const notes = [
         file?.language === "text" && "Pseudocode cannot be run. Open a file in another language, or change the language of this one.",
-        runnable && fileCount > 1 && "Only the open file runs.",
+        runnable && fileCount > 1 && !isPractice && "Only the open file runs.",
         runnable && (SERVER_RUN_LANGUAGES as readonly string[]).includes(file.language)
             && "Java and C++ code is sent to an outside service, Compiler Explorer or Wandbox, to run it."
     ].filter(Boolean).join(" ");
@@ -196,8 +219,8 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
                 {button("run", "Run", `${testable ? "Try your code with the test cases below" : "Run the open file"} (Ctrl+Enter, or Cmd+Enter on a Mac)`, <Play aria-hidden="true" />, "rm-btn-main min-w-[84px]")}
                 {(testable || busy === "test") && button("test", "Submit", "Check your code with all tests of the problem", <ListChecks aria-hidden="true" />, "min-w-[100px]")}
                 {testable && (
-                    <button type="button" disabled={!canAdd} onClick={onStarter} title="Add a new file with the function to write for this problem" className="rm-btn">
-                        <FilePlus2 aria-hidden="true" /> Starter code
+                    <button type="button" disabled={!canAdd} onClick={onStarter} title={isPractice ? "Delete your code for this problem and begin with fresh code" : "Add a new file with the function to write for this problem"} className="rm-btn">
+                        {isPractice ? <><RotateCcw aria-hidden="true" /> Start again</> : <><FilePlus2 aria-hidden="true" /> Starter code</>}
                     </button>
                 )}
                 <button
@@ -267,14 +290,14 @@ export function RunPanel({ runner }: { runner: CodeRunner }) {
                 </div>
             ) : (
                 <div data-paper-text className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-sm">
-                    {shown ? <Result shown={shown} /> : <p className="text-muted">Nothing has run yet.</p>}
+                    {shown ? <Result shown={shown} isPractice={runner.isPractice} /> : <p className="text-muted">Nothing has run yet.</p>}
                 </div>
             )}
         </section>
     );
 }
 
-function Result({ shown }: { shown: Shown }) {
+function Result({ shown, isPractice }: { shown: Shown; isPractice: boolean }) {
     const { state, name } = shown;
     const ended = state.type === "result" || state.type === "report";
     return (
@@ -282,9 +305,10 @@ function Result({ shown }: { shown: Shown }) {
             <header>
                 <h3 className="text-[17px] font-bold">{summary(shown)}</h3>
                 <p className="text-[13px] text-muted">
-                    {shown.kind === "test" ? "All tests with" : "Run of"} <span className="font-mono [overflow-wrap:anywhere]">{name}</span>.{ended && " Only you see this result."}
+                    {shown.kind === "test" ? "All tests with" : "Run of"} <span className="font-mono [overflow-wrap:anywhere]">{name}</span>.{ended && !isPractice && " Only you see this result."}
                 </p>
             </header>
+            {shown.unsaved && <p role="status" className="text-marigold">This result could not be saved to your problems. Press Submit again to save it.</p>}
             {state.type === "failed" && <p className="text-warn">{state.message}</p>}
             {state.type === "result" && <RunOutput result={state.result} />}
             {state.type === "report" && <Report report={state.report} problemId={shown.problemId} />}

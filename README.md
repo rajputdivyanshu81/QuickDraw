@@ -14,10 +14,12 @@
 ## What you can do
 
 ### Draw together
-- Open a room, share the link and draw on the same board at the same time.
+- Open a room, share the link and draw on the same board at the same time. You see where the others point, with their names.
 - Pen, shapes, arrows, text, class boxes, sequence diagrams and a laser pointer, with zoom, undo and keyboard shortcuts.
+- Arrows stay joined to the shapes they connect when you move them, and you can write on them.
 - Search more than 450 icons for system designs: clients, servers, databases, queues, AWS, Azure, Google Cloud, Kubernetes and many more.
 - Shared notes and chat beside the board. Export the board as an image or PDF, or build PowerPoint slides from it.
+- Find, rename and delete the boards you made in **My boards**.
 - Light and dark theme, on a computer or a phone.
 
 ### Switch between Board, HLD, LLD and DSA
@@ -43,8 +45,8 @@ Choose a problem on the DSA screen and the function or class to fill in appears 
 ### Interview someone
 ![Interviews planned for the week](docs/images/interviews.png)
 
-- Start at once or book a date and time, then send an invite link.
-- The candidate sees the problem only after you press **Start interview**. Their work locks when you finish.
+- Start at once or book a date and time, then send an invite link. If the server has email set up, QuickDraw can email the invitation, and reminders one day and one hour before the start.
+- The candidate sees the problem only after you press **Start interview**. Their work locks when you finish, and 15 minutes later they cannot open the room any more.
 - Private notes, an interviewer guide for every built-in LLD problem, new requirements to reveal, a scorecard and a printable report. None of the private parts are sent to the candidate.
 - Use a built-in problem or write your own.
 - Talk in QuickDraw, or share your screen on Meet or Zoom.
@@ -55,10 +57,12 @@ Choose a problem on the DSA screen and the function or class to fill in appears 
 - Recordings hold faces, voices and shared screens, and are kept for 14 days. Download the ones you want to keep.
 
 ### Practise alone
-Pick a problem and set a timer. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer.
+- **DSA:** search the 150 problems, or filter them by topic, difficulty and what you solved. Each one has its own page with the problem, your code, the tests and a small drawing board.
+- Your code and your last 20 submissions for each problem are kept. You see your progress by topic and how many days in a row you practised, and you can set a timer of 20, 30 or 45 minutes.
+- **HLD and LLD:** pick a problem and a length. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer.
 
 ### Use AI, if you want it
-An assistant for the board, written feedback and a voice interviewer. They need your own Claude, OpenAI, Grok or Groq key, which you add in AI settings. The key is saved in your browser and not in our database.
+An assistant that can read the diagrams and joined arrows on the board, written feedback and a voice interviewer. Candidates in an interview do not have the assistant. They need your own Claude, OpenAI, Grok or Groq key, which you add in AI settings. The key is saved in your browser and not in our database.
 
 ## Run it on your computer
 
@@ -102,8 +106,13 @@ Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead
 | AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io) | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
 | AI voice interviewer | `DEEPGRAM_API_KEY` from [Deepgram](https://deepgram.com) | `apps/ai-interviewer-agent/.env` |
 | Running Java and C++ | `CODE_RUNNER_URL`. Leave it empty to use Compiler Explorer with Wandbox as the backup. `off` turns Java and C++ off | `apps/http-backend/.env` |
+| Emails to candidates | `BREVO_API_KEY` from [Brevo](https://www.brevo.com), and `EMAIL_FROM`, a sender address that you confirmed there | `apps/http-backend/.env` |
+| Reminders for interviews more than three days ahead | `REMINDER_SECRET`, a long random text | `apps/http-backend/.env`, and the same text as a secret on GitHub |
+| Reminders for interviews more than three days ahead | `BACKEND_URL`, the public address of your `http-backend` | A variable on GitHub |
 
 Everything else works without them.
+
+The two settings on GitHub are for the [daily job](.github/workflows/reminders.yml) that hands reminders to Brevo. For development there are two more in `apps/http-backend/.env`: `SITE_URL` is the site that links in emails open, instead of quick-draw-ai.vercel.app, and `BREVO_API_URL` is a test address in place of Brevo.
 
 The AI voice interviewer is an app of its own. Copy its settings, fill them in, and start it in a second terminal:
 
@@ -117,8 +126,8 @@ pnpm --filter ai-interviewer-agent dev
 ```text
 apps/
   excelidraw-frontend/    The site: Next.js 15, React 19, Tailwind CSS, Three.js on the landing page
-  http-backend/           REST API with Express: rooms, interviews, calls, recordings, AI
-  ws-backend/             WebSocket server: drawing, chat, shared code and notes, interview stages
+  http-backend/           REST API with Express: rooms, interviews, practice, calls, recordings, emails, AI
+  ws-backend/             WebSocket server: drawing, pointers, chat, shared code and notes, interview stages
   ai-interviewer-agent/   AI voice interviewer, on LiveKit
   docs/                   The documentation site
 packages/
@@ -134,7 +143,7 @@ pnpm check-types
 pnpm lint
 ```
 
-When you deploy, run the database migrations first, then the two backends, then the site. [render.yaml](render.yaml) describes the backends on Render.
+When you deploy, run the database migrations first, then the two backends, then the site. [render.yaml](render.yaml) describes the backends on Render. On its free plan they sleep when nobody uses them. Opening any page of the site wakes them, which can take a minute.
 
 If your database is from before the interview release, first follow [Deploy order](docs/decisions/009-lld-foundation.md#deploy-order). It has one extra step, and without it the migration fails.
 

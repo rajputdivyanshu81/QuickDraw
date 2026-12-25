@@ -24,6 +24,8 @@ type Times = Record<keyof typeof interviewTimes, Date | null>;
 const LOCK_GRACE_MS = 5_000;
 /** For interviews that nobody finishes. */
 const OPEN_FOR_MS = 24 * 60 * 60_000;
+/** After Finish a candidate can come back for this long, in case their connection dropped. The same as for the call. */
+const COME_BACK_MS = 15 * 60_000;
 
 /** When a candidate's board, code and notes lock. null before the start. */
 export function workLocksAt({ startedAt, stageEndsAt, endedAt }: Times): Date | null {
@@ -35,15 +37,18 @@ export function workLocksAt({ startedAt, stageEndsAt, endedAt }: Times): Date | 
 
 /**
  * `waiting`: not started, so the problem is still secret. `finished`: the work is locked.
+ * `closed`: they cannot open the room any more. Someone who is still inside may stay.
  * Interviewers, and people practising alone, are always `open`.
  */
-export type CandidatePhase = 'waiting' | 'open' | 'finished';
+export type CandidatePhase = 'waiting' | 'open' | 'finished' | 'closed';
 
 export function candidatePhase(role: RoomAccessRole, interview: Times | null | undefined): CandidatePhase {
     if (role !== 'CANDIDATE' || !interview) return 'open';
     const locksAt = workLocksAt(interview);
     if (!locksAt) return 'waiting';
-    return Date.now() >= locksAt.getTime() ? 'finished' : 'open';
+    if (Date.now() < locksAt.getTime()) return 'open';
+    const { endedAt } = interview;
+    return endedAt && Date.now() < endedAt.getTime() + COME_BACK_MS ? 'finished' : 'closed';
 }
 
 /** The same, for callers that have not loaded the interview. Asks the database only about candidates. */

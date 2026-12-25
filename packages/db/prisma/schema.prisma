@@ -23,6 +23,10 @@ model User {
   reviews             InterviewReview[]
   interviewNotes      InterviewNote[]
   interviewQuestions  InterviewQuestion[]
+  dsaProgress         DsaProgress[]
+  emailUse            EmailUse[]
+  dsaSubmissions      DsaSubmission[]
+  dsaDays             DsaDay[]
 }
 
 model Payment {
@@ -45,6 +49,10 @@ model Room {
   track      RoomTrack?
   problemId  String?
   visibility RoomVisibility @default(LINK)
+  /// The name its owner gave it. Empty for a board that nobody named.
+  title        String?
+  /// When its owner last opened it
+  lastOpenedAt DateTime?
   admin     User     @relation(fields: [adminId], references: [id])
   chats     Chat[]
   roomMessages RoomMessage[]
@@ -53,6 +61,9 @@ model Room {
   interview Interview?
   codeDocument CodeDocument?
   calls        RoomCall[]
+  dsaProgress  DsaProgress[]
+
+  @@index([adminId])
 }
 
 enum RoomTrack {
@@ -106,6 +117,8 @@ model RoomInvite {
   usedAt      DateTime?
   createdById String
   createdAt   DateTime  @default(now())
+  /// We emailed this link to the candidate. It stops when that address changes, and a copied one does not.
+  emailed     Boolean   @default(false)
   room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
   createdBy   User      @relation(fields: [createdById], references: [id])
 
@@ -137,12 +150,30 @@ model Interview {
   candidateAddedAt DateTime?
   candidateNotes String?
   cancelledAt    DateTime?
+  /// When our invitation was emailed to candidateEmail. Empty again when that address changes.
+  invitedAt      DateTime?
+  /// For the dates in our emails: where the person who sent the invitation is.
+  timeZone       String?
+  /// The reminders that Brevo is keeping for us
+  reminderBatch  String?
+  /// Batches that Brevo still has to forget, because the plan changed
+  oldReminders   String[]        @default([])
   createdAt     DateTime        @default(now())
   room          Room            @relation(fields: [roomId], references: [id], onDelete: Cascade)
   notes         InterviewNote[]
   reviews       InterviewReview[]
 
   @@index([candidateEmail])
+}
+
+/// How many emails to candidates someone sent on one day (UTC). Older rows are deleted.
+model EmailUse {
+  userId String
+  day    DateTime @db.Date
+  count  Int
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
 }
 
 /// A question someone wrote for their own interviews. Private to them, and may be an unfinished draft.
@@ -184,6 +215,53 @@ model InterviewReview {
   user        User?        @relation(fields: [authorId], references: [id])
 
   @@index([interviewId])
+}
+
+/// What one person did with one of the built-in DSA problems. The browser reports it, so it proves nothing.
+model DsaProgress {
+  userId    String
+  problemId String
+  /// The last Submit. Empty when the problem was only opened.
+  triedAt   DateTime?
+  /// The first Submit that passed all tests
+  solvedAt  DateTime?
+  /// Of the last Submit
+  language  String?
+  /// The private room with their code for this problem. Deleting the board keeps the row.
+  roomId    Int?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room      Room?     @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@id([userId, problemId])
+  @@index([roomId])
+}
+
+/// The code of one Submit. Only the newest ones are kept, see dsa.ts in http-backend.
+model DsaSubmission {
+  /// Made by the browser, so that sending the same Submit twice saves it once
+  id        String
+  userId    String
+  problemId String
+  language  String
+  code      String
+  passed    Int
+  /// 0 when the code did not compile
+  total     Int
+  accepted  Boolean
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, id])
+  @@index([userId, problemId, createdAt])
+}
+
+/// A day on which someone pressed Submit, by their own clock. Submissions are deleted after a while, these are not.
+model DsaDay {
+  userId String
+  day    DateTime @db.Date
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, day])
 }
 
 /// Yjs state for all code files in a room.

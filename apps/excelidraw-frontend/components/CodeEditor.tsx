@@ -19,12 +19,40 @@ import { Check, Copy, Download, Pencil, Shapes, Trash2 } from "lucide-react";
 import {
     CODE_LANGUAGES, CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
 } from "@repo/common/code";
-import { addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
+import { DSA_PROBLEM_IDS } from "@repo/common/dsa";
+import { REPLACED, addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, replaceCode, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
 import type { RunLanguage } from "@/lib/run/types";
-import { RunBar, RunPanel, useCodeRunner } from "./CodeRunner";
+import { RunBar, RunPanel, useCodeRunner, type RunSettings } from "./CodeRunner";
 
 const RUN_LANGUAGES = CODE_LANGUAGES.filter((l): l is RunLanguage => l !== "text");
+
+const PRACTICE_LANGUAGE_KEY = "quickdraw:practice-language";
+/** The last language chosen in practice. Storage can be blocked, and then it is the first one every time. */
+function readPracticeLanguage(): RunLanguage {
+    try {
+        const saved = localStorage.getItem(PRACTICE_LANGUAGE_KEY);
+        return RUN_LANGUAGES.find((l) => l === saved) ?? DEFAULT_CODE_LANGUAGE as RunLanguage;
+    } catch {
+        return DEFAULT_CODE_LANGUAGE as RunLanguage;
+    }
+}
+const savePracticeLanguage = (language: CodeLanguage) => { try { localStorage.setItem(PRACTICE_LANGUAGE_KEY, language); } catch { /* see above */ } };
+
+/** The file that holds the code for a problem, in the first of these languages that has one. */
+function practiceFile(all: CodeFile[], problemId: string, languages: RunLanguage[], { starterFile, starterName }: Pick<typeof import("@/lib/run/runner"), "starterFile" | "starterName">) {
+    // Code from an older board can have any name, and can belong to other problems as well
+    const others = new Set(DSA_PROBLEM_IDS.filter((id) => id !== problemId).flatMap((id) => RUN_LANGUAGES.map((l) => starterName(id, l))));
+    const firstOf = (fits: (file: CodeFile, language: RunLanguage) => boolean) =>
+        languages.map((l) => all.find((f) => f.language === l && fits(f, l))).find(Boolean);
+    const isOwn = (f: CodeFile, l: RunLanguage) => f.name === starterName(problemId, l);
+    // Two windows that opened a new problem at once each added a file. The one that somebody wrote in is meant.
+    return languages.map((l) => all.find((f) => f.language === l && isOwn(f, l) && f.text.toString() !== starterFile(problemId, l).text)
+        ?? all.find((f) => f.language === l && isOwn(f, l))).find(Boolean) ?? firstOf((f) => !others.has(f.name) && !isPlainStarter(f));
+}
+
+/** Puts an earlier answer into the editor. Gives back what went wrong, or null. */
+export type PutAnswer = (answer: { language: RunLanguage; code: string }) => Promise<string | null>;
 
 /** Wait this long after a keystroke before telling the parent about it. */
 const REPORT_DELAY_MS = 300;
@@ -48,7 +76,9 @@ interface CodeEditorProps {
     /** Class outlines for the diagram on the board, or "" when it has no classes. Leave out to hide the button. */
     outline?: (language: CodeLanguage) => string;
     /** Lets people run the open file and test it against this problem. Leave out to hide the buttons. */
-    run?: { problemId: string | null };
+    run?: RunSettings;
+    /** For practice. Called with a way to put an earlier answer in, or with null while nobody can edit. */
+    onCanPut?: (put: PutAnswer | null) => void;
     /** Called with the open file when it changes, or with null when there is none. */
     onFileChange?: (file: CurrentCodeFile | null) => void;
     /** Called with every file as one text when any of them changes, by anyone. */
@@ -103,7 +133,7 @@ const STATUS_TEXT: Record<CodeSyncStatus, string> = {
 };
 
 /** Shared code files for a room. */
-export function CodeEditor({ roomId, socket, userName, readOnly = false, textSize, outline, run, onFileChange, onCodeChange }: CodeEditorProps) {
+export function CodeEditor({ roomId, socket, userName, readOnly = false, textSize, outline, run, onCanPut, onFileChange, onCodeChange }: CodeEditorProps) {
     const [sync, setSync] = useState<CodeSync | null>(null);
     const [status, setStatus] = useState<CodeSyncStatus>("connecting");
     const [files, setFiles] = useState<CodeFile[]>([]);
@@ -113,6 +143,8 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
     /** Raised to throw away this tab's copy and fetch the server's. */
     const [generation, setGeneration] = useState(0);
 
+    // Only where the room belongs to one person, so nobody finds old edits of theirs in shared code
+    const keepsUnsent = !!run?.isPractice;
     const userNameRef = useRef(userName);
     useEffect(() => {
         userNameRef.current = userName;
@@ -123,7 +155,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         let mounted = true;
         const next = new CodeSync(roomId, userNameRef.current, () => {
             if (mounted) setStatus(next.status);
-        });
+        }, keepsUnsent);
         const root = next.doc.getMap("files");
         const refresh = () => setFiles(listFiles(next.doc));
         const onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
@@ -131,19 +163,19 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
             if (events.some(event => !(event.target instanceof Y.Text))) refresh();
         };
         root.observeDeep(onChange);
-        const flush = () => next.flush();
-        window.addEventListener("pagehide", flush);
+        const leave = () => next.leave();
+        window.addEventListener("pagehide", leave);
         setStatus(next.status);
         refresh();
         setSync(next);
         return () => {
             mounted = false;
-            window.removeEventListener("pagehide", flush);
+            window.removeEventListener("pagehide", leave);
             root.unobserveDeep(onChange);
             next.destroy();
             setSync(null);
         };
-    }, [roomId, generation]);
+    }, [roomId, generation, keepsUnsent]);
 
     useEffect(() => {
         if (!sync || !socket) return;
@@ -151,7 +183,10 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         return () => sync.detach();
     }, [sync, socket]);
 
-    const active = files.find(file => file.id === activeId) ?? files[0] ?? null;
+    const opened = files.find(file => file.id === activeId) ?? files[0] ?? null;
+    // In practice the plain file that a new document begins with goes away at once, so it is not shown.
+    // A file that was opened stays, whatever is in it.
+    const active = run?.isPractice && opened && opened.id !== activeId && isPlainStarter(opened) ? null : opened;
     const tabsRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
         tabsRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -208,11 +243,14 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         };
     }, [sync, loaded]);
 
+    const isPractice = !!run?.isPractice;
+    const tooLong = isPractice ? "Your code for this problem is too long. Make it shorter to add more." : "This room has reached its code size limit.";
+    const tooManyFiles = isPractice ? "There are too many files for this problem. Press Start again for a fresh one." : `A room can have ${MAX_CODE_FILES} files.`;
     const addNewFile = (newLanguage: CodeLanguage) => {
         if (!sync) return;
-        if (files.length >= MAX_CODE_FILES) return setNotice(`A room can have ${MAX_CODE_FILES} files.`);
+        if (files.length >= MAX_CODE_FILES) return setNotice(tooManyFiles);
         if (totalChars(sync.doc) + CODE_LANGUAGE_INFO[newLanguage].starter.length > MAX_CODE_CHARS) {
-            return setNotice("This room has reached its code size limit.");
+            return setNotice(tooLong);
         }
         setActiveId(addFile(sync.doc, newLanguage));
     };
@@ -236,14 +274,18 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         const problemId = run?.problemId;
         if (!sync || !problemId || addingStarter.current) return;
         addingStarter.current = true;
-        const language = newLanguage ?? (active && active.language !== "text" ? active.language : "java");
+        const language = newLanguage ?? (isPractice ? readPracticeLanguage() : active && active.language !== "text" ? active.language : "java");
         try {
-            const { starterFile } = await import("@/lib/run/runner");
+            const starters = await import("@/lib/run/runner");
+            const { starterFile } = starters;
             const file = starterFile(problemId, language);
             if (!isAsked) {
                 const all = listFiles(sync.doc);
                 const own = all.find((f) => f.id === ownStarter.current?.id);
-                if (!newLanguage) {
+                if (isPractice) {
+                    const written = practiceFile(all, problemId, newLanguage ? [newLanguage] : [language, ...RUN_LANGUAGES], starters);
+                    if (written) return setActiveId(written.id);
+                } else if (!newLanguage) {
                     const names = RUN_LANGUAGES.map((l) => starterFile(problemId, l).name);
                     const existing = all.find((f) => names.includes(f.name));
                     if (existing) return setActiveId(existing.id);
@@ -253,8 +295,8 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                 all.filter(isPlainStarter).forEach((f) => deleteFile(sync.doc, f.id));
             }
             // Others may have added files while this was loading
-            if (listFiles(sync.doc).length >= MAX_CODE_FILES) return setNotice(`A room can have ${MAX_CODE_FILES} files.`);
-            if (totalChars(sync.doc) + file.text.length > MAX_CODE_CHARS) return setNotice("This room has reached its code size limit.");
+            if (listFiles(sync.doc).length >= MAX_CODE_FILES) return setNotice(tooManyFiles);
+            if (totalChars(sync.doc) + file.text.length > MAX_CODE_CHARS) return setNotice(tooLong);
             const id = addFile(sync.doc, language, file);
             ownStarter.current = { id, text: file.text };
             setActiveId(id);
@@ -277,8 +319,53 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         if (problemId && editable) void addStarterRef.current(false);
     }, [problemId, editable]);
 
+    const putAnswer: PutAnswer = async ({ language, code }) => {
+        const notNow = "Your code could not be opened. Try again in a moment.";
+        if (!sync || !problemId || !editable || addingStarter.current) return notNow;
+        addingStarter.current = true;
+        try {
+            const starters = await import("@/lib/run/runner");
+            // Only the code in its own language makes room for it
+            const old = practiceFile(listFiles(sync.doc), problemId, [language], starters);
+            if (totalChars(sync.doc) - (old?.text.length ?? 0) + code.length > MAX_CODE_CHARS) return tooLong;
+            if (!old && listFiles(sync.doc).length >= MAX_CODE_FILES) return tooManyFiles;
+            const id = old?.id ?? addFile(sync.doc, language, starters.starterFile(problemId, language));
+            const undo = undoManagerFor(listFiles(sync.doc).find((f) => f.id === id)!.text);
+            // One step of its own, not joined with what was typed just before or after
+            undo.stopCapturing();
+            replaceCode(sync.doc, id, code);
+            undo.stopCapturing();
+            savePracticeLanguage(language);
+            setActiveId(id);
+            return null;
+        } catch {
+            return notNow;
+        } finally {
+            addingStarter.current = false;
+        }
+    };
+    const putAnswerRef = useRef(putAnswer);
+    putAnswerRef.current = putAnswer;
+    useEffect(() => {
+        if (!editable || !onCanPut) return;
+        onCanPut((answer) => putAnswerRef.current(answer));
+        return () => onCanPut(null);
+    }, [editable, onCanPut]);
+
+    const startAgain = () => {
+        if (!sync || addingStarter.current || !window.confirm("Start again with fresh code? What you wrote for this problem is deleted, in every language. Your drawing and your solved mark stay.")) return;
+        listFiles(sync.doc).forEach((f) => deleteFile(sync.doc, f.id));
+        void addStarter(false, RUN_LANGUAGES.find((l) => l === active?.language));
+    };
+
     const changeLanguage = (next: CodeLanguage) => {
         if (!sync || !active) return;
+        if (isPractice && next !== "text") {
+            // Each language keeps its own answer
+            savePracticeLanguage(next);
+            void addStarter(false, next);
+            return;
+        }
         const isUntouched = problemId && active.id === ownStarter.current?.id && active.text.toString() === ownStarter.current.text;
         if (isUntouched && next !== "text") void addStarter(false, next);
         else setLanguage(sync.doc, active.id, next);
@@ -287,7 +374,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
     const [copied, setCopied] = useState(false);
     const copyAll = async () => {
         if (!sync) return;
-        const text = files.length === 1 ? files[0]!.text.toString() : files.map(f => `// File: ${f.name}\n${f.text.toString().trimEnd()}`).join("\n\n");
+        const text = isPractice && active ? active.text.toString() : files.length === 1 ? files[0]!.text.toString() : files.map(f => `// File: ${f.name}\n${f.text.toString().trimEnd()}`).join("\n\n");
         try {
             await navigator.clipboard.writeText(text);
             setCopied(true);
@@ -315,12 +402,27 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         if (window.confirm("Discard your changes that were not saved and load the saved code?")) setGeneration(g => g + 1);
     };
 
+    const copyLabel = isPractice ? "Copy the code" : "Copy all code";
+    /** From an older board. Files that the language menu cannot reach. */
+    const hasExtraFiles = new Set(files.map((f) => f.language)).size < files.length;
+    const languageMenu = active && (
+        <select
+            aria-label="Language"
+            value={active.language}
+            disabled={!editable}
+            onChange={e => changeLanguage(e.target.value as CodeLanguage)}
+            className="rm-field ml-1 h-9 !py-0"
+        >
+            {(isPractice && active.language !== "text" ? RUN_LANGUAGES : CODE_LANGUAGES).map(l => <option key={l} value={l}>{CODE_LANGUAGE_INFO[l].label}</option>)}
+        </select>
+    );
+
     return (
         // With the results open on a phone, the parts keep a usable height and this scrolls
         <section aria-label="Code editor" className={`flex h-full min-h-0 w-full flex-col ${run ? "overflow-y-auto" : ""}`}>
             <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-rule px-2 py-1.5">
                 {/* The wide minimum moves the buttons to a second row before file names get cut off */}
-                <div ref={tabsRef} className="no-scrollbar flex min-w-[min(12rem,100%)] flex-auto basis-48 items-center overflow-x-auto">
+                {(!isPractice || hasExtraFiles) && <div ref={tabsRef} className="no-scrollbar flex min-w-[min(12rem,100%)] flex-auto basis-48 items-center overflow-x-auto">
                     {files.map(file => file.id === active?.id && renaming ? (
                         <input
                             key={file.id}
@@ -345,14 +447,14 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                             type="button"
                             aria-pressed={file.id === active?.id}
                             onClick={() => setActiveId(file.id)}
-                            onDoubleClick={() => { if (editable) setRenaming(true); }}
+                            onDoubleClick={() => { if (editable && !isPractice) setRenaming(true); }}
                             className="rm-tab font-mono !text-[13px] !font-medium"
                         >
                             {file.name}
                         </button>
                     ))}
-                </div>
-                <select
+                </div>}
+                {isPractice ? active && languageMenu : <select
                     aria-label="New file"
                     value=""
                     disabled={!editable}
@@ -361,7 +463,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                 >
                     <option value="" disabled>+ New file</option>
                     {CODE_LANGUAGES.map(l => <option key={l} value={l}>{CODE_LANGUAGE_INFO[l].label}</option>)}
-                </select>
+                </select>}
 
                 {outline && (
                     <button type="button" disabled={!editable} onClick={addOutline} title="Write the classes on the board as code outlines, in a new file" className="rm-btn">
@@ -372,46 +474,40 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                 <div className="ml-auto flex shrink-0 items-center">
                     {active && (
                         <>
-                            <button type="button" aria-label="Copy all code" title={copied ? "Copied" : "Copy all code"} onClick={copyAll} className="rm-icon">
+                            <button type="button" aria-label={copyLabel} title={copied ? "Copied" : copyLabel} onClick={copyAll} className="rm-icon">
                                 {copied ? <Check /> : <Copy />}
                             </button>
                             <button type="button" aria-label="Download this file" title="Download this file" onClick={download} className="rm-icon">
                                 <Download />
                             </button>
-                            <button type="button" aria-label="Rename file" title="Rename file" disabled={!editable} onClick={() => setRenaming(true)} className="rm-icon">
+                            {!isPractice && <><button type="button" aria-label="Rename file" title="Rename file" disabled={!editable} onClick={() => setRenaming(true)} className="rm-icon">
                                 <Pencil />
                             </button>
                             <button type="button" aria-label="Delete file" title="Delete file" disabled={!editable} onClick={removeActive} className="rm-icon">
                                 <Trash2 />
                             </button>
-                            <select
-                                aria-label="Language"
-                                value={active.language}
-                                disabled={!editable}
-                                onChange={e => changeLanguage(e.target.value as CodeLanguage)}
-                                className="rm-field ml-1 h-9 !py-0"
-                            >
-                                {CODE_LANGUAGES.map(l => <option key={l} value={l}>{CODE_LANGUAGE_INFO[l].label}</option>)}
-                            </select>
+                            {languageMenu}</>}
                         </>
                     )}
                     <span role="status" className={`px-2 text-[13px] ${status === "live" ? "text-muted" : "text-marigold"}`}>
-                        {STATUS_TEXT[status]}
+                        {isPractice && status === "live" ? "Saves by itself" : STATUS_TEXT[status]}
                     </span>
                 </div>
             </div>
 
-            {run && <RunBar runner={runner} file={active} fileCount={files.length} onStarter={() => void addStarter()} canAdd={editable} />}
+            {run && <RunBar runner={runner} file={active} fileCount={files.length} onStarter={() => (isPractice ? startAgain() : void addStarter())} canAdd={editable} />}
 
             {loaded && status === "offline" && (
                 <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">
-                    You are offline. New edits are only in this tab until the connection is back.
+                    {keepsUnsent
+                        ? "You are offline. New edits are kept in this browser until the connection is back."
+                        : "You are offline. New edits are only in this tab until the connection is back."}
                 </p>
             )}
             {stopped && (
                 <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 bg-raised px-3 py-2 text-sm text-warn">
                     <span>
-                        {status === "too_large" ? "This room's code is too large to save." : "Your last change could not be saved."}
+                        {status === "too_large" ? (isPractice ? "Your code is too long to save." : "This room's code is too large to save.") : "Your last change could not be saved."}
                         {" "}Copy anything you need, then load the saved code.
                     </span>
                     <button type="button" onClick={discardAndReload} className="rm-link">Load saved code</button>
@@ -428,11 +524,11 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
                         readOnly={stopped || readOnly}
                         textSize={textSize}
                         onRun={run && (() => runner.start("run"))}
-                        onLimit={() => setNotice("This room has reached its code size limit.")}
+                        onLimit={() => setNotice(tooLong)}
                     />
                 ) : (
                     <p className="p-4 text-muted">
-                        {loaded ? "No files yet. Use New file to add one." : "Loading code..."}
+                        {loaded && !isPractice ? "No files yet. Use New file to add one." : "Loading code..."}
                     </p>
                 )}
             </div>
@@ -446,8 +542,8 @@ const undoManagers = new WeakMap<Y.Text, Y.UndoManager>();
 function undoManagerFor(text: Y.Text): Y.UndoManager {
     let manager = undoManagers.get(text);
     if (!manager) {
-        // The editor adds itself as the only tracked origin: you undo your own typing, not other people's
-        manager = new Y.UndoManager(text, { trackedOrigins: new Set() });
+        // The editor adds itself too: you undo what you typed or replaced, not what other people did
+        manager = new Y.UndoManager(text, { trackedOrigins: new Set([REPLACED]) });
         undoManagers.set(text, manager);
     }
     return manager;

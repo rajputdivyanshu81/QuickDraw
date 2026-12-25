@@ -17,6 +17,7 @@ The LLD workspace assumed that both people were inside QuickDraw. In a real roun
 **Fair start and finish**
 - The server leaves the problem, its title, notes and code out of everything it sends a candidate until Start. This includes the shared notes and the voice token.
 - Finish makes the candidate's board, code and notes read-only on both backends. Without Finish, that happens 24 hours after Start. Choosing a stage opens them again.
+- 15 minutes after Finish the candidate cannot open the room any more. The wait lets them back in if their connection dropped, the same as for the video call. Without Finish the room closes 24 hours after Start. Someone still inside may stay. If their connection to the board drops after that time, the board closes, but a video call they are in goes on. The interview's page, with shared feedback and recordings, stays open to them.
 - In practice, the model answer is refused until Finish.
 
 **Screen sharing**

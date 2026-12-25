@@ -10,7 +10,9 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Zoom | 10% to 1000% |
 | Changes kept in the tab while you are offline | 2,000 |
 | Chat message | 10,000 characters |
-| Name of an icon | 60 characters |
+| Name of an icon, or text on an arrow | 60 characters |
+| Name of a board | 80 characters |
+| Boards in the list My boards | 500 |
 | Sequence diagram | 4,000 characters, 60 steps, 12 names |
 | Class box | 100 fields and 100 methods |
 | PowerPoint files | 10 in a minute for each person |
@@ -26,6 +28,14 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Output that is shown | 50,000 characters |
 | Python and TypeScript | 10 seconds for one run |
 | Java and C++ | About 20 seconds for one run, 15 runs in a minute, 2 at the same time |
+
+## DSA practice
+
+| What | Limit |
+| --- | --- |
+| Answers that are kept | The newest 20 for each problem and the last accepted one, 1,000 in all |
+| Length of an answer that is kept | 20,000 characters |
+| Timer | 20, 30 or 45 minutes |
 
 ## Calls and recordings
 
@@ -46,12 +56,16 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Private notes | 50,000 characters for each interviewer |
 | Own questions | 200 |
 | Candidate joins the call | From 15 minutes before the start |
+| Candidate comes back into the room | Until 15 minutes after the finish. Without a finish, until 24 hours after the start. |
+| Emails from QuickDraw | 20 in a day for each person. Reminders do not count. |
+| Send the same invitation again | After 10 minutes |
 
 ## AI
 
 | What | Limit |
 | --- | --- |
 | Questions to the assistant | 20 in a minute |
+| What the assistant reads from the board | 12,000 characters |
 | AI feedback on a design | 5 in 10 minutes |
 | What the feedback reads | 12,000 characters of the diagram, 30,000 of the code, 6,000 of the notes |
 

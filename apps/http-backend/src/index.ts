@@ -12,6 +12,9 @@ import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
 import { createCallsRouter } from './calls.js';
+import { createDsaRouter } from './dsa.js';
+import { createRemindersRouter } from './reminders.js';
+import { createRoomsRouter } from './rooms.js';
 import { createQuestionsRouter } from './questions.js';
 import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
@@ -25,10 +28,16 @@ app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cors());
 
+// Open to everyone: the site and the daytime bot call it to wake the server. No database, no details.
+app.get("/health", (_req: Request, res: Response) => {
+    res.json({ status: "ok" });
+});
+
 console.log("HTTP Backend starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
 console.log("DATABASE_URL present:", !!process.env.DATABASE_URL);
 
+const ROOM_CLOSED = "This interview is finished, so its room is closed";
 const CHAT_PAGE_SIZE = 1000;
 const MAX_ROW_ID = 2_147_483_647; // ids are 32-bit integers
 
@@ -77,6 +86,10 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
         // A room opened by name may not exist until its WebSocket join creates it.
         if (access.status === "missing") {
             res.json({ messages: [] });
+            return;
+        }
+        if (await loadCandidatePhase(prismaClient, access.role, access.roomId) === "closed") {
+            res.status(403).json({ message: ROOM_CLOSED });
             return;
         }
 
@@ -139,8 +152,13 @@ app.get("/document/:roomId", middleware, async (req: Request, res: Response) => 
         }
 
         // System design notes start with the problem, which is secret until the interview starts
-        if (await loadCandidatePhase(prismaClient, access.role, access.roomId) === "waiting") {
+        const phase = await loadCandidatePhase(prismaClient, access.role, access.roomId);
+        if (phase === "waiting") {
             res.json({ document: "" });
+            return;
+        }
+        if (phase === "closed") {
+            res.status(403).json({ message: ROOM_CLOSED });
             return;
         }
 
@@ -199,6 +217,9 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 app.use("/questions", createQuestionsRouter());
 app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
+app.use("/rooms", createRoomsRouter());
+app.use("/reminders", createRemindersRouter());
+app.use("/dsa", createDsaRouter());
 app.use(createCallsRouter());
 app.use(createAiRouter());
 app.use(createRunCodeRouter());

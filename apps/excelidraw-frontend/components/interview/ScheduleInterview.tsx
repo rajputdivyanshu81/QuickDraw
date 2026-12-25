@@ -14,6 +14,7 @@ import { INVITE_HOURS, InviteLink, readyInvite, type ReadyInvite } from "./Invit
 import { InviteManager } from "./InviteManager";
 import { QuestionPicker, ownQuestion, useQuestionPicker } from "./QuestionPicker";
 import { EMPTY_FORM, ScheduleFields } from "./ScheduleFields";
+import { SendInvitation, canSend } from "./SendInvitation";
 
 export function ScheduleInterview() {
     const now = useNow();
@@ -33,7 +34,7 @@ export function ScheduleInterview() {
         <>
             <h1>Schedule an interview</h1>
             <div className="iv-columns iv-columns-even">
-                {booked ? <Booked interview={latest ?? booked} onAnother={() => setBooked(null)} /> : <BookForm onBooked={onBooked} />}
+                {booked ? <Booked interview={latest ?? booked} onSent={reload} onAnother={() => setBooked(null)} /> : <BookForm onBooked={onBooked} />}
                 <section aria-labelledby="iv-booked-title">
                     <h2 id="iv-booked-title">Booked</h2>
                     {upcoming.error !== null && <ErrorNote error={upcoming.error} onRetry={upcoming.reload} returnTo="/interviews/schedule" />}
@@ -96,7 +97,7 @@ function BookForm({ onBooked }: { onBooked: (interview: LiveInterview) => void }
 }
 
 /** The interview exists from here on. If its link fails, only the link is asked for again. */
-function Booked({ interview, onAnother }: { interview: Interview; onAnother: () => void }) {
+function Booked({ interview, onSent, onAnother }: { interview: Interview; onSent: () => unknown; onAnother: () => void }) {
     const api = useInterviewsApi();
     const { roomId, startsAt } = interview;
     const [invite, setInvite] = useState<ReadyInvite | null>(null);
@@ -126,6 +127,8 @@ function Booked({ interview, onAnother }: { interview: Interview; onAnother: () 
         <section aria-labelledby="iv-ready-title">
             <h2 id="iv-ready-title" ref={heading} tabIndex={-1}>{interviewTitle(interview)} is booked</h2>
             <p className="iv-lead">{startsAt ? `${whenLabel(startsAt, Date.now())}, ${interview.roundMinutes} minutes. ` : ""}Now send the invitation to your candidate.</p>
+            <SendInvitation interview={interview} onSent={onSent} />
+            {canSend(interview) && <p className="iv-lead iv-again">{interview.invitedAt ? "Another link, in case the email does not arrive:" : "Or send it yourself:"}</p>}
             {!invite && error === null && <p role="status" className="iv-empty">Making the invite link…</p>}
             {error !== null && (
                 <>

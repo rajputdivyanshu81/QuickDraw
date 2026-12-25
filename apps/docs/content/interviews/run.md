@@ -51,4 +51,6 @@ Notes that the candidate must not see belong here. The normal **Notes** beside t
 
 Press **Finish** in the last stage. The candidate can still see the work, but can no longer change it. To reopen it, choose any stage.
 
+After 15 more minutes, the candidate cannot open the room again. Someone who is still inside can stay. What you share with them is on the page of the interview, which stays open to them. If you forget to press **Finish**, the room closes for the candidate 24 hours after the start.
+
 Finishing the interview does not end the call. Press **End** in the call for that. There you can also choose to finish the interview at the same time.

@@ -1,14 +1,24 @@
+import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { syncUser } from "@repo/db/user-sync";
-import { canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
+import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
 import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
-export const wss = new WebSocketServer({ port });
+// Plain HTTP is only for /health: the site and the daytime bot call it to wake the server. No database, no details.
+const server = createServer((req, res) => {
+  if (req.url?.split('?')[0] !== '/health' || (req.method !== 'GET' && req.method !== 'HEAD')) {
+    res.writeHead(426, { 'Content-Type': 'text/plain' }).end('Upgrade Required');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end('{"status":"ok"}');
+});
+export const wss = new WebSocketServer({ server });
+server.listen(port);
 
 console.log("WebSocket Server starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);
@@ -40,7 +50,10 @@ const heartbeat = setInterval(() => {
   }
 }, HEARTBEAT_MS);
 heartbeat.unref();
-wss.on('close', () => clearInterval(heartbeat));
+wss.on('close', () => { clearInterval(heartbeat); server.close(); });
+
+/** `finished`: a candidate after the interview. Their access to the scorecard and recordings stays. */
+type Entry = RoomAccess | { status: 'finished' };
 
 const codeRooms = new CodeRooms(prismaClient);
 
@@ -57,6 +70,7 @@ let stopping: Promise<void> | undefined;
 /** Disconnects everyone and saves code that is still only in memory. */
 export function shutdown(): Promise<void> {
   stopping ??= (async () => {
+    server.close();
     wss.close();
     for (const client of wss.clients) client.close(1001);
     await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);
@@ -99,11 +113,35 @@ function changeCall(roomId: number, change: () => void): boolean {
   return true;
 }
 
+function tellOthers(roomId: number, user: User) {
+  const key = user.rooms.get(roomId);
+  if (key === undefined) return;
+  // Someone with two windows counts once
+  const people = new Set(users.filter(u => u.rooms.has(roomId)).map(u => u.userId));
+  user.ws.send(JSON.stringify({ type: "room_people", roomId: key, others: people.size - 1 }));
+}
+
+/** Makes a change to who is in the room. If a person came or went, everyone gets the new number. */
+function changeRoom(roomId: number, { userId }: User, change: () => void) {
+  const isHere = () => users.some(u => u.userId === userId && u.rooms.has(roomId));
+  const before = isHere();
+  change();
+  if (isHere() !== before) users.forEach(u => tellOthers(roomId, u));
+}
+
+/** Closes a room for everyone who has it open, if it is not in the database any more. */
+async function closeIfDeleted(key: string) {
+  const inside = users.filter(u => [...u.rooms].some(([id, joinedAs]) => String(id) === key || joinedAs === key));
+  const roomId = inside[0] && [...inside[0].rooms].find(([id, joinedAs]) => String(id) === key || joinedAs === key)?.[0];
+  if (roomId === undefined || await prismaClient.room.findUnique({ where: { id: roomId }, select: { id: true } })) return;
+  await Promise.all(users.filter(u => u.rooms.has(roomId)).map(u => u.recheck(roomId)));
+}
+
 function leaveRoom(roomId: number, user: User) {
-  changeCall(roomId, () => {
+  changeRoom(roomId, user, () => changeCall(roomId, () => {
     user.rooms.delete(roomId);
     user.inCall.delete(roomId);
-  });
+  }));
 }
 
 async function checkUser(token: string): Promise<{ userId: string, email: string, name: string } | null> {
@@ -161,7 +199,7 @@ wss.on('connection', async function connection(ws, request) {
 
   const userId = userData.userId;
 
-  const joined = new Map<string, Promise<RoomAccess> | null>();
+  const joined = new Map<string, Promise<Entry> | null>();
 
   /**
    * Access for a room this connection asked to join, or null. Events that arrive
@@ -175,7 +213,7 @@ wss.on('connection', async function connection(ws, request) {
       pending = openRoom(key);
       joined.set(key, pending);
     }
-    let access: RoomAccess;
+    let access: Entry;
     try {
       access = await pending;
     } catch (e) {
@@ -183,21 +221,29 @@ wss.on('connection', async function connection(ws, request) {
       throw e;
     }
     if (access.status !== "ok" || joined.get(key) !== pending) return null;
-    users.find(u => u.ws === ws)?.rooms.set(access.roomId, key);
+    const { roomId } = access;
+    const user = users.find(u => u.ws === ws);
+    if (user) changeRoom(roomId, user, () => user.rooms.set(roomId, key));
     return access;
   }
 
   /** Opening an unknown name creates that room. Unknown numeric ids do not. */
-  async function openRoom(key: string): Promise<RoomAccess> {
+  async function openRoom(key: string): Promise<Entry> {
     const access = await getRoomAccess(prismaClient, userId, key);
     if (access.status === "ok" && access.role === "CANDIDATE") {
       const times = await prismaClient.interview.findUnique({ where: { roomId: access.roomId }, select: interviewTimes });
+      if (candidatePhase(access.role, times) === "closed") return { status: "finished" };
       setWorkLock(access.roomId, times && workLocksAt(times));
+    }
+    if (access.status === "ok" && access.role === "OWNER") {
+      // For the order of their list of boards, so opening the room does not wait for it
+      prismaClient.room.updateMany({ where: { id: access.roomId }, data: { lastOpenedAt: new Date() } })
+        .catch(e => console.warn("Could not save when a board was opened:", e?.code ?? e));
     }
     const parsed = parseRoomKey(key);
     if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
     try {
-      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId } });
+      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, lastOpenedAt: new Date() } });
       return { status: "ok", roomId: room.id, role: "OWNER" };
     } catch {
       // Someone else may have created it at the same moment
@@ -215,7 +261,7 @@ wss.on('connection', async function connection(ws, request) {
       codeRooms.leave(ws, key);
       const user = users.find(u => u.ws === ws);
       if (user) leaveRoom(roomId, user);
-      ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: now.status }));
+      ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: now.status === "missing" ? "deleted" : now.status }));
     }
   }
 
@@ -240,7 +286,7 @@ wss.on('connection', async function connection(ws, request) {
       if (index !== -1) {
         const user = users[index];
         if (user) {
-          user.inCall.forEach(roomId => leaveRoom(roomId, user));
+          [...user.rooms.keys()].forEach(roomId => leaveRoom(roomId, user));
           users.splice(index, 1);
         }
       }
@@ -285,8 +331,13 @@ wss.on('connection', async function connection(ws, request) {
       await processMessage(result.data);
     } catch (e) {
       console.error("Error processing WS message:", e);
+      // The room is gone. Without this, they would go on drawing on a board that saves nothing.
+      if ((e as { code?: unknown } | null)?.code === "P2003" && "roomId" in parsedData) await closeIfDeleted(String(parsedData.roomId)).catch(() => {});
     }
   }
+
+  // Messages are handled side by side, so a change can arrive while its new shape is still being saved
+  const saving = new Set<Promise<unknown>>();
 
   async function processMessage(event: ClientMessage) {
     if (event.type === "join_room") {
@@ -323,6 +374,9 @@ wss.on('connection', async function connection(ws, request) {
       return;
     }
 
+    // From someone who is not in it any more, because nobody can be. The database decides if it is true.
+    if (event.type === "room_deleted") return closeIfDeleted(event.roomId);
+
     // Nothing below runs for a room this connection was not let into.
     const access = await accessFor(event.roomId);
     if (!access) {
@@ -335,10 +389,17 @@ wss.on('connection', async function connection(ws, request) {
     const self = users.find(u => u.ws === ws);
 
     switch (event.type) {
-      case "chat":
-        await prismaClient.chat.create({ data: { roomId, message: event.message, userId } });
+      case "chat": {
+        const create = prismaClient.chat.create({ data: { roomId, message: event.message, userId } });
+        saving.add(create);
+        try {
+          await create;
+        } finally {
+          saving.delete(create);
+        }
         broadcast(roomId, { type: "chat", message: event.message });
         return;
+      }
 
       case "delete_shape":
         await prismaClient.chat.deleteMany({
@@ -348,15 +409,16 @@ wss.on('connection', async function connection(ws, request) {
         return;
 
       case "update_shape": {
+        await Promise.allSettled(saving);
         const existing = await prismaClient.chat.findFirst({
           where: { roomId, message: { contains: `"id":"${event.shape.id}"` } }
         });
-        if (existing) {
-          await prismaClient.chat.update({
-            where: { id: existing.id },
-            data: { message: JSON.stringify({ shape: event.shape }) }
-          });
-        }
+        // Someone deleted it. Others would get a shape that is gone after a reload.
+        if (!existing) return;
+        await prismaClient.chat.update({
+          where: { id: existing.id },
+          data: { message: JSON.stringify({ shape: event.shape }) }
+        });
         broadcast(roomId, { type: "update_shape", shape: event.shape });
         return;
       }
@@ -382,6 +444,15 @@ wss.on('connection', async function connection(ws, request) {
 
       case "laser_pointer":
         broadcast(roomId, { type: "laser_pointer", userId, name, x: event.x, y: event.y }, ws);
+        return;
+
+      case "room_people":
+        if (self) tellOthers(roomId, self);
+        return;
+
+      case "pointer":
+        // Not to the sender's other windows either: nobody needs to see their own pointer
+        broadcast(roomId, { type: "pointer", userId, name, x: event.x, y: event.y }, ws, userId);
         return;
 
       case "interview_stage": {

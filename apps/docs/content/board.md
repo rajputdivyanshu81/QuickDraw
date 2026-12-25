@@ -15,7 +15,7 @@ The board has no edges. You draw on it with the tools beside it, and everyone in
 | Eraser | <kbd>E</kbd> | Click a shape or drag over it. It removes whole shapes, not parts of them. |
 | Rectangle | <kbd>R</kbd> | Drag from one corner to the other. |
 | Circle | <kbd>C</kbd> | Drag from the middle to the edge. |
-| Arrow | <kbd>A</kbd> | Drag from the start to the tip. |
+| Arrow | <kbd>A</kbd> | Drag from the start to the tip. It joins the shapes at its ends. See [Arrows](#arrows). |
 | Line | <kbd>L</kbd> | Drag from one end to the other. |
 | Text | <kbd>T</kbd> | Click, type one line and press <kbd>Enter</kbd>. <kbd>Esc</kbd> cancels. |
 | Class box | <kbd>U</kbd> | Click to place a box. See [Diagrams](/docs/board/diagrams). |
@@ -27,8 +27,8 @@ The board has no edges. You draw on it with the tools beside it, and everyone in
 ## Change what you drew
 
 - **Move it:** choose Select, then drag the shape.
-- **Resize it:** select it and drag a corner. This works for rectangles, pencil lines, images, icons and the width of class boxes. Circles, lines, arrows and text have no corners to drag. Remove them and draw them again.
-- **Change a text:** double-click it. You can also double-click class boxes, connectors, sequence diagrams and the names of icons.
+- **Resize it:** select it and drag a corner. This works for rectangles, pencil lines, images, icons and the width of class boxes. For a line or an arrow, drag one of its ends. Circles and text cannot be resized. Remove them and draw them again.
+- **Change a text:** double-click it. You can also double-click arrows, class boxes, connectors, sequence diagrams and the names of icons.
 - **Delete it:** select it and press <kbd>Delete</kbd>, or use the eraser.
 - **Go back:** <kbd>Ctrl</kbd> + <kbd>Z</kbd> takes back your last change, and <kbd>Ctrl</kbd> + <kbd>Y</kbd> brings it back. Undo works on your own changes, not on those of others.
 
@@ -39,6 +39,24 @@ The board has no edges. You draw on it with the tools beside it, and everyone in
 3. Choose Select and drag one of the copies. They move together.
 
 To copy one shape, select it and press <kbd>Ctrl</kbd> + <kbd>C</kbd>, then <kbd>Ctrl</kbd> + <kbd>V</kbd>. Copies stay inside the room: you cannot paste them into another one.
+
+## Arrows
+
+Start or end an arrow on a shape, and it stays joined to that shape. When someone moves the shape, the arrow follows. The shapes that will be joined are marked while you drag.
+
+- **What can be joined:** rectangles, circles, icons, class boxes, texts and images. Lines made with the Line tool do not join.
+- **Write on it:** double-click the arrow and type, for example `HTTP`. The text has up to 60 characters. Leave it empty to take it away.
+- **Keep it loose:** hold <kbd>Alt</kbd> while you draw.
+- **Join it to something else:** select the arrow and drag one of its ends. With <kbd>Alt</kbd>, that end becomes loose.
+- **Delete a shape:** its arrows stay where they are and become loose. Undo joins them again.
+
+Arrows from before this feature stay loose until you drag their ends onto a shape. To connect class boxes with the signs of UML, use [Connect classes](/docs/board/diagrams#connect-classes).
+
+## Pointers of the others
+
+While someone else is in the room, you see where they point on the board, with their name. A pointer fades after it rests for 5 seconds. Pointers are not saved, and they are not in exported files or slides.
+
+To hide them, press **Hide other people's pointers** above the board. The button is there only while someone else is in the room, and your browser remembers the choice. The others still see your pointer.
 
 ## Move around
 

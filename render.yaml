@@ -26,6 +26,14 @@ services:
       # Optional. Empty uses Compiler Explorer and Wandbox for Java and C++, and off turns them off
       - key: CODE_RUNNER_URL
         sync: false
+      # Optional. Without the first two, nothing about email is offered
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      # The same text as the REMINDER_SECRET of the daily job on GitHub
+      - key: REMINDER_SECRET
+        sync: false
 
   - type: web
     name: ws-backend

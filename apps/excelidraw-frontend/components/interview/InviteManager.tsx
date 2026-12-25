@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import { ROLE_LABELS, formatDate } from "@/lib/interview-labels";
 import type { Interview, Invite, InviteRole } from "@/lib/interviews-api";
@@ -31,6 +31,15 @@ export function InviteManager({ roomId, interview, firstRole = "CANDIDATE" }: { 
     /** Links made on this visit. The server cannot show them again. */
     const [links, setLinks] = useState<ReadyInvite[]>([]);
     const [confirming, setConfirming] = useState<string | null>(null);
+
+    // An emailed invitation adds a link, and a new address for the candidate stops it
+    const { invitedAt } = interview;
+    const listedFor = useRef(invitedAt);
+    useEffect(() => {
+        if (listedFor.current === invitedAt) return;
+        listedFor.current = invitedAt;
+        void reload();
+    }, [invitedAt, reload]);
 
     const create = async (e: FormEvent) => {
         e.preventDefault();
@@ -102,7 +111,7 @@ export function InviteManager({ roomId, interview, firstRole = "CANDIDATE" }: { 
                     {data.invites.map((invite) => (
                         <li key={invite.id}>
                             <span>
-                                <strong>{ROLE_LABELS[invite.role]} link</strong>
+                                <strong>{ROLE_LABELS[invite.role]} link{invite.emailed && ", sent by email"}</strong>
                                 <small>{inviteStatus(invite)}</small>
                             </span>
                             {!invite.usedAt && (confirming === invite.id

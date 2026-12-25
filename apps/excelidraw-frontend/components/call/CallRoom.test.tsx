@@ -63,8 +63,8 @@ const company = (change: Partial<LiveInterview> = {}, members?: Member[]) => ({
     },
 }) as unknown as InterviewStatus;
 
-const show = (status: InterviewStatus, reconnecting = false) => act(async () => root.render(
-    <CallRoom roomId="7" api={api} socket={socket as unknown as WebSocket} status={status} reconnecting={reconnecting && <p>Connection lost</p>}
+const show = (status: InterviewStatus, reconnecting = false, closed: React.ReactNode = null) => act(async () => root.render(
+    <CallRoom roomId="7" api={api} socket={socket as unknown as WebSocket} status={status} closed={closed} reconnecting={reconnecting && <p>Connection lost</p>}
         loading={(openBoard) => <div data-testid="loading">{openBoard && <button onClick={openBoard}>Open the board now</button>}</div>}>
         <Board />
     </CallRoom>
@@ -134,6 +134,19 @@ describe('an ordinary room', () => {
         await press('Call');
         await press('Join the call');
         expect(live.mounts).toBe(2);
+    });
+
+    it('closes only the board while someone is in the call, and the rest after it', async () => {
+        const over = <p data-testid="over">This interview is finished</p>;
+        await show(ordinary);
+        await press('Call');
+        await press('Join the call');
+        await act(async () => call_().onJoined());
+        await show(ordinary, false, over);
+        expect([shown('live'), shown('board'), shown('over'), live.mounts]).toEqual([true, false, true, 1]);
+        await act(async () => call_().onClosed('left'));
+        expect([shown('live'), shown('over')]).toEqual([false, true]);
+        expect(box.textContent).toBe('This interview is finished');
     });
 
     it('says who can join in a practice room too', async () => {

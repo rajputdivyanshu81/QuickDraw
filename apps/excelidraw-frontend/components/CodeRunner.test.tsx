@@ -5,7 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
-import { MAX_CODE_FILES, type CodeLanguage } from "@repo/common/code";
+import { CODE_LANGUAGE_INFO, MAX_CODE_CHARS, MAX_CODE_FILES, type CodeLanguage } from "@repo/common/code";
 import { MAX_RUN_OUTPUT_CHARS, type RunResult } from "@repo/common/run";
 import { addFile, listFiles, setLanguage } from "@/lib/code-files";
 import type { CodeToRun, RunOptions } from "@/lib/run/runner";
@@ -14,11 +14,12 @@ import type { TestReport } from "@/lib/run/types";
 const mocks = vi.hoisted(() => ({
     doc: null as unknown as Y.Doc,
     run: vi.fn(), test: vi.fn(), dispose: vi.fn(), createRunner: vi.fn(),
+    starterName: (id: string, language: string) => `${id}.${language}`,
     starterFile: vi.fn((id: string, language: string) => ({ name: `${id}.${language}`, text: `starter ${id} ${language}` }))
 }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ getToken: async () => "jwt" }) }));
 vi.mock("@/config", () => ({ HTTP_BACKEND: "http://api" }));
-vi.mock("@/lib/run/runner", () => ({ createRunner: mocks.createRunner, starterFile: mocks.starterFile }));
+vi.mock("@/lib/run/runner", () => ({ createRunner: mocks.createRunner, starterFile: mocks.starterFile, starterName: mocks.starterName }));
 vi.mock("@/lib/code-sync", () => ({
     CodeSync: class {
         doc = mocks.doc;
@@ -29,11 +30,12 @@ vi.mock("@/lib/code-sync", () => ({
         attach() { }
         detach() { }
         flush() { }
+        leave() { }
         destroy() { this.awareness.destroy(); }
     }
 }));
 
-import { CodeEditor } from "./CodeEditor";
+import { CodeEditor, type PutAnswer } from "./CodeEditor";
 import { createInterviewsApi, InterviewApiError } from "@/lib/interviews-api";
 
 let root: Root, box: HTMLElement;
@@ -408,4 +410,192 @@ it("runCode sends the code, and an abort is not reported as a lost connection", 
     await expect(answer).rejects.toMatchObject({ name: "AbortError" });
     expect(send.mock.calls[2]![1].signal!.aborted).toBe(true);
     await expect(api.runCode(body, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+});
+
+it("saves what Submit said with the code, and nothing after Run", async () => {
+    await add("python", "a.py", "code");
+    const onSubmitted = vi.fn(async () => true);
+    await show({ run: { problemId: "two-sum", onSubmitted } });
+    const cases = pending<TestReport>(mocks.test);
+    const one = { args: [[1, 2], 3], expected: [0, 1] };
+    const passed = { state: "passed", case: one, value: [0, 1] }, wrong = { state: "wrong", case: one, value: [1, 1] };
+    const give = async (name: string, report: unknown) => { await press(name); await cases.at(-1)!.answer(report as TestReport); };
+
+    await give("Run", { run: result(), cases: [passed] });
+    expect(onSubmitted).not.toHaveBeenCalled();
+    await give("Submit", { run: result(), cases: [passed, wrong] });
+    await give("Submit", { run: result({ outcome: "compile_error" }), cases: [] });
+    await give("Submit", { run: result(), cases: [passed, passed] });
+    expect(onSubmitted.mock.calls).toEqual([[1, 2], [0, 0], [2, 2]].map(([passed, total], i) =>
+        ["two-sum", { solved: i === 2, language: "python", submission: { code: "starter two-sum python", passed, total } }]));
+    expect(panel()!.textContent).not.toContain("could not be saved");
+
+    // The service was down, or they stopped it: that says nothing about the answer
+    await press("Submit");
+    await cases.at(-1)!.fail(new Error("down"));
+    await press("Submit");
+    await press("Stop");
+    expect(onSubmitted).toHaveBeenCalledTimes(3);
+});
+
+it("a failed save leaves the result alone and says so", async () => {
+    await add("python", "a.py", "code");
+    await show({ run: { problemId: "two-sum", onSubmitted: async () => false } });
+    const cases = pending<TestReport>(mocks.test);
+    await press("Submit");
+    await cases[0]!.answer({ run: result(), cases: [{ state: "passed", case: { args: [[1, 2], 3], expected: [0, 1] }, value: [0, 1] }] } as TestReport);
+    expect(panel()!.textContent).toContain("Accepted: 1 of 1 tests passed");
+    expect(panel()!.textContent).toContain("could not be saved");
+    expect(button("Submit")!.disabled).toBe(false);
+});
+
+/** Files made in the same millisecond have no fixed order. */
+const texts = () => files().map((f) => f[2]!).sort();
+const PRACTICE = { run: { problemId: "two-sum", isPractice: true } };
+const languageMenu = () => box.querySelector<HTMLSelectElement>('select[aria-label="Language"]')!;
+const chooseLanguage = (language: CodeLanguage) => act(async () => {
+    languageMenu().value = language;
+    languageMenu().dispatchEvent(new Event("change", { bubbles: true }));
+});
+
+it("practice has one file for each language, and remembers the language", async () => {
+    localStorage.clear();
+    addFile(mocks.doc, "java");
+    await show(PRACTICE);
+    expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
+    expect([...languageMenu().options].map((o) => o.value)).toEqual(["java", "python", "cpp", "typescript"]);
+    expect(box.querySelector('select[aria-label="New file"]')).toBeNull();
+    expect([button("Rename file"), button("Delete file"), button("two-sum.java")]).toEqual([undefined, undefined, undefined]);
+    expect(box.querySelector("#run-input")).not.toBeNull();
+    expect(box.textContent).not.toMatch(/room|Only you see|Only the open file/);
+
+    await act(async () => listFiles(mocks.doc)[0]!.text.insert(0, "mine "));
+    await chooseLanguage("python");
+    expect(texts()).toEqual(["mine starter two-sum java", "starter two-sum python"]);
+    await act(async () => listFiles(mocks.doc).find((f) => f.language === "python")!.text.insert(0, "also mine "));
+    await chooseLanguage("java");
+    expect(texts()).toEqual(["also mine starter two-sum python", "mine starter two-sum java"]);
+
+    await chooseLanguage("python");
+    await act(async () => root.render(null));
+    await show(PRACTICE);
+    expect(languageMenu().value).toBe("python");
+    expect(files()).toHaveLength(2);
+});
+
+const shownCode = () => EditorView.findFromDOM(box.querySelector<HTMLElement>(".cm-editor")!)!;
+/** Shows the practice editor, and gives the way to put an answer in. */
+async function practise() {
+    localStorage.clear();
+    const onCanPut = vi.fn<(put: PutAnswer | null) => void>();
+    await show({ ...PRACTICE, onCanPut });
+    return {
+        onCanPut,
+        async put(language: Parameters<PutAnswer>[0]["language"], code: string) {
+            let problem: string | null = "";
+            await act(async () => { problem = await onCanPut.mock.lastCall![0]!({ language, code }); });
+            return problem;
+        }
+    };
+}
+
+it("an earlier answer replaces only the code in its own language, and undo brings that back", async () => {
+    const { put } = await practise();
+    await chooseLanguage("python");
+    await act(async () => shownCode().dispatch({ changes: { from: 0, insert: "mine " }, userEvent: "input.type" }));
+    expect(await put("java", "old java")).toBeNull();
+    expect([shownCode().state.doc.toString(), languageMenu().value]).toEqual(["old java", "java"]);
+    expect(texts()).toEqual(["mine starter two-sum python", "old java"]);
+
+    expect(await put("python", "old python")).toBeNull();
+    expect(texts()).toEqual(["old java", "old python"]);
+    const undo = () => act(async () => { shownCode().contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true })); });
+    await undo();
+    // Only the replacement, although the typing was just before it
+    expect(shownCode().state.doc.toString()).toBe("mine starter two-sum python");
+    await undo();
+    expect(texts()).toEqual(["old java", "starter two-sum python"]);
+});
+
+it.each([["empty", ""], ["the same as a plain file", CODE_LANGUAGE_INFO.java.starter]])("the editor stays when the code is %s, also after opening the page again", async (_, code) => {
+    await practise();
+    await act(async () => shownCode().dispatch({ changes: { from: 0, to: shownCode().state.doc.length, insert: code } }));
+    const stays = () => {
+        expect(shownCode().state.doc.toString()).toBe(code);
+        expect(languageMenu().value).toBe("java");
+        expect(files()).toEqual([["two-sum.java", "java", code]]);
+    };
+    await press("Run");
+    stays();
+    await act(async () => root.render(null));
+    await show(PRACTICE);
+    stays();
+});
+
+it("an earlier answer that does not fit changes nothing and says why", async () => {
+    await add("python", "two-sum.python", "x".repeat(MAX_CODE_CHARS - 30));
+    const { put } = await practise();
+    expect(await put("java", "y".repeat(40))).toContain("too long");
+    expect(files()).toEqual([["two-sum.python", "python", "x".repeat(MAX_CODE_CHARS - 30)]]);
+    // The code that goes away makes room
+    expect(await put("python", "y".repeat(40))).toBeNull();
+    expect(files()).toEqual([["two-sum.python", "python", "y".repeat(40)]]);
+});
+
+it("no answer can be put in while nobody can edit", async () => {
+    const { onCanPut } = await practise();
+    expect(onCanPut).toHaveBeenLastCalledWith(expect.any(Function));
+    await show({ ...PRACTICE, onCanPut, readOnly: true });
+    expect(onCanPut).toHaveBeenLastCalledWith(null);
+});
+
+it("practice opens the code from an older board, whatever the file is called", async () => {
+    localStorage.clear();
+    await add("cpp", "my work.cpp", "old");
+    await show(PRACTICE);
+    expect(files()).toEqual([["my work.cpp", "cpp", "old"]]);
+    expect(languageMenu().value).toBe("cpp");
+});
+
+it.each([0, 1])("of two files with one name, practice opens the one somebody wrote in: %i", async (written) => {
+    localStorage.clear();
+    // As after two windows that opened a new problem at once. The name must be set later, because addFile gives a free one.
+    const ids = [0, 1].map((i) => addFile(mocks.doc, "java", { name: `${i}.java`, text: i === written ? "mine" : "starter two-sum java" }));
+    ids.forEach((id, i) => {
+        const file = mocks.doc.getMap<Y.Map<unknown>>("files").get(id)!;
+        file.set("name", "two-sum.java");
+        file.set("createdAt", i + 1);
+    });
+    await show(PRACTICE);
+    expect(shownCode().state.doc.toString()).toBe("mine");
+    expect(files()).toHaveLength(2);
+});
+
+it("practice never opens the code of another problem from an older board", async () => {
+    localStorage.clear();
+    await add("java", "coin-change.java", "coins");
+    await add("java", "two-sum.java", "sum");
+    await add("python", "three-sum.python", "three");
+    await show(PRACTICE);
+    const open = () => EditorView.findFromDOM(box.querySelector<HTMLElement>(".cm-editor")!)!.state.doc.toString();
+    expect(open()).toBe("sum");
+    await chooseLanguage("python");
+    expect(open()).toBe("starter two-sum python");
+    await chooseLanguage("java");
+    expect(open()).toBe("sum");
+    expect(texts()).toEqual(expect.arrayContaining(["coins", "sum", "three"]));
+});
+
+it("Start again asks first, then every language is fresh", async () => {
+    localStorage.clear();
+    await add("java", "two-sum.java", "old");
+    await add("python", "two-sum.python", "old too");
+    await show(PRACTICE);
+    const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await press("Start again");
+    expect(texts()).toEqual(["old", "old too"]);
+    await press("Start again");
+    expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
+    expect(ask).toHaveBeenCalledTimes(2);
+    ask.mockRestore();
 });

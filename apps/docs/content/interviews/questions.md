@@ -25,7 +25,7 @@ You can save a draft at any time. A question can be used in an interview when it
 
 ## Start from an existing question
 
-- **A built-in question:** choose it on the [practice page](https://quick-draw-ai.vercel.app/interviews/practice) and select **Copy and edit this one**. Its hints and model answer are not copied.
+- **A built-in question:** choose it on the page [HLD and LLD](https://quick-draw-ai.vercel.app/interviews/practice) and select **Copy and edit this one**. Its hints and model answer are not copied.
 - **One of yours:** press **Copy** in the list.
 
 ## Use it

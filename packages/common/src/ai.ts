@@ -27,6 +27,9 @@ export const AI_PROVIDERS = {
     }
 } as const;
 
+/** How much of the board goes along with a question to the assistant. */
+export const MAX_BOARD_CHARS = 12_000;
+
 export type AiProviderId = keyof typeof AI_PROVIDERS;
 export const AI_PROVIDER_IDS = Object.keys(AI_PROVIDERS) as AiProviderId[];
 

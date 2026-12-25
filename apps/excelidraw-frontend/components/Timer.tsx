@@ -9,7 +9,7 @@ import { Popover } from "./Popover";
 const PRESETS = [1, 3, 5, 10, 15, 25];
 const MAX_MINUTES = 120;
 
-function playAlarm() {
+export function playAlarm() {
     try {
         const audio = new AudioContext();
         const tone = audio.createOscillator();

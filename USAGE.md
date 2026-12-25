@@ -10,9 +10,13 @@ Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. E
 2. Press **Share** and send the link. Anyone who signs in with it can draw with you.
 3. Pick a tool on the left. **Notes** and **Chat** are in the bar beside it.
 4. Press **Icons** above the board, or the I key, to search for icons such as client, server, AWS or Kubernetes. Click one to add it, or drag it to its place. Double-click an icon on the board to rename it.
-5. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
+5. To connect two shapes, choose the arrow and drag from one to the other. The arrow stays joined when you move them. Double-click it to write on it, for example HTTP. Hold Alt while you draw to keep an arrow loose. To join it to something else later, select it and drag its end.
+6. While someone else is in the room, you see their pointer with their name. It fades when it rests for 5 seconds. To hide the pointers of others, use the pointer button above the board.
+7. To save the board as an image or PDF, use the download button at the top. **Slides** turns parts of the board into a PowerPoint file.
 
 Your work saves by itself. Press **?** for the keyboard shortcuts.
+
+**My boards**, in the menu and in the bar beside the drawing tools, lists the boards you made. There you can search, rename and delete them. Deleting a board removes it for everyone and cannot be undone.
 
 ## Change the screen
 
@@ -28,6 +32,8 @@ On the **DSA** screen, choose one of the 150 problems and open **Code**. The fun
 
 - **Run** tries your code with the examples. To use your own test cases, change them in **Test cases and result**, one in each line.
 - **Submit** checks your code with all tests of the problem and says whether it is accepted. The tests check that the answers are right, not how fast the code is.
+
+To practise these problems alone, see [Practise alone](#practise-alone).
 
 With **Our own problem** there are no tests. Then Run starts the open file as a normal program, and you can give it some input.
 
@@ -55,27 +61,60 @@ A few minutes after you stop, the video is under **My interviews**, then **Recor
 ![Interviews planned for the week](docs/images/interviews.png)
 
 1. Open **My interviews**. Press **Start a room now**, or **Schedule** to book a time.
-2. Send the candidate an invite link. QuickDraw does not send emails.
-   - After **Schedule** and **Book interview**, press **Copy link**.
+2. Invite the candidate.
+   - If you entered their email when booking, press **Send invitation** after **Book interview**. They get the time, your notes and a link.
+   - Or press **Copy link** and send it yourself.
    - For a room you started at once, open the interview in **My interviews** and press **Create link**.
    - **Share** in the room does not let a candidate in.
    - If you entered the candidate's email when booking, they also see the interview under **My interviews** after they sign in with that email. They must have confirmed it.
 3. The candidate can join the call from 15 minutes before the start. They do not see the problem yet.
 4. Choose a question, then press **Start interview**. Now the candidate sees it and the timer runs.
 5. Use the interviewer panel for private notes, new requirements and the scorecard. You can open it in its own window.
-6. Press **Finish**, which appears in the last stage, **Extend**. To stop early, click **Extend** first. After you press **Finish**, the candidate can no longer change their work, and the report is ready to print.
+6. Press **Finish**, which appears in the last stage, **Extend**. To stop early, click **Extend** first. After you press **Finish**, the candidate can no longer change their work, and the report is ready to print. After 15 more minutes they cannot open the room again. What you share with them stays on the interview's page. To let them back in, choose a stage again.
 
 If you use Meet or Zoom instead, choose **Open the room without video**.
 
+### Emails to the candidate
+
+After you press **Send invitation**, the candidate and the person who booked the interview get a reminder one day and one hour before the start. If you change the time or cancel, the candidate gets an email about it. Tell them about other changes yourself.
+
+- QuickDraw cannot see whether an email arrived. If the candidate has nothing, ask them to look in spam, or send them a link yourself.
+- If you change the candidate's email, the link we emailed stops working. Press **Send invitation** again.
+- You can send 20 emails a day. Reminders do not count.
+- If you do not see **Send invitation**, enter the candidate's email first. If it is still not there, email is not set up on this server.
+
 ## Practise alone
 
-Open **My interviews**, then **Practice**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
+### DSA problems
+
+Open **Practice** in the menu. It lists the 150 problems, with a search and filters for topic, difficulty and what you solved. Each problem has its own page, with the problem on the left and your code and the tests on the right.
+
+- Your code saves by itself, separately for each language. What you type without a connection is kept in this browser and saved when you open the problem again. **Continue** in the list brings you back to it.
+- **Run** tries the examples or your own test cases. **Submit** checks all tests.
+- **Scratchpad** opens a small drawing board, for example to sketch a tree or a graph.
+- **Submissions**, beside the problem, keeps the last 20 answers you handed in, and always your last accepted one. Open one to read it. **Use this code** puts it back into the editor. It asks first, and undo (Ctrl+Z) brings back what was there. Your code in other languages stays.
+- **Timer** gives you 20, 30 or 45 minutes. When the time is up you get a message, and you can still go on.
+- **Start again** deletes your code for the problem, in every language, and gives you fresh code. It asks first. Your drawing and your mark stay.
+
+A problem is solved when **Submit** passes all tests, here or in an ordinary room. Later mistakes do not take the mark away. Only you see your marks and your submissions. Nothing is marked or kept in an interview room.
+
+**Practice days** on the list of problems has a square for each day of the last 12 months. The days on which you pressed **Submit** are filled. Point at a square to see its date.
+
+**Your progress by topic** shows where you are strong or weak. Click a topic to see only its problems. Above it you see how many days in a row you practised. A day counts when you press **Submit**, right or wrong.
+
+If you used a board for a problem before, its code is on the practice page too. The board itself stays in **My boards**.
+
+### HLD and LLD
+
+Open **Practice**, then **HLD and LLD**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
 
 The built-in LLD problems have more help: **I'm stuck** gives one small hint at a time, and after you finish you can read a model answer.
 
 ## Use AI
 
 Open **AI settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback and the AI voice interviewer.
+
+The assistant can read class diagrams, sequence diagrams and arrows that join two shapes. They are sent to the AI company with each question. It cannot see pictures, handwriting or loose arrows. A candidate in an interview does not have the assistant.
 
 ## If something does not work
 

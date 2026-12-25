@@ -2,17 +2,15 @@
 
 import { EARLY_JOIN_MINUTES } from "@repo/common/call";
 import { ScheduleSchema, type RoundMinutes, type Schedule } from "@repo/common/interview";
+import { dateLocale } from "@repo/common/invitation";
 import type { Interview } from "./interviews-api";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** The text around the dates is English, so the dates are too. The order and clock follow the reader where they can. */
-export function dateLocale(): string {
-    const { locale } = new Intl.DateTimeFormat().resolvedOptions();
-    return locale.startsWith("en") ? locale : "en-GB";
-}
+export { dateLocale, fullWhen } from "@repo/common/invitation";
+
 const format = (at: number | Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(dateLocale(), options).format(at);
 
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null);
@@ -106,17 +104,9 @@ export function lengthLabel(milliseconds: number): string {
     return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
 }
 
-const zoneName = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const zoneName = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 /** "America/New York" */
 export const zoneLabel = () => zoneName().replaceAll("_", " ");
-
-/** The whole date with its time zone, for someone who may live in another one. "GMT+5:30", because IST means three places. */
-export function fullWhen(iso: string, timeZone = zoneName()): string {
-    const at = Date.parse(iso);
-    const day = format(at, { timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric" });
-    const time = format(at, { timeZone, hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset" });
-    return `${day} at ${time} (${timeZone.replaceAll("_", " ")})`;
-}
 
 // The date and time fields
 

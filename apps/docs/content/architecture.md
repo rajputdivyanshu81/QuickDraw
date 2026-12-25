@@ -13,7 +13,7 @@ QuickDraw is a monorepo with [pnpm](https://pnpm.io) and [Turborepo](https://tur
 | Folder | What it is |
 | --- | --- |
 | `apps/excelidraw-frontend` | The site. Next.js 15 and React 19. The board is drawn on an HTML canvas. |
-| `apps/http-backend` | The HTTP server, with Express. Rooms, notes, interviews, calls, recordings, AI and running Java and C++. |
+| `apps/http-backend` | The HTTP server, with Express. Rooms, notes, interviews, emails, DSA progress, calls, recordings, AI and running Java and C++. |
 | `apps/ws-backend` | The WebSocket server. Drawing, chat, shared code, interview stages and who is in a call. |
 | `apps/ai-interviewer-agent` | The AI interviewer with voice, on LiveKit. Optional. |
 | `apps/docs` | These docs. |
@@ -35,6 +35,12 @@ Changes and removals work in the same way, with `update_shape` and `delete_shape
 > [!NOTE]
 > The names are historic. The event `chat` and the table `Chat` hold **drawn shapes**. Text messages use the event `group_message` and the table `RoomMessage`.
 
+### Joined arrows and pointers
+
+An arrow holds the ids of the shapes at its ends. Every browser works out where these ends are each time it draws the board. When a shape moves, only that shape is sent.
+
+The pointers of other people are events that are never saved. They are drawn in a layer above the board, so the board is not drawn again for them. A browser that is alone in the room sends none.
+
 ## Notes
 
 Notes are one HTML text for each room. The page saves the whole text over HTTP one second after typing stops, and asks for the newest text every 2.5 seconds. The last save wins. The text is cleaned before it is shown.
@@ -47,7 +53,19 @@ The code editor uses [Yjs](https://yjs.dev), so two people can type in one file 
 
 - The server keeps the stage and the end time of the countdown. It sends them to everyone as `interview_state`, together with its own clock, because the clock of a browser may be wrong.
 - Before the start, the server does not send the problem, the notes or the code to a candidate.
-- After the finish, the server ignores changes from the candidate.
+- After the finish, the server ignores changes from the candidate. 15 minutes later, the candidate cannot open the room any more.
+
+## DSA practice
+
+The page of a DSA problem uses a private room behind it, one for each person and problem. So the code is saved and synced in the same way as in every other room. The browser reports the result of a Submit over HTTP. The server saves the mark, the answer and the day together.
+
+## Emails
+
+The HTTP server sends emails through [Brevo](https://www.brevo.com), if it has a key. It may be asleep when a reminder is due, so it hands reminders to Brevo up to 72 hours ahead, and Brevo sends them on time. When the plan changes, the server takes them back. A daily job on GitHub hands over the reminders of interviews that were booked earlier.
+
+## Sleeping servers
+
+On a free plan, the servers can sleep when nobody uses them. Every page of the site calls `/health` on both servers once, which wakes them. Pages wait for a server that is starting and say so.
 
 ## Who may open a room
 
@@ -66,12 +84,14 @@ Python and TypeScript run in the browser of the person who presses Run, in a wor
 | Table | What it holds |
 | --- | --- |
 | `User` | Copied from Clerk: id, name and email address |
-| `Room` | Name, owner, visibility, problem and notes |
+| `Room` | Name, owner, visibility, problem, notes, and when its owner last opened it |
 | `Chat` | One row for each shape |
 | `RoomMessage` | Chat messages |
 | `CodeDocument` | The shared code of a room |
 | `RoomMember`, `RoomInvite` | People in a private room, and invite links as hashes |
 | `Interview`, `InterviewNote`, `InterviewReview`, `InterviewQuestion` | Plan and stage, private notes, scorecards with AI feedback, and own questions |
+| `DsaProgress`, `DsaSubmission`, `DsaDay` | Marks for DSA problems, the last answers with their code, and the days with a Submit |
+| `EmailUse` | How many emails someone sent on a day |
 | `RoomCall`, `CallRecording` | Calls and the list of their recordings. The files are at Stream. |
 
 ## Limits of this design

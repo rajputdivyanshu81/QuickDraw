@@ -30,7 +30,7 @@ export function ScheduleFields({ form, onChange, original }: {
             <div>
                 <label className="iv-label" htmlFor={`${id}-email`}>Candidate email (optional)</label>
                 <input id={`${id}-email`} className="iv-input" type="email" autoComplete="off" maxLength={254} aria-describedby={`${id}-email-hint`} value={form.email} onChange={(e) => onChange({ email: e.target.value })} />
-                <p id={`${id}-email-hint`} className="iv-hint">The interview shows up under Interviews when they sign in with this email. We do not send any email, so let them know or send the invite link.</p>
+                <p id={`${id}-email-hint`} className="iv-hint">The interview shows up under Interviews when they sign in with this email.{original === undefined && " Booking does not send anything. You send the invitation afterwards."}</p>
             </div>
             <div>
                 <label className="iv-label" htmlFor={`${id}-notes`}>Notes for the candidate (optional)</label>

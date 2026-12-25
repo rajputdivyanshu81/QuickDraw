@@ -35,6 +35,8 @@ To change a box later, double-click it with the Select tool. With the class tool
 | Implementation | The class to the interface | A dashed line with a triangle |
 | Dependency | The user to the class it uses | A dashed line with an arrow |
 
+For a simple arrow between any two shapes, use the [Arrow tool](/docs/board#arrows).
+
 A connector stays attached when you move a box. If you delete a box, its connectors go too, and one undo brings all of them back.
 
 ## Sequence diagrams

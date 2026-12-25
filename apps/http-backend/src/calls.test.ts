@@ -319,6 +319,15 @@ describe('when a candidate may join', () => {
         expect(calls).toHaveLength(1);
     });
 
+    it('nor a day after the start when nobody pressed Finish', async () => {
+        const { callId } = (await join('cand')).body;
+        interview.startedAt = ago(DAY + HOUR);
+        expect((await info('cand')).body.closed).toBe(true);
+        expect((await join('cand')).status).toBe(403);
+        expect((await join('cand', COMPANY, callId)).status).toBe(200);
+        expect((await join('owner')).status).toBe(200);
+    });
+
     it('never into a call that was opened after the end', async () => {
         interview.startedAt = ago(HOUR);
         interview.endedAt = ago(MINUTE);

@@ -1,6 +1,6 @@
 "use client";
 
-import { Download, Image as ImageIcon, Maximize, Palette, Presentation, Redo, Shapes, Sparkles, SunMoon, Undo } from "lucide-react";
+import { Download, Image as ImageIcon, Maximize, MousePointerBan, MousePointerClick, Palette, Presentation, Redo, Shapes, Sparkles, SunMoon, Undo } from "lucide-react";
 import { Popover } from "./Popover";
 
 const SHEETS = [
@@ -21,7 +21,7 @@ function pickImage(onPick: (file: File) => void) {
 }
 
 /** Above the board: undo, the view, the sheet, and what goes in and out of it. */
-export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo, onResetView, onFit, onImage, onExport, icons, assistant, slides }: {
+export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo, onResetView, onFit, onImage, onExport, pointers, icons, assistant, slides }: {
     zoom: number;
     /** This person can only look. */
     locked: boolean;
@@ -36,6 +36,8 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
     onFit: () => void;
     onImage: (file: File) => void;
     onExport: (format: "png" | "pdf") => void;
+    /** Left out while nobody else is in the room. */
+    pointers?: { hidden: boolean; onToggle: () => void };
     /** Buttons for the side panels. Left out where a panel is not offered. */
     icons?: { open: boolean; onToggle: () => void };
     assistant?: { open: boolean; onToggle: () => void };
@@ -79,6 +81,11 @@ export function BoardBar({ zoom, locked, compact, sheet, onSheet, onUndo, onRedo
                 )}
                 {slides && (
                     <button type="button" title="Toggle PPT Slides" aria-label="Slides" aria-pressed={slides.open} onClick={slides.onToggle} className="rm-btn"><Presentation />{!compact && "Slides"}</button>
+                )}
+                {pointers && (
+                    <button type="button" title={pointers.hidden ? "Show Other People's Pointers" : "Hide Other People's Pointers"} aria-label="Hide other people's pointers" aria-pressed={pointers.hidden} onClick={pointers.onToggle} className="rm-icon">
+                        {pointers.hidden ? <MousePointerBan /> : <MousePointerClick />}
+                    </button>
                 )}
             </div>
         </div>

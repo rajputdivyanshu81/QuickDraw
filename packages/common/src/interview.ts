@@ -47,14 +47,16 @@ export const OWN_QUESTION_ID = 'own-question';
 
 const YEAR_MS = 366 * 24 * 60 * 60_000;
 const emptyToNull = (text: string | null) => text || null;
+/** A title stands in our emails, where lines of its own would look like ours. */
+const oneLine = (text: string) => text.replace(/\s+/g, ' ');
 
 /** What the candidate is told before the interview, so the title must not name the problem. */
 export const ScheduleSchema = z.object({
-    title: z.string().trim().min(1).max(120),
+    title: z.string().trim().min(1).max(120).transform(oneLine),
     /** null for an interview without a fixed time */
     startsAt: z.string().datetime({ offset: true }).nullable()
         .refine((at) => at === null || Date.parse(at) < Date.now() + YEAR_MS),
-    /** Only fills in the invitation. It gives nobody access. */
+    /** Whoever signs in with it becomes the candidate. The invitation can be emailed to it. */
     candidateEmail: z.union([z.literal(''), z.string().trim().toLowerCase().email().max(254)]).nullable().default(null).transform(emptyToNull),
     candidateNotes: z.string().trim().max(2000).nullable().default(null).transform(emptyToNull)
 });
@@ -77,6 +79,17 @@ const ownIsLld = (p: Problem) => p.questionId === undefined || p.track === 'LLD'
 
 /** The question of an interview that has not started yet. */
 export const ChooseQuestionSchema = z.object(problem).refine(hasOneProblem).refine(ownIsLld);
+
+/** The time zone is for the dates in the emails, because the server does not know it. */
+export const SendInvitationSchema = z.object({
+    timeZone: z.string().max(64).refine((timeZone) => {
+        try {
+            return !!new Intl.DateTimeFormat('en', { timeZone });
+        } catch {
+            return false;
+        }
+    })
+});
 
 export const CancelInterviewSchema = z.object({ cancelled: z.boolean() });
 

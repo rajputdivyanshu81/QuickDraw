@@ -28,11 +28,13 @@ const loadLiveCall = () => import("./LiveCall").then((m) => m.LiveCall);
  * The video call of a room, with the board beside it. It holds the call itself, so nothing
  * that happens on the board can end it. `children` is the board.
  */
-export function CallRoom({ roomId, api, socket, status, loading, reconnecting, children }: {
+export function CallRoom({ roomId, api, socket, status, closed: closedRoom, loading, reconnecting, children }: {
     roomId: string;
     api: InterviewsApi;
     socket: WebSocket;
     status: InterviewStatus;
+    /** Instead of the room, once this person may not open it any more. While they are in the call it is only instead of the board. */
+    closed?: ReactNode;
     /** Shown until it is clear what to open. Gets a way to the board once that takes too long. */
     loading: (openBoard?: () => void) => ReactNode;
     reconnecting: ReactNode;
@@ -217,11 +219,13 @@ export function CallRoom({ roomId, api, socket, status, loading, reconnecting, c
         />
     );
 
+    if (closedRoom && phase !== "in") return closedRoom;
+
     return (
         <RoomCallContext.Provider value={value}>
             <div data-dock={dock} className="call-room">
                 {/* Always the same place in the page, or the board would start again when someone joins or leaves */}
-                {screen === "board" && <div className="call-board">{children}</div>}
+                {screen === "board" && <div className="call-board">{closedRoom ?? children}</div>}
                 {screen === "loading" && <div className="min-w-0 flex-1">{loading(impatient || failed ? () => setBoardOpen(true) : undefined)}</div>}
                 {screen === "lobby" && lobby}
                 {LiveCall && devices && (phase === "joining" || phase === "in") && (

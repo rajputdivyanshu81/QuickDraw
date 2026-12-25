@@ -78,7 +78,7 @@ const fullInterview = (i: any, userId?: string) =>
 let server: Server, toggleServer: Server, base: string, toggleBase: string;
 const onAiDisabled = vi.fn();
 beforeAll(async () => {
-    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '' });
+    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '', BREVO_API_KEY: '', EMAIL_FROM: '' });
     const { app } = await import('./index.ts');
     const { createInterviewsRouter } = await import('./interviews.ts');
     const toggleApp = express().use(express.json()).use('/interviews', createInterviewsRouter({ onAiDisabled }));
@@ -102,7 +102,8 @@ beforeEach(() => {
     interviews = rooms.map(r => ({
         id: r.id * 10, roomId: r.id, stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null,
         aiEnabled: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null,
-        title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null, candidateAddedAt: null
+        title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null, candidateAddedAt: null,
+        invitedAt: null, timeZone: 'PRIVATE-zone', reminderBatch: null, oldReminders: ['PRIVATE-batch']
     }));
     getUser.mockResolvedValue({ emailAddresses: [] });
     const review = (id: number, interviewId: number, author: string, authorId: string | null, shared: boolean, s: any, summary: string) =>
@@ -226,6 +227,7 @@ const routes: [string, string, unknown, number, number, number, number, number, 
     ['GET', '', undefined, 200, 200, 200, 403, 200, 200],
     ['GET', '/report', undefined, 200, 200, 403, 403, 200, 403],
     ['POST', '/invites', { role: 'CANDIDATE' }, 201, 201, 403, 403, 409, 403],
+    ['POST', '/invitation', { timeZone: 'UTC' }, 501, 501, 403, 403, 409, 403],
     ['GET', '/guide', undefined, 200, 200, 403, 403, 409, 403],
     ['GET', '/invites', undefined, 200, 200, 403, 403, 409, 403],
     ['DELETE', '/invites/good', undefined, 200, 200, 403, 403, 409, 403],
@@ -276,7 +278,7 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 
 describe('what each role sees', () => {
     const publicKeys = ['aiEnabled', 'cancelledAt', 'candidateNotes', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
-        'role', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
+        'role', 'roomClosed', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
         const { body } = await call('cand', 'GET', '/2');
@@ -303,6 +305,17 @@ describe('what each role sees', () => {
         mine.startedAt = new Date(0);
         expect((await call('cand', 'GET', '/2')).body.interview).toMatchObject({ problemId: 'parking-lot', followUpCount: 4 });
         expect((await call('cand', 'GET', '/2')).body.interview.followUps).toHaveLength(1);
+    });
+
+    it('a candidate keeps the page of a finished interview, and it says that the room is closed', async () => {
+        const mine = interviews.find(i => i.roomId === COMPANY);
+        Object.assign(mine, { startedAt: new Date(0), endedAt: new Date(0) });
+        const { body } = await call('cand', 'GET', '/2');
+        expect(body.interview.roomClosed).toBe(true);
+        expect(body.reviews).toHaveLength(1);
+        expect((await call('int', 'GET', '/2')).body.interview.roomClosed).toBe(false);
+        mine.endedAt = new Date();
+        expect((await call('cand', 'GET', '/2')).body.interview.roomClosed).toBe(false);
     });
 
     it('a guest gets no reviews, not even shared ones', async () => {

@@ -19,7 +19,9 @@ it.each([
     ['running', ago(HOUR), ago(-MINUTE), null, 'open'],
     ['finished a second ago', ago(HOUR), null, ago(1000), 'open'],
     ['finished', ago(HOUR), null, ago(MINUTE), 'finished'],
-    ['never finished', ago(25 * HOUR), ago(24.5 * HOUR), null, 'finished'],
+    ['finished 14 minutes ago', ago(HOUR), null, ago(14 * MINUTE), 'finished'],
+    ['finished 16 minutes ago', ago(HOUR), null, ago(16 * MINUTE), 'closed'],
+    ['never finished', ago(25 * HOUR), ago(24.5 * HOUR), null, 'closed'],
     ['old, with a new stage started now', ago(100 * HOUR), ago(-MINUTE), null, 'open']
 ] as const)('%s: a candidate sees the right phase', (_, startedAt, stageEndsAt, endedAt, phase) => {
     expect(candidatePhase('CANDIDATE', { startedAt, stageEndsAt, endedAt })).toBe(phase);

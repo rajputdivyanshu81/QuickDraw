@@ -2,15 +2,16 @@ import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, REJOIN_MINUTES, RECORDING_DAYS, RecordCallSchema, RecordingKeySchema,
+    EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, RECORDING_DAYS, RecordCallSchema, RecordingKeySchema,
     ShareRecordingSchema,
     type CallInfo, type CallTicket, type Recording, type RecordingList
 } from '@repo/common/call';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, type RoomAccessRole } from '@repo/db/access';
-import { canControlInterview, interviewMode } from '@repo/db/interview-access';
+import { candidatePhase, canControlInterview, interviewMode, interviewTimes } from '@repo/db/interview-access';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
+import { boardName } from './room-name.js';
 import {
     CALL_TYPE, MAX_CALL_MS, callToken, deleteFile, endCall, enterCall, fileLink, isVideoReady, listFiles, removePerson,
     startRecording, stopRecording
@@ -68,14 +69,14 @@ async function openCall(roomId: number) {
 async function entryRules(roomId: number, host: boolean, open: { createdAt: Date } | null, isInside = false): Promise<{ opensAt: Date | null; closed: string | null }> {
     const interview = await prismaClient.interview.findUnique({
         where: { roomId },
-        select: { startsAt: true, startedAt: true, endedAt: true, cancelledAt: true, room: { select: { visibility: true } } }
+        select: { ...interviewTimes, startsAt: true, cancelledAt: true, room: { select: { visibility: true } } }
     });
     if (!interview || interviewMode(interview.room.visibility) !== 'company') return { opensAt: null, closed: null };
     const { startsAt, startedAt, endedAt, cancelledAt } = interview;
     if (cancelledAt) return { opensAt: null, closed: 'This interview was cancelled' };
     if (host) return { opensAt: null, closed: null };
     // A call can stay open without anyone in it, or go on with only the interviewers
-    const isTooLate = endedAt && !isInside && (!open || endedAt.getTime() + REJOIN_MINUTES * 60_000 < Date.now());
+    const isTooLate = !isInside && (candidatePhase('CANDIDATE', interview) === 'closed' || (endedAt && !open));
     // The interviewers opened this one for themselves. The candidate was never in it.
     const isAnotherCall = endedAt && open && open.createdAt > endedAt;
     if (isTooLate || isAnotherCall) return { opensAt: null, closed: 'This interview has ended' };
@@ -147,20 +148,19 @@ export async function endRoomCall(roomId: number): Promise<void> {
 }
 
 const recordingFields = { id: true, startedAt: true, endedAt: true, shared: true } as const;
-const roomFields = { id: true, slug: true, visibility: true, track: true, interview: { select: { title: true } } } as const;
+const roomFields = { id: true, slug: true, title: true, visibility: true, track: true, interview: { select: { title: true } } } as const;
 interface RecordingRow { id: number; startedAt: Date; endedAt: Date; shared: boolean }
 interface RoomRow {
-    id: number; slug: string; visibility: 'LINK' | 'PRIVATE'; track: 'HLD' | 'LLD' | null; interview: { title: string | null } | null;
+    id: number; slug: string; title: string | null; visibility: 'LINK' | 'PRIVATE'; track: 'HLD' | 'LLD' | null; interview: { title: string | null } | null;
 }
 
 /** Candidates read this too, so it never names the problem. */
-function titleOf({ id, slug, visibility, track, interview }: RoomRow): string {
+function titleOf({ id, slug, title, visibility, track, interview }: RoomRow): string {
     if (interview?.title) return interview.title;
     const isCompany = interviewMode(visibility) === 'company';
     if (interview && track) return `${track} ${isCompany ? 'interview' : 'practice'}`;
     if (interview && isCompany) return 'Interview';
-    // Rooms we named ourselves have a random id in them
-    return /[0-9a-f]{8}-[0-9a-f]{4}|^(room|hld|lld)-[0-9a-z]{10,}$/i.test(slug) ? `Room ${id}` : slug;
+    return boardName({ title, slug }) ?? `Room ${id}`;
 }
 
 const view = (row: RecordingRow, room: RoomRow, callId: string, host: boolean): Recording => ({
@@ -189,6 +189,49 @@ async function saveNewFiles(callId: string): Promise<RecordingRow[]> {
         await prismaClient.callRecording.createMany({ data: files.map(file => ({ callId, ...file })), skipDuplicates: true });
     }
     return prismaClient.callRecording.findMany({ where: { callId }, select: recordingFields });
+}
+
+/** Deletes the file, and then forgets about it. */
+async function deleteRecording(row: { id: number; callId: string; sessionId: string; filename: string }) {
+    await deleteFile(row.callId, row.sessionId, row.filename);
+    await prismaClient.$transaction(async tx => {
+        const { count } = await tx.callRecording.deleteMany({ where: { id: row.id } });
+        // Otherwise the list would wait for this file. One recording can have several files, so stop at zero.
+        if (count) {
+            await tx.roomCall.updateMany({
+                where: { id: row.callId, recordingsStarted: { gt: 0 } }, data: { recordingsStarted: { decrement: 1 } }
+            });
+        }
+    });
+}
+
+/** Before a room is deleted: ends its call and deletes the files. If this fails, the room must stay, so that it can be tried again. */
+export async function deleteRoomRecordings(roomId: number): Promise<void> {
+    if (!isVideoReady()) return;
+    const calls = await prismaClient.roomCall.findMany({
+        where: { roomId }, select: { id: true, openRoomId: true, recordingsStarted: true, recordedAt: true }
+    });
+    const files: Parameters<typeof deleteRecording>[0][] = [];
+    for (const { id, recordingsStarted, recordedAt } of calls) {
+        if (!recordedAt) continue;
+        await saveNewFiles(id);
+        const rows = await prismaClient.callRecording.findMany({
+            where: { callId: id }, select: { id: true, callId: true, sessionId: true, filename: true, startedAt: true, endedAt: true }
+        });
+        // A long file is never the last one of its recording, so it does not count.
+        const finished = rows.filter(({ startedAt, endedAt }) => endedAt.getTime() - startedAt.getTime() <= LONG_FILE_MS).length;
+        // The missing file would come later, and then nobody could delete it
+        if (finished < recordingsStarted && recordedAt.getTime() + FILE_READY_MS > Date.now()) {
+            throw new HttpError(409, 'A recording of this board is not finished yet. Stop it or wait until it is ready, and then delete the board.');
+        }
+        files.push(...rows);
+    }
+    const open = calls.find(call => call.openRoomId !== null);
+    if (open) {
+        await closeRow(open.id, roomId);
+        await endCall(open.id);
+    }
+    for (const file of files) await deleteRecording(file);
 }
 
 type WhichRooms = { id: number } | { OR: [{ adminId: string }, { members: { some: { userId: string } } }] };
@@ -345,16 +388,7 @@ export function createCallsRouter(): Router {
 
     router.delete('/recordings/:id', ready, handle(async req => {
         const { row } = await findOwnRecording(req);
-        await deleteFile(row.callId, row.sessionId, row.filename);
-        await prismaClient.$transaction(async tx => {
-            const { count } = await tx.callRecording.deleteMany({ where: { id: row.id } });
-            // Otherwise the list would wait for this file. One recording can have several files, so stop at zero.
-            if (count) {
-                await tx.roomCall.updateMany({
-                    where: { id: row.callId, recordingsStarted: { gt: 0 } }, data: { recordingsStarted: { decrement: 1 } }
-                });
-            }
-        });
+        await deleteRecording(row);
         return { success: true };
     }));
 

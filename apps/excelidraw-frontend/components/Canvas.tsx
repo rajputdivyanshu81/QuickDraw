@@ -32,7 +32,8 @@ import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { RequirementStrip } from "./interview/RequirementStrip";
 import { StageBar } from "./interview/StageBar";
 import { WaitingPanel } from "./interview/WaitingPanel";
-import type { InterviewStatus } from "@/hooks/useInterviews";
+import { useDsaProgress } from "@/hooks/useDsaProgress";
+import { useInterviewsApi, type InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
 import { ICON_DRAG, type BoardIcon } from "@/lib/board-icons";
@@ -57,6 +58,11 @@ const SPLIT = { min: 20, max: 80 };
 
 const NOTE_HEADINGS = ["In scope", "Out of scope", "Rules and assumptions", "Errors and edge cases", "Scenarios to check"] as const;
 
+const POINTERS_KEY = "quickdraw:pointers-hidden";
+// Storage can be blocked. Then the choice lasts until the page closes.
+const readPointersHidden = () => { try { return localStorage.getItem(POINTERS_KEY) === "1"; } catch { return false; } };
+const savePointersHidden = (hidden: boolean) => { try { localStorage.setItem(POINTERS_KEY, hidden ? "1" : "0"); } catch { /* see above */ } };
+
 export function Canvas({
     roomId,
     socket,
@@ -70,6 +76,11 @@ export function Canvas({
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const boardRef = useRef<HTMLDivElement>(null);
+    const pointerLayerRef = useRef<HTMLDivElement>(null);
+    const [others, setOthers] = useState(0);
+    const [pointersHidden, setPointersHidden] = useState(readPointersHidden);
+    const pointersHiddenRef = useRef(pointersHidden);
+    pointersHiddenRef.current = pointersHidden;
     const [selectedTool, setSelectedTool] = useState<Tool>("rect");
     const [selectedColor, setSelectedColor] = useState<string>("black");
     const [zoom, setZoom] = useState<number>(1);
@@ -120,6 +131,10 @@ export function Canvas({
     // Not before the server has answered, or the switch would show for a moment in every interview
     const canSwitch = !waiting && !track && (!!interview || status.refused);
     const { screen } = choice;
+    const onDsa = screen === "dsa" && !track;
+    // Not in an interview: its results are not for a list of solved problems
+    const keepsProgress = onDsa && status.refused;
+    const { markOf, save: saveProgress } = useDsaProgress(useInterviewsApi(), roomId, keepsProgress);
     const isLldScreen = track ? track === "LLD" : screen === "lld";
     const tabs = tabsFor(track, screen);
 
@@ -231,8 +246,8 @@ export function Canvas({
     const [sheet, setSheet] = useState<string | null>(null);
     const sheetColor = sheet ?? (light ? LIGHT_SHEET : DARK_SHEET);
     const pictureColor = sheet ?? "#ffffff";
-    // No typing to the AI in an interview where the interviewer left it off
-    const noAi = isCandidate && interview.mode === "company" && !aiEnabled;
+    // It would do the candidate's work, also when the interviewer turned the AI interviewer on
+    const noAssistant = isCandidate && interview.mode === "company";
     const [diagramText, setDiagramText] = useState("");
     const [codeText, setCodeText] = useState("");
 
@@ -325,6 +340,13 @@ export function Canvas({
         drawerRef.current?.updateBackgroundColor(sheetColor, pictureColor);
     }, [sheetColor, pictureColor]);
 
+    const togglePointers = () => {
+        const hidden = !pointersHidden;
+        setPointersHidden(hidden);
+        savePointersHidden(hidden);
+        drawerRef.current?.hidePointers(hidden);
+    };
+
     const lockedRef = useRef(locked);
     lockedRef.current = locked;
     useEffect(() => {
@@ -388,6 +410,8 @@ export function Canvas({
                     {
                         getToken: () => getTokenRef.current(),
                         onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
+                        pointerLayer: pointerLayerRef.current,
+                        onOthers: setOthers,
                     }
                 );
                 if (closed) {
@@ -400,6 +424,7 @@ export function Canvas({
                     drawer.updateRelation(relation);
                     drawer.updateBackgroundColor(...colorsRef.current);
                     drawer.setReadOnly(lockedRef.current);
+                    drawer.hidePointers(pointersHiddenRef.current);
                 }
             };
             setup();
@@ -528,6 +553,7 @@ export function Canvas({
                     textLabel={textName(tabs)}
                     onHelp={() => setHelpOpen(true)}
                     themed={!callView.on}
+                    boards={status.refused}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
                     ai={<div className={callView.on && !aiEnabled ? "hidden" : "contents"}>
                         <VoiceInterviewer
@@ -596,6 +622,7 @@ export function Canvas({
                                                 round={screen as Round}
                                                 problemId={choice.problemId}
                                                 canShare={interview?.mode !== "company"}
+                                                markOf={keepsProgress ? markOf : undefined}
                                                 onProblem={(problemId) => choose({ screen, problemId })}
                                                 onNotes={() => {
                                                     setTab("Notes");
@@ -619,7 +646,7 @@ export function Canvas({
                                     <div {...panelOf("Code")}>
                                         {/* A new copy on locking or unlocking shows exactly what the server has */}
                                         {opened.code && (
-                                            <CodeEditor key={String(locked)} readOnly={locked} run={screen === "dsa" && !track ? { problemId: choice.problemId } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
+                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
                                                 outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
                                         )}
                                     </div>
@@ -655,7 +682,7 @@ export function Canvas({
                         <BoardBar
                             zoom={zoom}
                             locked={locked}
-                            compact={dimensions.width < 480}
+                            compact={dimensions.width < 700}
                             sheet={sheet}
                             onSheet={setSheet}
                             onUndo={() => drawerRef.current?.undo()}
@@ -664,8 +691,9 @@ export function Canvas({
                             onFit={() => drawerRef.current?.fitToBoard()}
                             onImage={handleImageUpload}
                             onExport={handleExport}
+                            pointers={others > 0 ? { hidden: pointersHidden, onToggle: togglePointers } : undefined}
                             icons={locked ? undefined : toggle("icons")}
-                            assistant={callView.on || noAi ? undefined : toggle("assistant")}
+                            assistant={callView.on || noAssistant ? undefined : toggle("assistant")}
                             slides={callView.on ? undefined : toggle("slides")}
                         />
                         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -685,8 +713,14 @@ export function Canvas({
                                         try { addIcon(JSON.parse(dragged), e); } catch { /* not one of ours */ }
                                     }}
                                 ></canvas>
+                                <div ref={pointerLayerRef} aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
                                 {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
                                     <UmlOptions tool={selectedTool} classKind={classKind} onClassKind={setClassKind} relation={relation} onRelation={setRelation} />
+                                )}
+                                {!locked && selectedTool === "arrow" && (
+                                    <p className="rm-float pointer-events-none absolute left-3 top-3 max-w-[calc(100%-24px)] px-3 py-2 text-[13px]">
+                                        Start or end on a shape to join the arrow to it. <span className="[@media(pointer:coarse)]:hidden">Hold Alt to keep it loose.</span> Double-click an arrow to write on it.
+                                    </p>
                                 )}
                             </div>
                         </div>
@@ -726,7 +760,7 @@ export function Canvas({
                 </div>
 
                 <IconPanel open={panel === "icons" && !locked} onClose={closePanel} onPick={(icon) => addIcon(icon)} />
-                <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAi} onClose={closePanel} />
+                <AssistantPanel isOpen={panel === "assistant" && !callView.on && !noAssistant} board={diagramText} onClose={closePanel} />
                 <PPTBuilder
                     isOpen={panel === "slides" && !callView.on}
                     onClose={closePanel}

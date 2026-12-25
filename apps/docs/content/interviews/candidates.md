@@ -8,11 +8,14 @@ You do not need to install anything. The interview takes place in a private room
 ## Before the interview
 
 - Use a laptop with **Chrome** or **Edge**. A phone is small for drawing and code.
+- Your invitation comes from your interviewer, or by email from QuickDraw. If you wait for an email, look in spam too.
 - Open the invite link once in good time and **sign in or sign up**. The link works once, for one person, so use the account you want to keep.
 - Allow the camera and the microphone when the browser asks.
 - Try the [drawing tools](/docs/board) and learn a few [shortcuts](/docs/board/shortcuts). A [practice round](/docs/practice) has the same stages as the real one.
 
-After you have used the link, you find the interview under [My interviews](https://quick-draw-ai.vercel.app/interviews). If your interviewer entered your email address, it is there when you sign in with that address, even without the link.
+After you have used the link, you find the interview under [My interviews](https://quick-draw-ai.vercel.app/interviews). If your interviewer entered your email address, it is there when you sign in with that address, even without the link. The address must be confirmed in your account.
+
+If QuickDraw sent your invitation, you also get a reminder one day and one hour before the start, and an email if the time changes or the interview is cancelled.
 
 ## On the day
 
@@ -36,11 +39,14 @@ The problem appears when the interviewer starts the interview.
 - Interviewers see the board, the notes and the code while you work.
 - Interviewers have private notes that you do not see.
 - If the call is recorded, you see a mark while it is.
-- If an AI interviewer is on, the room says so. Your interviewer's AI key is used, never yours.
+- Everyone in the room sees where you point on the board, with your name.
+- If an AI interviewer is on, the room says so. Your interviewer's AI key is used, never yours. The written [assistant](/docs/ai#assistant) is not available to you in an interview.
 
 ## After the interview
 
-When the interviewer finishes, your work is saved and you can no longer change it. If the interviewer shares feedback or a recording, you find it on the page of the interview under **My interviews**. Otherwise ask them.
+When the interviewer finishes, your work is saved and you can no longer change it. You can come back into the room for 15 minutes, for example if your connection dropped. Then the room is closed for you.
+
+The page of the interview stays open. If the interviewer shares feedback or a recording, you find it there, under **My interviews**. Otherwise ask them.
 
 ## If the link does not work
 
@@ -48,4 +54,5 @@ When the interviewer finishes, your work is saved and you can no longer change i
 | --- | --- |
 | This link is incomplete | Copy the whole link from the message and open it again. |
 | You can't join with this link | It was used, has expired or was stopped. Ask for a new one. |
+| This interview is finished, so you cannot open its room any more. | Press **See what was shared with you**. |
 | This room is private. Ask the owner for an invite. | You are signed in with another account, or you have not used your invite link yet. |

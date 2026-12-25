@@ -3,6 +3,7 @@ import { cloneShape, newShapeId, parseShape, shapesFromRows, type Shape } from '
 import { History, applyEdit, changedFields, copyShapes, deletionOf, mergeSaved, mergeWhileDragging, pasteShapes, type Edit } from './edits';
 import { umlSlideElements } from './uml-slides';
 import { layoutConnectors } from './uml';
+import { aimArrows } from './arrow';
 
 const box = (id: string, x = 0): Shape =>
     ({ type: 'class', id, kind: 'class', name: id, fields: ['f'], methods: [], x, y: 0, width: 180 });
@@ -48,6 +49,126 @@ describe('deleting', () => {
         expect(ids(shapes)).toEqual(['A']);
         history.redo(shapes);
         expect(ids(shapes)).toEqual(['A', 'B', 'theirs']);
+    });
+});
+
+describe('arrows that are joined to shapes', () => {
+    const arrow = (id: string, fromId?: string, toId?: string, label?: string) =>
+        ({ type: 'arrow', id, startX: 0, startY: 0, endX: 900, endY: 0, ...(fromId && { fromId }), ...(toId && { toId }), ...(label && { label }) }) as Shape & { type: 'arrow' };
+    const start = (...arrows: Shape[]) => { const s = setup([box('A'), box('B', 400), ...arrows]); aimArrows(s.shapes); return s; };
+    const at = (shapes: Shape[], id: string) => shapes.find(s => s.id === id) as Shape & { type: 'arrow' };
+    /** What everybody else has after these messages. */
+    const receive = (theirs: Shape[], messages: ReturnType<typeof applyEdit>) => {
+        for (const m of messages) {
+            if (m.type === 'chat') theirs.push(JSON.parse(m.message).shape);
+            else if (m.type === 'update_shape') theirs[theirs.findIndex(s => s.id === m.shape.id)] = cloneShape(m.shape);
+            else theirs.splice(theirs.findIndex(s => s.id === m.shapeId), 1);
+        }
+        aimArrows(theirs);
+        return theirs;
+    };
+
+    it('stay where they are when a shape is deleted, and one undo joins them again', () => {
+        const { shapes, history, commit } = start(arrow('ab', 'A', 'B', 'HTTP'));
+        const joined = cloneShape(at(shapes, 'ab')), theirs = shapes.map(cloneShape);
+
+        const sent = commit(deletionOf(shapes, ['B']));
+        const { toId: _, ...loose } = joined;
+        expect(shapes).toEqual([box('A'), loose]);
+        // The arrow is told first, or others would have an arrow to a shape that is gone
+        expect(sent.map(m => m.type)).toEqual(['update_shape', 'delete_shape']);
+        expect(receive(theirs, sent)).toEqual(shapes);
+
+        const restored = history.undo(shapes);
+        expect(at(shapes, 'ab')).toEqual(joined);
+        expect(ids(shapes)).toEqual(['A', 'B', 'ab']);
+        expect(ids(receive(theirs, restored))).toEqual(ids(shapes));
+        expect(at(theirs, 'ab')).toEqual(joined);
+    });
+
+    it('are loose at their new place when the delete is done again after a move', () => {
+        const { shapes, history, commit } = start(arrow('ab', 'A', 'B'));
+        commit(deletionOf(shapes, ['B']));
+        history.undo(shapes);
+        // Someone else moves the box
+        shapes[shapes.findIndex(s => s.id === 'B')] = { ...box('B', 400), y: 300 } as Shape;
+        aimArrows(shapes);
+        const { toId: _, ...now } = at(shapes, 'ab');
+        expect(now.endY).toBeGreaterThan(250);
+        history.redo(shapes);
+        expect(shapes).toEqual([box('A'), now]);
+        history.undo(shapes);
+        expect(at(shapes, 'ab')).toMatchObject({ fromId: 'A', toId: 'B', endY: now.endY });
+    });
+
+    it('are left alone by an undo when someone has deleted or loosened them since', () => {
+        const { shapes, history, commit } = start(arrow('ab', 'A', 'B'), arrow('ba', 'B', 'A'));
+        commit(deletionOf(shapes, ['B']));
+        history.undo(shapes);
+        shapes.splice(shapes.findIndex(s => s.id === 'ab'), 1);
+        const moved = { ...arrow('ba'), startX: 77 };
+        shapes[shapes.findIndex(s => s.id === 'ba')] = moved;
+        history.redo(shapes);
+        expect(shapes).toEqual([box('A'), moved]);
+    });
+
+    it('keep what someone else changed on them while the shape was gone', () => {
+        const { shapes, history, commit } = start(box('C', 800), arrow('label', 'A', 'B'), arrow('moved', 'A', 'B'), arrow('other', 'A', 'B'), arrow('gone', 'A', 'B'));
+        commit(deletionOf(shapes, ['B']));
+        at(shapes, 'label').label = 'HTTP';
+        Object.assign(at(shapes, 'moved'), { endX: 77, endY: 88 });
+        at(shapes, 'other').toId = 'C';
+        shapes.splice(shapes.findIndex(s => s.id === 'gone'), 1);
+        const sent = history.undo(shapes);
+        expect(at(shapes, 'label')).toMatchObject({ fromId: 'A', toId: 'B', label: 'HTTP' });
+        expect(at(shapes, 'moved')).toMatchObject({ fromId: 'A', endX: 77, endY: 88 });
+        expect(at(shapes, 'moved').toId).toBeUndefined();
+        expect(at(shapes, 'other').toId).toBe('C');
+        expect(at(shapes, 'gone')).toBeUndefined();
+        // Arrows that did not change are not sent, or they would overwrite newer changes
+        expect(sent.map(m => m.type)).toEqual(['chat', 'update_shape']);
+    });
+
+    it('become loose when "add box" is undone, and are joined by redo', () => {
+        const { shapes, history, commit } = setup([box('A')]);
+        commit([{ after: box('B', 400) }]);
+        shapes.push(arrow('theirs', 'A', 'B'));
+        aimArrows(shapes);
+        history.undo(shapes);
+        expect(ids(shapes)).toEqual(['A', 'theirs']);
+        expect(at(shapes, 'theirs').toId).toBeUndefined();
+        history.redo(shapes);
+        expect(at(shapes, 'theirs')).toMatchObject({ fromId: 'A', toId: 'B' });
+    });
+
+    it('go away when they are deleted along with their shapes', () => {
+        const { shapes, history, commit } = start(arrow('ab', 'A', 'B'));
+        const before = shapes.map(cloneShape);
+        expect(commit(deletionOf(shapes, ['A', 'ab', 'B'])).map(m => m.type)).toEqual(['delete_shape', 'delete_shape', 'delete_shape']);
+        history.undo(shapes);
+        expect(ids(shapes)).toEqual(ids(before));
+        expect(at(shapes, 'ab')).toEqual(at(before, 'ab'));
+    });
+
+    it('are copied with their shapes, and point at the copies', () => {
+        const { shapes } = start(arrow('ab', 'A', 'B', 'HTTP'));
+        const pasted = pasteShapes(copyShapes(shapes, ['A', 'B']));
+        expect(pasted.map(s => s.type)).toEqual(['class', 'class', 'arrow']);
+        expect(pasted[2]).toMatchObject({ fromId: pasted[0]!.id, toId: pasted[1]!.id, label: 'HTTP' });
+    });
+
+    it('are loose where the shape was not copied, and do not land on the original', () => {
+        const { shapes } = start(arrow('ab', 'A', 'B'));
+        const original = at(shapes, 'ab');
+        const [alone] = pasteShapes(copyShapes(shapes, ['ab'])) as [Shape & { type: 'arrow' }];
+        expect(JSON.parse(JSON.stringify(alone))).toEqual({ type: 'arrow', id: alone.id, startX: original.startX + 20, startY: original.startY + 20, endX: original.endX + 20, endY: original.endY + 20 });
+        const [a, half] = pasteShapes(copyShapes(shapes, ['A', 'ab'])) as [Shape, Shape & { type: 'arrow' }];
+        expect([half.fromId, half.toId]).toEqual([a.id, undefined]);
+    });
+
+    it('keep words that someone writes while they are dragged', () => {
+        const ours = { ...arrow('ab', 'A'), endX: 5 }, theirs = arrow('ab', 'A', 'B', 'gRPC');
+        expect(JSON.parse(JSON.stringify(mergeWhileDragging(ours, theirs)))).toEqual({ ...ours, label: 'gRPC' });
     });
 });
 

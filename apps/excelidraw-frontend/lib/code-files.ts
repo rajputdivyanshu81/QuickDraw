@@ -37,7 +37,7 @@ export function totalChars(doc: Y.Doc): number {
 const STARTERS = new Set(CODE_LANGUAGES.map(l => CODE_LANGUAGE_INFO[l].starter));
 
 /** The file every room begins with, or another plain starter, as long as nobody has changed it. */
-export const isPlainStarter = (file: CodeFile) => STARTERS.has(file.text.toString());
+export const isPlainStarter = (file: CodeFile) => file.text.toString() === CODE_LANGUAGE_INFO[file.language].starter;
 
 /** Starter files nobody has changed are left out. */
 function writtenFiles(doc: Y.Doc) {
@@ -129,4 +129,17 @@ export function setLanguage(doc: Y.Doc, id: string, language: CodeLanguage) {
             text.insert(0, CODE_LANGUAGE_INFO[language].starter);
         }
     });
+}
+
+/** The editor keeps changes with this origin for undo, like typing. */
+export const REPLACED = 'replaced';
+
+/** Puts other code into a file, for example an earlier answer. */
+export function replaceCode(doc: Y.Doc, id: string, code: string) {
+    const text = filesMap(doc).get(id)?.get('text');
+    if (!(text instanceof Y.Text)) return;
+    doc.transact(() => {
+        text.delete(0, text.length);
+        text.insert(0, code);
+    }, REPLACED);
 }

@@ -9,7 +9,7 @@ The site uses this API. It is not a public product with a fixed version, so rout
 
 - On your computer the server runs at `http://localhost:3001`.
 - Bodies and answers are JSON. A request can have up to 50 MB.
-- Send the session token from Clerk in a header. Every route needs it, except `GET /room/:slug`.
+- Send the session token from Clerk in a header. Every route needs it, except `GET /room/:slug`, `GET /health` and `POST /reminders/run`.
 
   ```http
   GET /chats/42 HTTP/1.1
@@ -34,7 +34,7 @@ An error has a status code and a `message` for people:
 | 409 | Not possible at this moment, for example after an interview has finished |
 | 410 | The invite link is not valid, has expired or was used |
 | 429 | Too many requests |
-| 501 | This server has no video service, or running code is turned off |
+| 501 | This server has no video service or no email service, or running code is turned off |
 | 502 | An outside service did not answer |
 | 503 | The database is not ready |
 
@@ -47,6 +47,13 @@ An error has a status code and a `message` for people:
 | `GET /chats/:roomId` | Shapes on the board, oldest first, up to 1,000. Returns `messages` and `nextCursor`. Send `?after=` with that cursor to get more, until it is `null`. |
 | `GET /document/:roomId` | The shared notes as HTML, in `document` |
 | `PUT /document/:roomId` | Replaces the shared notes. Body: `document` |
+| `GET /rooms` | Boards that you made, last opened first, up to 500. Returns `boards`, and `more` if there are older ones. |
+| `PATCH /rooms/:roomId` | Renames your board. Body: `title`, up to 80 characters. An empty one takes the name away. Returns `board`. |
+| `DELETE /rooms/:roomId` | Deletes your board with everything in it, for everyone |
+
+`GET /chats` and `GET /document` answer a candidate with 403 when the room is closed, 15 minutes after the finish.
+
+The three `/rooms` routes know only your own boards. For a board of someone else, an interview or an unknown number the answer is 404. The list also leaves out the rooms behind DSA practice pages. `:roomId` must be the number here. If a recording of the board is not ready yet, deleting it answers with 409. After a delete, send [`room_deleted`](/docs/api/ws#room-and-board) over the WebSocket, which closes the board for everyone who has it open.
 
 `POST /room` has two unusual answers. If the name is too short or too long, the status is 200, with the message "Incorrect inputs" and without a `roomId`. If the name is taken, the status is 411.
 
@@ -97,9 +104,14 @@ An error has a status code and a `message` for people:
 | --- | --- | --- |
 | `POST /interviews/:roomId/invites` | Interviewer | Body: `role` (`CANDIDATE` or `INTERVIEWER`) and `expiresInHours`, 1 to 168. Returns the `token` this one time. |
 | `GET /interviews/:roomId/invites` | Interviewer | The links, without their tokens |
+| `POST /interviews/:roomId/invitation` | Interviewer | Emails an invitation with a new link to the saved address of the candidate. Body: `timeZone`, for example `Asia/Kolkata` |
 | `DELETE /interviews/:roomId/invites/:inviteId` | Interviewer | Stops a link that was not used |
 | `POST /interviews/invites/accept` | Everyone | Body: `token`. Returns `roomId`, `role` and `joined`. |
 | `DELETE /interviews/:roomId/members/:userId` | Interviewer | Removes a candidate. The owner can remove everyone else. |
+
+The invitation answers with 409 if there is no address, if the interview has started or is cancelled, or if the last invitation is less than 10 minutes old. After 20 emails in a day the answer is 429. If the email service fails, it is 502.
+
+When the candidate was invited by email, `PUT /interviews/:roomId/schedule` and `PUT /interviews/:roomId/cancelled` also email a new time or a cancellation. Then the answer has `told`: `sent`, `failed` or `limit`. The change is saved in all three cases.
 
 ### During and after
 
@@ -129,6 +141,43 @@ The names of the seven scores are `requirements`, `classDesign`, `relationships`
 
 You only reach your own questions. Every field is optional, so that drafts can be saved. The answer has a list `missing` that says what a question still needs.
 
+## DSA practice
+
+| Route | What it does |
+| --- | --- |
+| `GET /dsa/progress` | What you tried and solved. Returns `progress`, and `days` with the dates on which you pressed Submit. |
+| `PUT /dsa/progress/:problemId` | Saves the result of a Submit |
+| `POST /dsa/practice/:problemId` | Returns `roomId`, the private room that holds your code for this problem. The first call makes it. |
+| `GET /dsa/submissions/:problemId` | Your kept answers, newest first, without the code. Returns `submissions`. |
+| `GET /dsa/submissions/:problemId/:id` | One answer with its `code`, in `submission` |
+
+You only reach your own data. An unknown problem gives 404. The ids are in `packages/common/src/dsa.ts`.
+
+```json Body of PUT /dsa/progress/two-sum
+{
+    "room": "42",
+    "result": {
+        "solved": true,
+        "language": "python",
+        "day": "2027-01-15",
+        "submission": {
+            "id": "7f8b2c1e-3d4a-4b5c-8d6e-9f0a1b2c3d4e",
+            "code": "def two_sum(nums, target): ...",
+            "passed": 12,
+            "total": 12
+        }
+    }
+}
+```
+
+- `room` is the room in which you pressed Submit. For a room with an interview the answer is 409, and nothing is saved.
+- `language` is `java`, `python`, `cpp` or `typescript`.
+- `day` is the date where the person is. It is optional, and is left out if it is not today anywhere on earth.
+- `submission` is optional. Make a new `id` for each Submit. The same `id` is saved only once. `code` has up to 20,000 characters.
+
+> [!NOTE]
+> The browser reports these results, so they prove nothing. Do not use them to judge a candidate.
+
 ## Calls and recordings
 
 | Route | Who | What it does |
@@ -151,7 +200,7 @@ The key of the user is part of the body, as `ai` with `provider`, `apiKey` and `
 
 | Route | What it does |
 | --- | --- |
-| `POST /ai-chat` | Body: `messages`, 1 to 20, and `ai`. Returns `content`. |
+| `POST /ai-chat` | Body: `messages`, 1 to 20, `ai`, and optionally `board`, the diagram as text with up to 12,000 characters. Returns `content`. |
 | `POST /ai/check` | Body: `ai`. Sends one short message to see if the key works |
 | `POST /api/livekit/token` | A token for a call with the AI interviewer |
 
@@ -166,6 +215,15 @@ Errors from the AI also have a `code`: `AI_KEY_MISSING`, `AI_KEY_REJECTED`, `AI_
 
 The `outcome` is `finished`, `compile_error`, `crashed`, `stopped` or `too_much_output`. The status is 200 in all these cases, because the server did its job.
 
+## For the server itself
+
+| Route | What it does |
+| --- | --- |
+| `GET /health` | Says that the server is awake: `{"status":"ok"}`. No login, and it does not ask the database. The WebSocket server has the same route. |
+| `POST /reminders/run` | Hands the reminders of the next three days to the email service. Send `Authorization: Bearer` with the value of `REMINDER_SECRET`. Returns `checked`, `failed` and `more`. |
+
+The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
+
 ## Limits
 
 | Route | Limit for each person |
@@ -176,7 +234,9 @@ The `outcome` is `finished`, `compile_error`, `crashed`, `stopped` or `too_much_
 | `POST /ai/check` | 10 in a minute |
 | `POST /interviews/:roomId/review` | 5 in 10 minutes |
 | `POST /interviews/invites/accept` | 10 in a minute |
+| `POST /interviews/:roomId/invitation` | 20 emails in a day, together with emails about changes |
 | `POST /rooms/:roomId/call` | 20 in a minute |
+| `POST /reminders/run` | 20 in a minute for everyone together |
 | `POST /api/livekit/token` | 20 in a minute for each network address |
 
 The code for a run has up to 150,000 characters and the input up to 10,000. Output and errors are cut at 50,000 characters each.
