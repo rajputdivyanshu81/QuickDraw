@@ -3,7 +3,7 @@ import {useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo} from
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useAuth } from "@clerk/nextjs";
+import { useAuth, useUser } from "@clerk/nextjs";
 import { Eye, MessageSquare } from "lucide-react";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
 import type { RoomAccessMessage } from "@repo/common/share";
@@ -93,6 +93,7 @@ export function Canvas({
     const [selectedTool, setSelectedTool] = useState<Tool>("rect");
     const [selectedColor, setSelectedColor] = useState<string>("black");
     const [zoom, setZoom] = useState<number>(1);
+    const { user } = useUser();
     const myUserInfo = useMemo(() => {
         if (!token) return { userId: "anon", name: "Guest" };
         try {
@@ -127,7 +128,10 @@ export function Canvas({
 
     // What this person has beside the board. An interview with a round decides it for everyone.
     const searchParams = useSearchParams();
-    const [choice, setChoice] = useState(() => readScreen(searchParams));
+    const [picked, setChoice] = useState(() => readScreen(searchParams));
+    // In a company interview the interviewer gives the problem, so a candidate gets no list to pick from
+    const isGivenProblem = isCandidate && interview.mode === "company";
+    const choice = isGivenProblem ? { ...picked, problemId: null } : picked;
     /** Kept while they look at another screen. Only the one in view is in the address. */
     const [problems, setProblems] = useState<Partial<Record<Screen, string | null>>>({ [choice.screen]: choice.problemId });
     const choose = (next: ScreenChoice) => {
@@ -145,7 +149,7 @@ export function Canvas({
     const keepsProgress = onDsa && status.refused;
     const { markOf, save: saveProgress } = useDsaProgress(useInterviewsApi(), roomId, keepsProgress);
     const isLldScreen = track ? track === "LLD" : screen === "lld";
-    const tabs = tabsFor(track, screen);
+    const tabs = tabsFor(track, screen).filter((name) => track || !isGivenProblem || name !== "Brief");
 
     // Each screen remembers how it was left
     const layout = track || waiting ? "interview" : screen;
@@ -271,7 +275,7 @@ export function Canvas({
     const sheetColor = sheet ?? (light ? LIGHT_SHEET : DARK_SHEET);
     const pictureColor = sheet ?? "#ffffff";
     // It would do the candidate's work, also when the interviewer turned the AI interviewer on
-    const noAssistant = isCandidate && interview.mode === "company";
+    const noAssistant = isGivenProblem;
     const [diagramText, setDiagramText] = useState("");
     const [codeText, setCodeText] = useState("");
 
@@ -692,7 +696,7 @@ export function Canvas({
                                     <div {...panelOf("Code")}>
                                         {/* A new copy on locking or unlocking shows exactly what the server has */}
                                         {opened.code && (
-                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={myUserInfo.name} onCodeChange={setCodeText}
+                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={user?.fullName || user?.username || myUserInfo.name} onCodeChange={setCodeText}
                                                 outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
                                         )}
                                     </div>

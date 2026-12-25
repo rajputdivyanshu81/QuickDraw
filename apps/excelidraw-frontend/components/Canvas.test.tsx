@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({ initDraw: vi.fn(), mounts: { code: 0, notes: 0
 vi.mock("@/draw", () => ({ initDraw: mocks.initDraw }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
-vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "me", getToken: async () => "jwt" }) }));
+vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "me", getToken: async () => "jwt" }), useUser: () => ({ user: null }) }));
 vi.mock("next/dynamic", async () => {
     const { useEffect } = await import("react");
     return {
@@ -205,7 +205,7 @@ it("an interviewer keeps the problem, but the address they may share does not ha
     expect(window.location.search).toBe("?screen=dsa");
     expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
 
-    for (const other of [{ mode: "solo" }, { role: "CANDIDATE" }] as const) {
+    for (const other of [{ mode: "solo" }] as const) {
         await show(interview(other));
         await pick("valid-brackets");
         expect(window.location.search).toBe("?screen=dsa&problemId=valid-brackets");
@@ -261,6 +261,20 @@ it("interviews with a round have no switch and ignore the address", async () => 
     expect(visible("fake notes")).toBe(true);
     expect([tabs(), $("nav")!.dataset.text]).toEqual(["", "Notes"]);
     expect(mocks.notesProps).toMatchObject({ problemId: "tinyurl", tabbed: false });
+});
+
+it("a candidate can switch the screen, but gets no list of problems", async () => {
+    await open("?screen=dsa&problemId=two-sum", interview({ role: "CANDIDATE" }));
+    expect(switcher()).not.toBeNull();
+    expect(tabs()).toBe("Notes* Code");
+    expect($('[aria-label="Problem"]')).toBeNull();
+    expect(mocks.codeProps.run).toMatchObject({ problemId: null });
+    await press("HLD");
+    expect($('[aria-label="Problem"]')).toBeNull();
+    expect($('[aria-label="fake notes"]')).not.toBeNull();
+
+    await open("?screen=dsa", interview({ role: "INTERVIEWER" }));
+    expect($('[aria-label="Problem"]')).not.toBeNull();
 });
 
 it("a candidate who waits sees only that, with or without a round", async () => {
