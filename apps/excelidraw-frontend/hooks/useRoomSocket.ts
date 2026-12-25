@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
+import type { RoomAccessMessage } from "@repo/common/share";
 import { WS_URL } from "@/config";
 import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
 import { ASLEEP_AFTER_MS, wakeBackends } from "@/lib/wake-backends";
@@ -16,6 +17,8 @@ export function useRoomSocket(roomId: string) {
     const [status, setStatus] = useState<RoomSocketStatus>("connecting");
     const [token, setToken] = useState<string | null>(null);
     const [everLive, setEverLive] = useState(false);
+    /** What this person may do here. The server says it on joining and again when it changes. */
+    const [access, setAccess] = useState<RoomAccessMessage | null>(null);
     /** Why the first connection takes long. null: it does not, or the server did answer. */
     const [server, setServer] = useState<"waking" | "unreachable" | null>(null);
 
@@ -33,8 +36,14 @@ export function useRoomSocket(roomId: string) {
             if (room.status === "live") setEverLive(true);
         });
         // Without this, someone refused entry would draw on a board that never saves.
+        let inside = false;
         room.addEventListener("message", (event) => {
             const data = JSON.parse((event as MessageEvent).data);
+            if (data.type === "room_access") {
+                inside = true;
+                setAccess({ id: data.id, role: data.role, canEdit: data.canEdit });
+                return;
+            }
             if (data.type !== "room_denied" && data.type !== "room_error") return;
             room.close();
             setFinished(data.reason === "finished");
@@ -46,7 +55,9 @@ export function useRoomSocket(roomId: string) {
                     ? "This board was deleted by its owner."
                     : data.reason === "missing"
                         ? "This room does not exist. Check the link and try again."
-                        : "This room is private. Ask the owner for an invite.");
+                        : inside
+                            ? "You can't open this room any more. Its owner changed who may be in it."
+                            : "This room is private. Ask its owner for the link or an invite.");
         });
         setSocket(room);
 
@@ -64,7 +75,7 @@ export function useRoomSocket(roomId: string) {
         };
     }, [roomId, isLoaded, isSignedIn, getToken]);
 
-    return { error, finished, socket, status, token, everLive, server };
+    return { error, finished, socket, status, token, everLive, server, access };
 }
 
 const SETTLE_MS = 2000;

@@ -4,8 +4,9 @@ import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useAuth } from "@clerk/nextjs";
-import { MessageSquare } from "lucide-react";
+import { Eye, MessageSquare } from "lucide-react";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
+import type { RoomAccessMessage } from "@repo/common/share";
 import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
 import { DARK_SHEET, LIGHT_SHEET } from "@/draw/ink";
 import type { Shape } from "@/draw/shapes";
@@ -21,6 +22,7 @@ import { PPTBuilder, type Slide } from "./PPTBuilder";
 import { ProblemPanel } from "./ProblemPanel";
 import { RoomRail, type RoomView } from "./RoomRail";
 import { ScreenBar } from "./ScreenBar";
+import { ShareDialog } from "./ShareDialog";
 import { Timer } from "./Timer";
 import { Toolbar, type Tool } from "./Toolbar";
 import { VoiceInterviewer } from "./VoiceInterviewer";
@@ -71,12 +73,15 @@ export function Canvas({
     roomId,
     socket,
     token,
-    interviewStatus: status
+    interviewStatus: status,
+    access = null
     }: {
     socket: WebSocket;
     roomId: string;
     token: string;
     interviewStatus: InterviewStatus;
+    /** null until the server says it. It refuses what is not allowed in any case. */
+    access?: RoomAccessMessage | null;
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const boardRef = useRef<HTMLDivElement>(null);
@@ -246,8 +251,14 @@ export function Canvas({
     // For what follows the interview and not the screen
     const isLld = track === "LLD";
     // The server enforces this too. After the end a candidate can only look.
-    const locked = isCandidate && (!!live?.endedAt
+    const workLocked = isCandidate && (!!live?.endedAt
         || (!!interview.workLocksAt && Date.parse(interview.workLocksAt) <= Date.now()));
+    /** Somebody shared the board with them to look at. */
+    const viewOnly = access?.canEdit === false;
+    const locked = workLocked || viewOnly;
+    const [sharing, setSharing] = useState(false);
+    // A company interview has invitations. There, and as a guest on an older board, the address is all there is to share.
+    const canShare = access && (interview ? interview.mode === "solo" : status.refused) && access.role !== "GUEST";
     const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
     // With our own video nobody needs to share this window
     const call = useRoomCall();
@@ -375,7 +386,9 @@ export function Canvas({
             setSequenceTarget(null);
             setPanel((open) => open === "icons" ? null : open);
         }
-    }, [locked]);
+        // Taking a picture for a slide needs a tool
+        if (viewOnly) setPanel((open) => open === "slides" ? null : open);
+    }, [locked, viewOnly]);
 
     const [slides, setSlides] = useState<Slide[]>([]);
     const handleCapture = (captured: Omit<Slide, "id">) => {
@@ -459,7 +472,8 @@ export function Canvas({
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [canvasRef, roomId, socket, measured, token]); 
+        // Loaded again when the owner changes what this person may do: the server refused what was still on its way
+    }, [canvasRef, roomId, socket, measured, token, viewOnly]); 
 
     const [pictureTooLarge, setPictureTooLarge] = useState(false);
     const handleImageUpload = (file: File) => {
@@ -552,7 +566,7 @@ export function Canvas({
             {callView.on && <PointerRing />}
             {live && interview && (
                 <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onStage={setStage} onPause={setPaused}
-                    confirmStart={interview.mode === "company"} locked={locked} callView={callView}
+                    confirmStart={interview.mode === "company"} locked={workLocked} callView={callView}
                     reveal={canUsePanel && (
                         <RevealButton
                             roomId={roomId}
@@ -569,6 +583,11 @@ export function Canvas({
                     tools={canUsePanel ? { label: panelTitle(interview.mode), ...toggle("tools") } : undefined}
                 />
             )}
+            {viewOnly && (
+                <p role="status" className="flex shrink-0 items-center gap-2 border-b border-line bg-raised px-3 py-1.5 text-[13px]">
+                    <Eye className="h-4 w-4 shrink-0" aria-hidden />You can only look at this board. To change something, ask its owner.
+                </p>
+            )}
             {canSwitch && <ScreenBar screen={screen} onScreen={switchScreen} />}
             {details && interview && !live?.endedAt && <RequirementStrip key={String(waiting)} followUps={interview.followUps} large={callView.on} />}
 
@@ -580,8 +599,9 @@ export function Canvas({
                     onHelp={() => setHelpOpen(true)}
                     themed={!callView.on}
                     boards={status.refused}
+                    onShare={canShare ? () => setSharing(true) : undefined}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
-                    ai={<div className={callView.on && !aiEnabled ? "hidden" : "contents"}>
+                    ai={<div className={(callView.on && !aiEnabled) || viewOnly ? "hidden" : "contents"}>
                         <VoiceInterviewer
                             roomId={roomId}
                             aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
@@ -660,7 +680,7 @@ export function Canvas({
                                     <div {...panelOf("Notes")}>
                                         {opened.notes && (
                                             <DocumentEditor
-                                                key={roomId}
+                                                key={`${roomId}:${viewOnly}`}
                                                 roomId={roomId}
                                                 problemId={briefInNotes}
                                                 readOnly={locked}
@@ -720,7 +740,7 @@ export function Canvas({
                             pointers={others > 0 ? { hidden: pointersHidden, onToggle: togglePointers } : undefined}
                             icons={locked ? undefined : toggle("icons")}
                             assistant={callView.on || noAssistant ? undefined : toggle("assistant")}
-                            slides={callView.on ? undefined : toggle("slides")}
+                            slides={callView.on || viewOnly ? undefined : toggle("slides")}
                         />
                         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
                             {!locked && <Toolbar selectedTool={selectedTool} onSelect={pickTool} selectedColor={selectedColor} onColorSelect={setSelectedColor} sheet={sheetColor} />}
@@ -812,6 +832,7 @@ export function Canvas({
                     </Notice>
                 )}
             </div>
+            {sharing && access && <ShareDialog access={access} practice={!!interview} onChanged={() => socket.send(JSON.stringify({ type: "sharing_changed", roomId }))} onClose={() => setSharing(false)} />}
             {helpOpen && <ShortcutHelp interview={inInterview} panels={viewKeys(waiting ? [] : tabs).map(({ view, key }) => [view === "Board" || view === "Split" ? view : tabLabel(view, !!track), key])} onClose={() => setHelpOpen(false)} />}
         </div>
     );

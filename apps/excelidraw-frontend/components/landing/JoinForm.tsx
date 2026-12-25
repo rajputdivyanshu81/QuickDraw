@@ -3,14 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
-
-/** Accepts a room id or a pasted room link. Returns null if it is neither. */
-function parseRoomId(input: string) {
-    const value = input.trim();
-    const id = value.includes("/canvas/") ? value.split("/canvas/").pop()! : value;
-    const clean = id.split(/[/?#]/)[0];
-    return /^[\w-]+$/.test(clean) ? clean : null;
-}
+import { parseRoomLink } from "@/lib/interview-labels";
 
 export default function JoinForm() {
     const router = useRouter();
@@ -25,9 +18,11 @@ export default function JoinForm() {
             createRoom();
             return;
         }
-        const id = parseRoomId(roomLink);
-        if (id) router.push(`/canvas/${id}`);
-        else setLinkError("That doesn't look like a QuickDraw room link.");
+        // The name of an older board also works here
+        const name = /^[\w-]+$/.exec(roomLink.trim())?.[0];
+        const link = parseRoomLink(name && !/^\d+$/.test(name) ? `/canvas/${name}` : roomLink, window.location.origin);
+        if ("path" in link) router.push(link.path);
+        else setLinkError(link.problem);
     };
 
     const message = linkError || error;

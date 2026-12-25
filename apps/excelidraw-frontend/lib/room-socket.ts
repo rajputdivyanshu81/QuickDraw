@@ -1,5 +1,5 @@
 /** Kept while offline and sent after reconnecting. Cursors, the laser and who is in the call would be out of date by then. */
-const KEEP = new Set(["chat", "update_shape", "delete_shape", "group_message"]);
+const KEEP = new Set(["chat", "update_shape", "delete_shape", "group_message", "sharing_changed"]);
 const MAX_KEPT = 2000;
 const MAX_DELAY_MS = 15000;
 /** A connection must last this long before the next retry starts from a short delay again. */

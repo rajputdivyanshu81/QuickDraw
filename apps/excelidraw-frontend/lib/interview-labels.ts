@@ -2,12 +2,15 @@ import { AcceptInviteSchema } from "@repo/common/interview";
 import { PRACTICE_TRACKS } from "@/config/practice-tracks";
 import type { Interview, Role } from "./interviews-api";
 import { inviteUrl } from "./invite-token";
+import { readShareKey, shareHash } from "./share-link";
 
 export const ROLE_LABELS: Record<Role, string> = {
     OWNER: "Owner",
     INTERVIEWER: "Interviewer",
     CANDIDATE: "Candidate",
     GUEST: "Guest",
+    EDITOR: "Can edit",
+    VIEWER: "Can only look",
 };
 
 type Problem = Pick<Interview, "track" | "problemId" | "question">;
@@ -35,7 +38,7 @@ export type RoomLink = { path: string; invite: boolean } | { problem: string };
 const MAX_ROOM = 2147483647;
 
 /**
- * Reads what someone pasted: a room link, an invite link or a room number. `origin` is this site.
+ * Reads what someone pasted: a room link, with or without a secret key, an invite link or a room number. `origin` is this site.
  * The path is built again from its parts, so nothing pasted here can lead to another site.
  */
 export function parseRoomLink(input: string, origin: string): RoomLink {
@@ -74,7 +77,9 @@ export function parseRoomLink(input: string, origin: string): RoomLink {
     if (kind === "canvas" && key && key.length <= 64 && rest.length === 0) {
         if (!isRoom(key)) return { problem: "There is no room with this number." };
         const kept = new URLSearchParams([...url.searchParams].filter(([name]) => ["interview", "screen", "problemId"].includes(name)));
-        return { path: `/canvas/${encodeURIComponent(key)}${kept.size ? `?${kept}` : ""}`, invite: false };
+        const share = readShareKey(url.hash);
+        if (share.status === "broken") return { problem: "This link is incomplete. Copy the whole link and paste it again." };
+        return { path: `/canvas/${encodeURIComponent(key)}${kept.size ? `?${kept}` : ""}${share.status === "ready" ? shareHash(share.key) : ""}`, invite: false };
     }
     if (kind === "interviews" && key && /^\d+$/.test(key) && isRoom(key) && rest.length === 0) return { path: `/interviews/${Number(key)}`, invite: false };
     return { problem: "This link does not open a room. Room links look like " + `${host}/canvas/123.` };

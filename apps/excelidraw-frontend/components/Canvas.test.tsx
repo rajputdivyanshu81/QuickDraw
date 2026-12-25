@@ -33,8 +33,8 @@ vi.mock("./DocumentEditor", async () => {
     };
 });
 vi.mock("./RoomRail", () => ({
-    RoomRail: ({ view, onView, textLabel, ai, talk }: { view: string; onView: (view: string) => void; textLabel: string; ai: React.ReactNode; talk: React.ReactNode }) => (
-        <nav data-view={view} data-text={textLabel}>
+    RoomRail: ({ view, onView, textLabel, ai, talk, onShare }: { view: string; onView: (view: string) => void; textLabel: string; ai: React.ReactNode; talk: React.ReactNode; onShare?: () => void }) => (
+        <nav data-view={view} data-text={textLabel} data-share={onShare ? "window" : "address"}>
             {["document", "both", "canvas"].map((v) => <button key={v} data-to={v} onClick={() => onView(v)} />)}{ai}{talk}
         </nav>
     )
@@ -47,6 +47,7 @@ vi.mock("./UmlEditor", () => ({ UmlEditor: () => null }));
 vi.mock("./SequenceEditor", () => ({ MARGIN: 0, MAX_HEIGHT: 0, SequenceEditor: () => null }));
 vi.mock("./interview/InterviewerPanel", () => ({ panelTitle: () => "Tools", InterviewerPanel: ({ open }: { open: boolean }) => <i data-tools={String(open)} /> }));
 
+import type { RoomAccessMessage } from "@repo/common/share";
 import { Canvas } from "./Canvas";
 
 let root: Root, box: HTMLElement;
@@ -61,7 +62,7 @@ const interview = (change: Partial<LiveInterview>) => ({
     } }
 }) as unknown as InterviewStatus;
 
-const show = (status = ORDINARY) => act(async () => root.render(<Canvas roomId="1" socket={socket} token={`a.${btoa('{"sub":"me"}')}.c`} interviewStatus={status} />));
+const show = (status = ORDINARY, access?: RoomAccessMessage) => act(async () => root.render(<Canvas roomId="1" socket={socket} token={`a.${btoa('{"sub":"me"}')}.c`} interviewStatus={status} access={access} />));
 const open = async (query: string, status?: InterviewStatus) => {
     window.history.replaceState(null, "", `/canvas/1${query}`);
     await show(status);
@@ -99,6 +100,48 @@ it("an ordinary room opens on the board, with a switch", async () => {
     expect(switcher()!.textContent).toBe("BoardHLDLLDDSA");
     expect([view(), tabs(), $("nav")!.dataset.text]).toEqual(["canvas", "", "Notes"]);
     expect(mocks.mounts).toEqual({ code: 0, notes: 0 });
+});
+
+it("someone who may only look changes nothing, and that can change while the board is open", async () => {
+    await open("?screen=lld");
+    await press("Code");
+    const editor = { id: 1, role: "EDITOR", canEdit: true } as const;
+    await show(ORDINARY, editor);
+    expect($('[aria-label="Undo"]')).not.toBeNull();
+    expect(box.textContent).not.toContain("You can only look");
+    const loads = mocks.initDraw.mock.calls.length;
+
+    await show(ORDINARY, { id: 1, role: "VIEWER", canEdit: false });
+    expect($('[role="status"]')!.textContent).toContain("You can only look at this board");
+    for (const label of ["Undo", "Redo", "Upload an image", "Icons", "Slides"]) expect([label, $(`button[aria-label="${label}"]`)]).toEqual([label, null]);
+    expect($('[aria-label="AI Assistant"]')).not.toBeNull();
+    expect([mocks.codeProps.readOnly, mocks.notesProps.readOnly]).toEqual([true, true]);
+    // What the server refused goes away
+    expect(mocks.initDraw).toHaveBeenCalledTimes(loads + 1);
+
+    await show(ORDINARY, editor);
+    expect($('[aria-label="Undo"]')).not.toBeNull();
+    expect([mocks.codeProps.readOnly, mocks.notesProps.readOnly]).toEqual([false, false]);
+});
+
+it("a shared practice for looking does not say that the work is finished", async () => {
+    await open("");
+    await show(interview({ mode: "solo", role: "VIEWER", track: "LLD", problemId: "parking-lot" }), { id: 1, role: "VIEWER", canEdit: false });
+    expect(box.textContent).toContain("You can only look at this board");
+    expect(box.textContent).not.toContain("can no longer be changed");
+});
+
+it("the Share window is for boards and practice, not for company interviews or guests", async () => {
+    await open("");
+    const shares = async (status: InterviewStatus, role?: RoomAccessMessage["role"]) => {
+        await show(status, role && { id: 1, role, canEdit: role !== "VIEWER" });
+        return $("nav")!.dataset.share;
+    };
+    for (const role of ["OWNER", "EDITOR", "VIEWER"] as const) expect(await shares(ORDINARY, role)).toBe("window");
+    expect(await shares(interview({ mode: "solo" }), "OWNER")).toBe("window");
+    expect(await shares(ORDINARY, "GUEST")).toBe("address");
+    expect(await shares(ORDINARY)).toBe("address");
+    for (const role of ["OWNER", "INTERVIEWER", "CANDIDATE"] as const) expect(await shares(interview({ role }), role)).toBe("address");
 });
 
 it("switching keeps the board, the notes and the code, and remembers the tab", async () => {

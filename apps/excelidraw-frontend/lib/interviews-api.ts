@@ -6,8 +6,9 @@ import type { DsaProgress, DsaProgressList, DsaSubmission, SaveDsaProgress } fro
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
 import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
 import type { RunCode, RunResult } from "@repo/common/run";
+import type { LinkAccess, SharedRole, Sharing } from "@repo/common/share";
 
-export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST";
+export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST" | SharedRole;
 export type InviteRole = "INTERVIEWER" | "CANDIDATE";
 export type Track = "HLD" | "LLD";
 
@@ -352,6 +353,17 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         renameBoard: (roomId: number, title: string) => call<{ board: Board }>("PATCH", `/rooms${room(roomId)}`, { title }),
         /** With everything in it, for everyone. Its recordings are deleted one by one, so it can take a while. */
         deleteBoard: (roomId: number) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}`, undefined, 60_000),
+
+        /** Lets this person in with the key from a link. `joined` is false when they could open the board already. */
+        joinBoard: (roomId: number | string, key: string) => call<{ joined: boolean }>("POST", `/rooms${room(roomId)}/join`, { key }),
+        leaveBoard: (roomId: number) => call<{ success: true }>("DELETE", `/rooms${room(roomId)}/membership`),
+        /** Who may open a board. For its owner. After a change, send `sharing_changed` to the room. */
+        sharing: (roomId: number) => call<Sharing>("GET", `/rooms${room(roomId)}/sharing`),
+        changeSharing: (roomId: number, change: { linkAccess?: LinkAccess; newLink?: true }) => call<Sharing>("PUT", `/rooms${room(roomId)}/sharing`, change),
+        changePerson: (roomId: number, userId: string, role: SharedRole) =>
+            call<Sharing>("PUT", `/rooms${room(roomId)}/people/${encodeURIComponent(userId)}`, { role }),
+        /** Makes a new link too, or they could come straight back. */
+        removePerson: (roomId: number, userId: string) => call<Sharing>("DELETE", `/rooms${room(roomId)}/people/${encodeURIComponent(userId)}`),
 
         // Which DSA problems this person solved
         dsaProgress: () => call<DsaProgressList>("GET", "/dsa/progress"),

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
-import { MAX_BOARD_TITLE, type Board } from "@repo/common/board";
+import { MAX_BOARD_TITLE, type Board, type SharedBoard } from "@repo/common/board";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
 import { useInterviewsApi, useLoad, useRefresh } from "@/hooks/useInterviews";
 import { closeDeletedRoom } from "@/hooks/useRoomSocket";
@@ -12,7 +12,7 @@ import { InterviewApiError } from "@/lib/interviews-api";
 import { ErrorNote } from "./interview/ErrorNote";
 
 const PAGE = "/boards";
-const nameOf = (board: Board) => board.title ?? "Untitled board";
+const nameOf = (board: Pick<Board, "title">) => board.title ?? "Untitled board";
 
 /** The boards this person made, last used first. */
 export function Boards() {
@@ -35,7 +35,7 @@ export function Boards() {
             <div className="iv-title">
                 <div>
                     <h1>My boards</h1>
-                    <p className="iv-lead">The boards you made, last used first. Interviews are on <Link href="/interviews">their own page</Link>.</p>
+                    <p className="iv-lead">The boards you made, last used first, and the ones shared with you. Interviews are on <Link href="/interviews">their own page</Link>.</p>
                 </div>
                 <button type="button" className="qd-btn" disabled={isCreating} onClick={() => createRoom()}>{isCreating ? "Creating…" : "New board"}</button>
             </div>
@@ -62,7 +62,66 @@ export function Boards() {
                     {data.more && <p className="iv-hint">These are the {data.boards.length} you used last. Older boards still open from their link.</p>}
                 </section>
             )}
+            {!!data?.shared?.length && (
+                <section aria-labelledby="shared-title">
+                    <h2 id="shared-title">Shared with you</h2>
+                    <ul className="iv-list">
+                        {data.shared.map((board) => (
+                            <SharedRow key={board.roomId} board={board} onLeft={() => {
+                                setData((now) => now && { ...now, shared: now.shared?.filter((b) => b.roomId !== board.roomId) });
+                                setDeleted(`You left ${nameOf(board)}.`);
+                            }} />
+                        ))}
+                    </ul>
+                </section>
+            )}
         </>
+    );
+}
+
+/** A board of somebody else. */
+function SharedRow({ board, onLeft }: { board: SharedBoard; onLeft: () => void }) {
+    const api = useInterviewsApi();
+
+    const [asking, setAsking] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<unknown>(null);
+    const name = nameOf(board);
+    const leave = async () => {
+        setBusy(true);
+        setError(null);
+        try {
+            await api.leaveBoard(board.roomId);
+        } catch (e) {
+            // Removed by the owner meanwhile, or left in another window
+            if (!(e instanceof InterviewApiError && e.status === 404)) {
+                setError(e);
+                setBusy(false);
+                return;
+            }
+        }
+        onLeft();
+    };
+    return (
+        <li className="iv-board">
+            <Link href={`/canvas/${board.roomId}`}>
+                <strong>{name}</strong>
+                <small>{board.ownerName ? `From ${board.ownerName}. ` : ""}{board.canEdit ? "You can edit" : "You can only look"}</small>
+            </Link>
+            <div className="iv-row">
+                <button type="button" className="iv-link" aria-label={`Leave ${name}`} aria-expanded={asking} onClick={() => { setError(null); setAsking(!asking); }}>Leave</button>
+            </div>
+            {asking && (
+                <div className="iv-confirm">
+                    <p>Leave {name}? To come back, you need the link from its owner.</p>
+                    <p className="iv-row">
+                        <button type="button" className="iv-link" disabled={busy} onClick={leave}>{busy ? "Leaving…" : "Yes, leave"}</button>
+                        <button type="button" className="iv-link" autoFocus disabled={busy} onClick={() => setAsking(false)}>Stay</button>
+                    </p>
+                </div>
+            )}
+            {error !== null && <ErrorNote error={error} returnTo={PAGE} />}
+        </li>
     );
 }
 
