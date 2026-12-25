@@ -35,16 +35,26 @@ export function changedFields<T extends object>(before: object, after: T): Parti
     ) as Partial<T>;
 }
 
+/** The fields that dragging a shape or its corners changes. */
+const PLACE: Record<Shape["type"], readonly string[]> = {
+    rect: ["x", "y", "width", "height"],
+    image: ["x", "y", "width", "height"],
+    circle: ["centerX", "centerY", "radius"],
+    line: ["startX", "startY", "endX", "endY"],
+    arrow: ["startX", "startY", "endX", "endY", "fromId", "toId"],
+    pencil: ["points"],
+    text: ["x", "y"],
+    class: ["x", "y", "width"],
+    sequence: ["x", "y"],
+    icon: ["x", "y", "size"],
+    connector: [],
+};
+
 /** Someone else's version of a shape this user is dragging: their content, our position. */
 export function mergeWhileDragging(ours: Shape, theirs: Shape): Shape {
-    if (ours.type === "class" && theirs.type === "class") return { ...theirs, x: ours.x, y: ours.y, width: ours.width };
-    if (ours.type === "sequence" && theirs.type === "sequence") return { ...theirs, x: ours.x, y: ours.y };
-    if (ours.type === "icon" && theirs.type === "icon") return { ...theirs, x: ours.x, y: ours.y, size: ours.size };
-    if (ours.type === "arrow" && theirs.type === "arrow") {
-        const { startX, startY, endX, endY, fromId, toId } = ours;
-        return { ...theirs, startX, startY, endX, endY, fromId, toId };
-    }
-    return ours;
+    if (ours.type !== theirs.type) return ours;
+    const place = PLACE[ours.type].map((key) => [key, (ours as Record<string, unknown>)[key]]);
+    return { ...theirs, ...Object.fromEntries(place) };
 }
 
 /** Deletes shapes together with the connectors attached to them. Connectors go first. Arrows stay, but are loose. */

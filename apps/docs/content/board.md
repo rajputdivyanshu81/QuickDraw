@@ -27,8 +27,8 @@ The board has no edges. You draw on it with the tools beside it, and everyone in
 ## Change what you drew
 
 - **Move it:** choose Select, then drag the shape.
-- **Resize it:** select it and drag a corner. This works for rectangles, pencil lines, images, icons and the width of class boxes. For a line or an arrow, drag one of its ends. Circles and text cannot be resized. Remove them and draw them again.
-- **Change a text:** double-click it. You can also double-click arrows, class boxes, connectors, sequence diagrams and the names of icons.
+- **Resize it:** select it and drag a corner. This works for rectangles, pencil lines, images, icons and the width of class boxes. For a line or an arrow, drag one of its ends. Circles cannot be resized. Remove them and draw them again. For text, choose another [text size](#words-and-looks-of-shapes).
+- **Change a text:** double-click it. You can also double-click rectangles, circles, arrows, class boxes, connectors, sequence diagrams and the names of icons.
 - **Delete it:** select it and press <kbd>Delete</kbd>, or use the eraser.
 - **Go back:** <kbd>Ctrl</kbd> + <kbd>Z</kbd> takes back your last change, and <kbd>Ctrl</kbd> + <kbd>Y</kbd> brings it back. Undo works on your own changes, not on those of others.
 
@@ -39,6 +39,21 @@ The board has no edges. You draw on it with the tools beside it, and everyone in
 3. Choose Select and drag one of the copies. They move together.
 
 To copy one shape, select it and press <kbd>Ctrl</kbd> + <kbd>C</kbd>, then <kbd>Ctrl</kbd> + <kbd>V</kbd>. Copies stay inside the room: you cannot paste them into another one.
+
+## Words and looks of shapes
+
+**Write in a shape:** double-click a rectangle or a circle and type. <kbd>Enter</kbd> saves, <kbd>Shift</kbd> + <kbd>Enter</kbd> starts a new line, and <kbd>Esc</kbd> cancels. The words stay in the middle, break to fit the width, and move with the shape. They have up to 200 characters.
+
+**Change the look:** a small bar shows on the board when you pick a drawing tool, for what you draw next. When you select shapes, it changes those.
+
+| Shape | What you can choose |
+| --- | --- |
+| Rectangle and circle | Fill, thin, medium or thick line, dashed line, and the size of the words |
+| Line and arrow | Thin, medium or thick line, and dashed line |
+| Pencil | Thin, medium or thick line |
+| Text | Small, medium or large |
+
+The fill is a light tint of the color of the shape.
 
 ## Arrows
 

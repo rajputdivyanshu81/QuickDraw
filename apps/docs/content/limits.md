@@ -11,6 +11,7 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Changes kept in the tab while you are offline | 2,000 |
 | Chat message | 10,000 characters |
 | Name of an icon, or text on an arrow | 60 characters |
+| Words in a rectangle or circle | 200 characters |
 | Name of a board | 80 characters |
 | Boards in the list My boards | 500 |
 | Sequence diagram | 4,000 characters, 60 steps, 12 names |

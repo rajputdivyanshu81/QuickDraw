@@ -270,6 +270,13 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                 for (const el of slideData.elements) {
                     const colorVal = (el.color || "ffffff").replace("#", "");
                     const color = colorVal === "black" ? "000000" : colorVal;
+                    // How the board draws them, in points
+                    const line = {
+                        color,
+                        width: el.stroke === "thin" ? 0.75 : el.stroke === "thick" ? 3 : 1.5,
+                        dashType: el.dash === true ? "dash" as const : "solid" as const
+                    };
+                    const tint = el.fill === true ? { color, transparency: 84 } : shapeFill;
 
                     switch (el.type) {
                         case "rect":
@@ -278,8 +285,8 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: el.y * scaleY,
                                 w: el.width * scaleX,
                                 h: el.height * scaleY,
-                                line: { color, width: 1.5 },
-                                fill: shapeFill,
+                                line,
+                                fill: tint,
                             });
                             break;
                         case "circle":
@@ -288,8 +295,8 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: (el.centerY - el.radius) * scaleY,
                                 w: el.radius * 2 * scaleX,
                                 h: el.radius * 2 * scaleY,
-                                line: { color, width: 1.5 },
-                                fill: shapeFill,
+                                line,
+                                fill: tint,
                             });
                             break;
                         case "line":
@@ -302,7 +309,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: ly * scaleY,
                                 w: lw * scaleX,
                                 h: lh * scaleY,
-                                line: { color, width: 1.5 },
+                                line,
                                 flipV: (el.startX < el.endX) !== (el.startY < el.endY),
                             });
                             break;
@@ -312,7 +319,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 y: Math.min(el.startY, el.endY) * scaleY,
                                 w: Math.abs(el.endX - el.startX) * scaleX,
                                 h: Math.abs(el.endY - el.startY) * scaleY,
-                                line: { color, width: 1.5, endArrowType: "triangle" },
+                                line: { ...line, endArrowType: "triangle" },
                                 flipH: el.startX > el.endX,
                                 flipV: el.startY > el.endY,
                             });
@@ -355,18 +362,20 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 color,
                             });
                             break;
-                        case "text":
+                        case "text": {
+                            const size = el.textSize === "small" ? 14 : el.textSize === "large" ? 28 : 20;
                             slide.addText(el.text, {
                                 x: el.x * scaleX,
-                                y: (el.y - 20) * scaleY,
-                                w: Math.max((el.text.length * 12) * scaleX, 1),
-                                h: 0.4,
-                                fontSize: 15,
+                                y: (el.y - size) * scaleY,
+                                w: Math.max((el.text.length * size * 0.6) * scaleX, 1),
+                                h: 0.02 * size,
+                                fontSize: size * 0.75,
                                 fontFace: "Arial",
                                 color: color,
                                 autoFit: true,
                             });
                             break;
+                        }
                         case "image":
                             slide.addImage({
                                 data: el.data,
@@ -390,7 +399,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                         y: ly * scaleY,
                                         w: Math.max(lw, 0.1) * scaleX,
                                         h: Math.max(lh, 0.1) * scaleY,
-                                        line: { color, width: 1.5 },
+                                        line,
                                         flipV: (p1.x < p2.x) !== (p1.y < p2.y),
                                     });
                                 }

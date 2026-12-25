@@ -13,6 +13,7 @@ This document outlines the planned features and improvements for QuickDraw.
 ## Phase 2: Enhanced Creativity (In Progress 🏗️)
 - [ ] **Hand-drawn mode**: Toggle between perfect shapes and Excalidraw-style "rough" strokes.
 - [x] **Joined arrows**: Arrows stay joined to shapes when they move, and can carry words.
+- [x] **Words and looks of shapes**: Write inside rectangles and circles, and choose the fill, the line and the text size.
 - [x] **Live pointers**: See where the other people in the room point, with their names.
 - [x] **My boards**: Find, name and delete the boards you made.
 - [x] **DSA practice**: Search and filter the 150 problems, solve each on its own page, and come back to your code. With earlier answers, progress by topic, days in a row, and a timer of 20, 30 or 45 minutes.

@@ -1,6 +1,7 @@
 import type { ClassShape, ConnectorShape } from "./uml";
 import { MAX_ARROW_LABEL, type ArrowShape } from "./arrow";
 import { ICON_PATH, MAX_ICON_LABEL, MAX_ICON_PATH, MAX_ICON_SIZE, MIN_ICON_SIZE, type IconShape } from "./icon";
+import { MAX_SHAPE_LABEL, styleFor, stylesOf, type Style } from "./style";
 import { MAX_SEQUENCE_CHARS, MAX_SEQUENCE_TITLE, type SequenceShape } from "./sequence";
 import { CLASS_KINDS, DEFAULT_CLASS_WIDTH, MAX_LABEL_LENGTH, MAX_LINE_LENGTH, MAX_MEMBERS, MAX_NAME_LENGTH, RELATIONS, clampClassWidth } from "./uml";
 
@@ -13,11 +14,14 @@ export type Shape = ({
     y: number;
     width: number;
     height: number;
+    /** The words inside it. */
+    label?: string;
 } | {
     type: "circle";
     centerX: number;
     centerY: number;
     radius: number;
+    label?: string;
 } | {
     type: "pencil";
     points: Point[];
@@ -39,7 +43,7 @@ export type Shape = ({
     y: number;
     width: number;
     height: number;
-} | ArrowShape | ClassShape | ConnectorShape | SequenceShape | IconShape) & { id: string; color?: string };
+} | ArrowShape | ClassShape | ConnectorShape | SequenceShape | IconShape) & { id: string; color?: string } & Style;
 
 /** The server only accepts these. */
 const SHAPE_ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -111,19 +115,27 @@ export function parseShape(raw: unknown, fallbackId?: string): Shape | null {
 
     const result: Record<string, unknown> = { ...shape, id };
     if (typeof shape.color !== "string") delete result.color;
+    for (const key of stylesOf(shape.type)) delete result[key];
+    Object.assign(result, styleFor(shape.type, shape));
+
+    /** Words that a shape can do without. */
+    const words = (max: number) => {
+        const text = typeof shape.label === "string" ? shape.label.trim().slice(0, max) : "";
+        if (text) result.label = text;
+        else delete result.label;
+    };
 
     switch (shape.type) {
+        case "rect":
         case "circle":
-            if ((shape.radius as number) < 0) return null;
+            if (shape.type === "circle" && (shape.radius as number) < 0) return null;
+            words(MAX_SHAPE_LABEL);
             break;
-        case "arrow": {
+        case "arrow":
             // Dropped one by one, because an arrow can do without them
             for (const end of ["fromId", "toId"]) if (typeof shape[end] !== "string" || !SHAPE_ID.test(shape[end])) delete result[end];
-            const words = typeof shape.label === "string" ? shape.label.trim().slice(0, MAX_ARROW_LABEL) : "";
-            if (words) result.label = words;
-            else delete result.label;
+            words(MAX_ARROW_LABEL);
             break;
-        }
         case "text":
             if (typeof shape.text !== "string") return null;
             break;
