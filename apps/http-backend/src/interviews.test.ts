@@ -23,7 +23,7 @@ vi.mock('livekit-server-sdk', async load => ({
 vi.mock('@stream-io/node-sdk', () => ({ StreamClient: class { constructor() { throw new Error('not in this test'); } } }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({
-    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; },
+    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t, name: t }; },
     createClerkClient: () => ({ users: { getUser } })
 }));
 
