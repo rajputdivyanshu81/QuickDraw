@@ -180,22 +180,15 @@ wss.on('connection', async function connection(ws, request) {
   }
   const queryParams = new URLSearchParams(url.split('?')[1]);
   const token = queryParams.get('token') || "";
-  // 1. Immediately register the message handler so we don't lose the initial 'join_room' message
-  const messageQueue: any[] = [];
-  let isReady = false;
-
-  ws.on('message', async function (data) {
-    if (!isReady) {
-      messageQueue.push(data);
-      return;
-    }
-    handleMessage(data);
-  });
+  // 1. Read nothing before the login is checked. What was sent already, such as 'join_room', waits in the
+  // network. If we kept it here, anyone without an account could fill the memory of the server.
+  ws.pause();
 
   // 2. Perform authentication and sync in background
   const userData = await checkUser(token);
   if (userData == null) {
-    ws.close();
+    // Not close(), which would go on reading for up to 30 seconds
+    ws.terminate();
     return;
   }
 
@@ -294,15 +287,13 @@ wss.on('connection', async function connection(ws, request) {
       }
     });
 
-    // 3. Process queued messages
-    isReady = true;
-    while (messageQueue.length > 0) {
-      const data = messageQueue.shift();
-      handleMessage(data);
-    }
+    // 3. Now read what waited, and everything after it
+    ws.on('message', handleMessage);
+    silent.delete(ws); // an answer to our ping could not be read until now
+    ws.resume();
   } catch (error) {
     console.error("Failed to sync user to local DB:", error);
-    ws.close();
+    ws.terminate();
     return;
   }
 

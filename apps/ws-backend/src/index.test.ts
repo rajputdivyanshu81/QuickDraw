@@ -13,7 +13,15 @@ const db = vi.hoisted(() => {
     };
 });
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
-vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t, name: t }) }));
+/** Set to make the check of a login wait. */
+let checking: Promise<void> | undefined;
+vi.mock('@clerk/backend', () => ({
+    verifyToken: async (t: string) => {
+        await checking;
+        if (t === 'expired') throw new Error('expired');
+        return { sub: t, name: t };
+    }
+}));
 
 const { wss } = await import('./index');
 
@@ -518,6 +526,40 @@ it('survives a malformed frame from someone who is not logged in', async () => {
     (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));
     await pause(100);
     await join(await connect('owner'), '1');
+});
+
+describe('before the login is checked', () => {
+    const MiB = 1024 * 1024;
+    let finish = () => {};
+    beforeEach(() => { checking = new Promise(done => { finish = done; }); });
+    afterEach(() => { finish(); checking = undefined; });
+    /** Sends 40 MiB, and gives back how much of it the server has taken. */
+    const flood = async (c: Client) => {
+        const [there] = [...wss.clients].slice(-1);
+        for (let i = 0; i < 40; i++) c.ws.send(Buffer.alloc(MiB, 0x20), () => {});
+        await pause(500);
+        return (there as any)._socket.bytesRead as number;
+    };
+
+    it('nothing is read, and what was sent is handled in order afterwards', async () => {
+        const c = await connect('owner');
+        c.send({ type: 'join_room', roomId: '1' });
+        c.send({ type: 'group_message', roomId: '1', message: 'first' });
+        expect(await flood(c)).toBeLessThan(MiB);
+        c.send({ type: 'group_message', roomId: '1', message: 'last' });
+        expect(db.roomMessage.create).not.toHaveBeenCalled();
+        finish();
+        await until(() => expect(c.got.map(m => m.message)).toEqual(['first', 'last']));
+    });
+
+    it('a refused login ends the connection at once', async () => {
+        const c = await connect('expired');
+        expect(await flood(c)).toBeLessThan(MiB);
+        const gone = new Promise(done => { c.ws.on('close', done); });
+        finish();
+        await gone;
+        await until(() => expect(wss.clients.size).toBe(0));
+    });
 });
 
 describe('the size of a message', () => {
