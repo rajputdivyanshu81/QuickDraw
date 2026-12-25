@@ -23,7 +23,11 @@ vi.mock('@clerk/backend', () => ({
     }
 }));
 
+const timers = vi.spyOn(globalThis, 'setInterval');
 const { wss } = await import('./index');
+/** Pings everyone, and ends connections that did not answer the last time. */
+const heartbeat = timers.mock.calls.find(([, ms]) => ms === 30_000)![0] as () => void;
+timers.mockRestore();
 
 interface Row { id: number; slug: string; adminId: string; visibility: string; members: { userId: string; role: string }[] }
 let rooms: Row[];
@@ -550,6 +554,31 @@ describe('before the login is checked', () => {
         expect(db.roomMessage.create).not.toHaveBeenCalled();
         finish();
         await until(() => expect(c.got.map(m => m.message)).toEqual(['first', 'last']));
+    });
+
+    it('a slow login is not taken for a dead connection', async () => {
+        const c = await connect('owner');
+        heartbeat();
+        heartbeat();
+        finish();
+        await join(c, '1');
+        heartbeat(); // from now on it has to answer, which it does
+        await pause(100);
+        heartbeat();
+        await ping(c, '1');
+    });
+
+    it('a login that takes too long ends the connection', async () => {
+        const limits = vi.spyOn(globalThis, 'setTimeout');
+        const c = await connect('owner');
+        const giveUp = limits.mock.calls.find(([, ms]) => ms === 90_000)![0] as () => void;
+        limits.mockRestore();
+        const gone = new Promise(done => { c.ws.on('close', done); });
+        giveUp();
+        await gone;
+        finish();
+        await pause();
+        expect(wss.clients.size).toBe(0);
     });
 
     it('a refused login ends the connection at once', async () => {
