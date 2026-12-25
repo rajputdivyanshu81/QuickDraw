@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { LINK_ACCESS, type LinkAccess, type RoomAccessMessage, type SharedPerson, type SharedRole, type Sharing } from "@repo/common/share";
-import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
+import { useInterviewsApi, useLoad, useRefresh } from "@/hooks/useInterviews";
 import { ROLE_LABELS } from "@/lib/interview-labels";
 import { errorMessage } from "@/lib/interviews-api";
 import { shareUrl } from "@/lib/share-link";
@@ -53,6 +53,8 @@ function Manage({ roomId, practice, onChanged }: { roomId: number; practice: boo
     const api = useInterviewsApi();
     const id = useId();
     const { data, setData, error: loadError, reload } = useLoad(useCallback(() => api.sharing(roomId), [api, roomId]));
+    // Someone may use the link while this is open
+    useRefresh(() => { if (!busy.current) void reload(); }, 10_000);
     /** Nothing is disabled meanwhile, or the keyboard would lose its place. */
     const busy = useRef(false);
     const [error, setError] = useState<unknown>(null);
@@ -108,7 +110,7 @@ function Manage({ roomId, practice, onChanged }: { roomId: number; practice: boo
                         <legend className="mb-2 font-bold">What people with the link can do</legend>
                         {LINK_ACCESS.map((option) => (
                             <label key={option} className="flex cursor-pointer items-start gap-3 border border-line px-3 py-2.5 has-[:checked]:bg-raised">
-                                <input type="radio" name={`${id}-link`} className="mt-1 h-4 w-4 accent-[var(--vermilion)]" checked={linkAccess === option}
+                                <input type="radio" name={`${id}-link`} className="mt-1 h-4 w-4 shrink-0 accent-[var(--vermilion)]" checked={linkAccess === option}
                                     onChange={() => change(() => api.changeSharing(roomId, { linkAccess: option }), "Saved.")} />
                                 <span><span className="block font-semibold">{LINK_TEXT[option].label}</span><span className="block text-[13px] text-muted">{LINK_TEXT[option].hint}</span></span>
                             </label>
