@@ -12,6 +12,7 @@ import dotenv from "dotenv";
 import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
+import { createAccountRouter } from './account.js';
 import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
 import { createRemindersRouter } from './reminders.js';
@@ -224,6 +225,7 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 app.use("/questions", createQuestionsRouter());
 app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
+app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
 app.use("/reminders", createRemindersRouter());
 app.use("/dsa", createDsaRouter());

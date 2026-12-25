@@ -172,6 +172,15 @@ export function stopRecording(id: string): Promise<void> {
     });
 }
 
+/** Takes the name of someone who deleted their account from the video service, if it knows them. */
+export function forgetPerson(userId: string, name: string): Promise<void> {
+    if (!isVideoReady()) return Promise.resolve();
+    return ask('forget a person', async () => {
+        const { users } = await stream().queryUsers({ payload: { filter_conditions: { id: { $eq: userId } } } });
+        if (users.length) await stream().upsertUsers([{ id: userId, name, role: 'user' }]);
+    });
+}
+
 export interface RecordedFile { sessionId: string; filename: string; startedAt: Date; endedAt: Date }
 
 async function filesOf(id: string) {

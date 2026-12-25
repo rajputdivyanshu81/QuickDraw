@@ -125,9 +125,18 @@ The built-in LLD problems have more help: **I'm stuck** gives one small hint at 
 
 ## Use AI
 
-Open **AI settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback and the AI voice interviewer.
+Open **Settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback and the AI voice interviewer.
 
 The assistant can read class diagrams, sequence diagrams and arrows that join two shapes. They are sent to the AI company with each question. It cannot see pictures, handwriting or loose arrows. A candidate in an interview does not have the assistant.
+
+## Your data
+
+In **Settings** you can:
+
+- **Download my data**: one JSON file with your boards, code, practice, questions, interviews and messages. Call recordings are not in it.
+- **Delete my account**: you first see what will be deleted, and then type a word. Your boards, practice and the interviews you made go, with their recordings. Planned interviews are cancelled first. What you drew on boards of others, and interviews where you were the candidate, stay without your name. You cannot undo it.
+
+If something fails halfway, press the button again. It goes on where it stopped.
 
 ## If something does not work
 

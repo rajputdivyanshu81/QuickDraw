@@ -37,7 +37,15 @@ Not an ordinary room. Everyone who is signed in and has its link can open it. An
 
 ### Can I delete a room?
 
-Yes, if you made it. Press **Delete** in [My boards](/docs/getting-started#find-a-room-again). It is gone for everyone, and this cannot be undone. Interviews cannot be deleted.
+Yes, if you made it. Press **Delete** in [My boards](/docs/getting-started#find-a-room-again). It is gone for everyone, and this cannot be undone. One single interview cannot be deleted.
+
+### Can I delete my account?
+
+Yes. Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Delete my account**. See [what is deleted and what stays](/docs/privacy#what-happens-when-you-delete-your-account).
+
+### "The recording of one of your calls is not ready yet"
+
+A recording can be deleted only when its file is ready. Stop the recording, wait a few minutes and delete your account again. Nothing was deleted before that.
 
 ### Can I clear the board at once?
 
@@ -91,7 +99,7 @@ Part of the link is missing, or the number is wrong. Ask for the link again.
 
 ### "This board was deleted by its owner."
 
-Its owner deleted it in My boards. It cannot be brought back.
+Its owner deleted it, or deleted their account. It cannot be brought back.
 
 ### "This interview is finished, so you cannot open its room any more."
 

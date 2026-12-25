@@ -13,7 +13,7 @@ The token from Clerk is part of the address:
 ws://localhost:8080?token=<session token from Clerk>
 ```
 
-The server checks the token before it opens the connection. If the token is not valid, it answers with 401. If it cannot reach the database, it answers with 503. A browser shows both as a connection that did not open. The server sends a ping every 30 seconds and ends connections that do not answer. Browsers answer by themselves.
+The server checks the token before it opens the connection. If the token is not valid, or the account was deleted, it answers with 401. If it cannot reach the database, it answers with 503. A browser shows both as a connection that did not open. The server sends a ping every 30 seconds and ends connections that do not answer. Browsers answer by themselves.
 
 A message may have at most 32 MiB. If it is longer, the server closes the connection with the code 1009.
 
@@ -88,7 +88,7 @@ Send `code_sync` first. The answer has everything that you do not have yet.
 
 | Type | Fields | When |
 | --- | --- | --- |
-| `room_denied` | `reason`: `missing`, `denied`, `finished` or `deleted` | The room does not exist, you may not open it, the interview is over for the candidate, or the owner deleted the board |
+| `room_denied` | `reason`: `missing`, `denied`, `finished`, `deleted` or `account` | The room does not exist, you may not open it, the interview is over for the candidate, the owner deleted the board, or your own account was deleted. After `account` the server closes the connection. |
 | `room_access` | `id`, `role`, `canEdit` | You joined, or the owner changed what you may do. `id` is the number of the room. With `canEdit: false` the server ignores your shapes and code. |
 | `room_people` | `others` | Someone came or went, or you asked. The number of other people in the room. Someone with two windows counts once. |
 | `room_error` | | The room could not be checked after three tries |

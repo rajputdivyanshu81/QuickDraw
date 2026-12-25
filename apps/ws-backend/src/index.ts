@@ -5,7 +5,7 @@ import { prismaClient } from '@repo/db/client';
 import { accessTo, getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { loginLeewayMs } from '@repo/db/login';
 import { newShareKey } from '@repo/db/share-key';
-import { syncUser } from "@repo/db/user-sync";
+import { AccountDeletedError, DELETED_ACCOUNT, syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { createClerkClient, verifyToken } from '@clerk/backend';
@@ -191,6 +191,30 @@ async function closeIfDeleted(key: string) {
   await recheckRooms([roomId]);
 }
 
+/**
+ * After an account was deleted: closes its windows, and the rooms that went with it for everyone else.
+ * Its browser asks for this by trying to connect once more. In case it does not, we look every minute.
+ */
+async function closeAccount(userId: string) {
+  for (const user of users.filter(u => u.userId === userId)) {
+    for (const key of user.rooms.values()) user.ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: "account" }));
+    user.ws.close(1008);
+  }
+  const open = [...new Set(users.flatMap(u => [...u.rooms.keys()]))];
+  if (!open.length) return;
+  const found = await prismaClient.room.findMany({ where: { id: { in: open } }, select: { id: true } });
+  const gone = open.filter(id => !found.some(room => room.id === id));
+  await Promise.all(gone.flatMap(id => users.filter(u => u.rooms.has(id)).map(u => u.recheck(id))));
+}
+
+export async function closeDeletedAccounts() {
+  const ids = [...new Set(users.map(u => u.userId))];
+  if (!ids.length) return;
+  const deleted = await prismaClient.user.findMany({ where: { id: { in: ids }, password: DELETED_ACCOUNT }, select: { id: true } });
+  for (const { id } of deleted) await closeAccount(id);
+}
+setInterval(() => void closeDeletedAccounts().catch(e => console.warn("Could not look for deleted accounts:", e?.code ?? e)), 60_000).unref();
+
 function leaveRoom(roomId: number, user: User) {
   changeRoom(roomId, user, () => changeCall(roomId, () => {
     user.rooms.delete(roomId);
@@ -246,12 +270,17 @@ server.on('upgrade', async (request, socket, head) => {
   try {
     const login = await checkUser(new URLSearchParams(request.url?.split('?')[1]).get('token') || "");
     if (!login) return refuse(socket, '401 Unauthorized');
-    const name = await syncUser(prismaClient, { id: login.userId, email: login.email, name: login.name }, nameOf);
+    // Always asks the database: this process may not have heard that the account was deleted
+    const name = await syncUser(prismaClient, { id: login.userId, email: login.email, name: login.name }, nameOf, true).catch(e => {
+      if (e instanceof AccountDeletedError) void closeAccount(login.userId).catch(e => console.warn("Could not close a deleted account:", e?.code ?? e));
+      throw e;
+    });
     // They left, or the time was up
     if (!socket.writable) return;
     socket.off('error', onError);
-    wss.handleUpgrade(request, socket, head, ws => connected(ws, login.userId, name));
+    wss.handleUpgrade(request, socket, head, ws => connected(ws, login, name));
   } catch (error) {
+    if (error instanceof AccountDeletedError) return refuse(socket, '401 Unauthorized');
     console.error("Failed to sync user to local DB:", error);
     refuse(socket, '503 Service Unavailable');
   } finally {
@@ -260,7 +289,8 @@ server.on('upgrade', async (request, socket, head) => {
   }
 });
 
-function connected(ws: WebSocket, userId: string, name: string) {
+function connected(ws: WebSocket, login: Login, name: string) {
+  const { userId } = login;
   // Without a listener, one malformed frame from anyone ends the whole process.
   ws.on('error', (e) => console.warn("WS connection error:", e.message));
   ws.on('pong', () => silent.delete(ws));
@@ -311,6 +341,8 @@ function connected(ws: WebSocket, userId: string, name: string) {
     }
     const parsed = parseRoomKey(key);
     if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
+    // A window that is still open must not make rooms for an account that was deleted
+    await syncUser(prismaClient, { id: userId, email: login.email, name: login.name }, nameOf, true);
     try {
       const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, shareKey: newShareKey(), lastOpenedAt: new Date() } });
       return { status: "ok", roomId: room.id, role: "OWNER", canEdit: true };

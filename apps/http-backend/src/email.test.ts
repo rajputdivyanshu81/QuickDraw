@@ -467,3 +467,51 @@ describe('a change of plan', () => {
         expect((await cancel(true)).body.told).toBeUndefined();
     });
 });
+
+describe('when the owner deletes their account', () => {
+    let cancelForDeletion: typeof import('./interviews.js').cancelForDeletion;
+    beforeAll(async () => { ({ cancelForDeletion } = await import('./interviews.ts')); });
+
+    it('cancels a planned interview, tells an emailed candidate and takes back the reminders', async () => {
+        await call('owner', 'POST', '/interviews/2/invitation', { timeZone: 'UTC' });
+        await soon(() => expect(waitingAtBrevo().length).toBeGreaterThan(0));
+        expect(await cancelForDeletion('owner', 2)).toEqual([]);
+        expect(now().at(-1)).toMatchObject({ to: 'c@test.dev', subject: 'Cancelled: Backend round' });
+        expect([waitingAtBrevo(), row.reminderBatch, row.oldReminders]).toEqual([[], null, []]);
+        expect(row.cancelledAt).toBeTruthy();
+        // A second try does not write to them again
+        const mails = sent.length;
+        expect(await cancelForDeletion('owner', 2)).toEqual([]);
+        expect(sent).toHaveLength(mails);
+    });
+
+    it('names a candidate who was not told: no email from us, the daily limit, or an email that failed', async () => {
+        expect(await cancelForDeletion('owner', 2)).toEqual(['c@test.dev']);
+        expect(sent).toEqual([]);
+
+        Object.assign(row, { cancelledAt: null, invitedAt: new Date() });
+        uses = [{ userId: 'owner', day: new Date(new Date().toISOString().slice(0, 10)), count: 20 }];
+        expect(await cancelForDeletion('owner', 2)).toEqual(['c@test.dev']);
+        expect(sent).toEqual([]);
+
+        Object.assign(row, { cancelledAt: null });
+        uses = [];
+        refuse = method => (method === 'POST' ? 400 : 200);
+        expect(await cancelForDeletion('owner', 2)).toEqual(['c@test.dev']);
+    });
+
+    it.each([['started', { startedAt: new Date() }], ['cancelled', { cancelledAt: new Date() }], ['in the past', { startsAt: inHours(-1) }]])('writes to nobody when it is %s', async (_, data) => {
+        Object.assign(row, { invitedAt: new Date(), ...data });
+        expect(await cancelForDeletion('owner', 2)).toEqual([]);
+        expect(sent).toEqual([]);
+    });
+
+    it('stops when Brevo keeps the reminders, because nobody could take them back later', async () => {
+        Object.assign(row, { invitedAt: new Date(), reminderBatch: 'batch-1' });
+        refuse = method => (method === 'DELETE' ? 500 : 200);
+        await expect(cancelForDeletion('owner', 2)).rejects.toMatchObject({ status: 502 });
+        refuse = () => 200;
+        expect(await cancelForDeletion('owner', 2)).toEqual([]);
+        expect(row.oldReminders).toEqual([]);
+    });
+});

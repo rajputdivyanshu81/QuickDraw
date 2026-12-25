@@ -1,0 +1,218 @@
+import { randomUUID } from 'node:crypto';
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { AccountDataSchema, DeleteAccountSchema, type AccountSummary, type DeleteAccountResult } from '@repo/common/account';
+import { prismaClient } from '@repo/db/client';
+import { DELETED_ACCOUNT, forgetUser } from '@repo/db/user-sync';
+import { accountData } from './account-data.js';
+import { deleteLogin, personOf, type Person } from './account-login.js';
+import { deleteRoomRecordings, removeFromCall } from './calls.js';
+import { HttpError, handle, parse, userIdOf } from './http.js';
+import { cancelForDeletion, stillPlanned } from './interviews.js';
+import { middlewareForDeletion } from './middleware.js';
+import { stopReminders, syncReminders } from './reminders.js';
+import { practiceRooms } from './room-name.js';
+import { deleteRows } from './rooms.js';
+import { forgetPerson, isVideoReady } from './video.js';
+
+/** One request works this long at most. The browser asks again until everything is gone. */
+const WORK_MS = 15_000;
+const ROOMS_AT_ONCE = 4;
+const ROOMS_PER_LOOK = 40;
+const NOBODY = 'Deleted account';
+
+const isDeleted = async (id: string) =>
+    (await prismaClient.user.findUnique({ where: { id }, select: { password: true } }))?.password === DELETED_ACCOUNT;
+
+/** Interviews of others where this person is the candidate. */
+const asCandidate = (userId: string) => ({ adminId: { not: userId }, members: { some: { userId, role: 'CANDIDATE' as const } } });
+/** Calls that have a file, or may still get one. The video service deletes every file after two weeks. */
+const recorded = () => ({
+    recordedAt: { not: null },
+    OR: [{ recordings: { some: {} } }, { recordingsStarted: { gt: 0 }, recordedAt: { gt: new Date(Date.now() - 15 * 86_400_000) } }]
+});
+
+async function summary(userId: string): Promise<AccountSummary> {
+    if (await isDeleted(userId)) return { started: true };
+    const own = { adminId: userId };
+    const [boards, problems, submissions, questions, messages, interviews, planned, practiceRounds, candidateIn, recordings] = await Promise.all([
+        prismaClient.room.count({ where: { ...own, interview: null, NOT: practiceRooms } }),
+        prismaClient.dsaProgress.count({ where: { userId } }),
+        prismaClient.dsaSubmission.count({ where: { userId } }),
+        prismaClient.interviewQuestion.count({ where: { ownerId: userId } }),
+        prismaClient.roomMessage.count({ where: { userId } }),
+        prismaClient.interview.count({ where: { room: { ...own, visibility: 'PRIVATE' } } }),
+        prismaClient.interview.count({ where: { ...stillPlanned(), room: { ...own, visibility: 'PRIVATE' } } }),
+        prismaClient.interview.count({ where: { room: { ...own, visibility: 'LINK' } } }),
+        prismaClient.interview.count({ where: { room: asCandidate(userId) } }),
+        prismaClient.callRecording.count({ where: { call: { room: { OR: [own, asCandidate(userId)] } } } })
+    ]);
+    return { started: false, counts: { boards, problems, submissions, questions, messages, interviews, planned, practiceRounds, candidateIn, recordings } };
+}
+
+/**
+ * First of all, because this is what can be refused: a file that is not ready cannot be deleted yet.
+ * Then nothing else is gone, and they can go on using their account. false when the time ran out.
+ */
+async function deleteRecordings(userId: string, until: number): Promise<boolean> {
+    const calls = await prismaClient.roomCall.findMany({
+        where: { ...recorded(), room: { OR: [{ adminId: userId }, asCandidate(userId)] } }, select: { roomId: true }, distinct: ['roomId']
+    });
+    if (calls.length && !isVideoReady()) throw new HttpError(502, 'The video service is not set up, so your call recordings cannot be deleted now.');
+    for (const { roomId } of calls) {
+        if (Date.now() > until) return false;
+        try {
+            await deleteRoomRecordings(roomId);
+        } catch (e) {
+            if (!(e instanceof HttpError && e.status === 409)) throw e;
+            throw new HttpError(409, 'The recording of one of your calls is not ready yet, so it cannot be deleted. Stop it, or try again when it is ready. That can take a few minutes.');
+        }
+    }
+    return true;
+}
+
+/** false when the time ran out before everything was gone. */
+async function deleteOwnRooms(userId: string, until: number, notTold: Set<string>): Promise<boolean> {
+    for (;;) {
+        const rooms = await prismaClient.room.findMany({
+            where: { adminId: userId }, orderBy: { id: 'asc' }, take: ROOMS_PER_LOOK, select: { id: true, interview: { select: { id: true } } }
+        });
+        if (!rooms.length) return true;
+        const work = async () => {
+            for (let room = rooms.shift(); room; room = rooms.shift()) {
+                if (Date.now() > until) return;
+                if (room.interview) for (const email of await cancelForDeletion(userId, room.id)) notTold.add(email);
+                await deleteRoomRecordings(room.id);
+                await deleteRows(room.id);
+            }
+        };
+        // All of them finish before an error goes on, so that nothing is still running behind the answer
+        const results = await Promise.allSettled(Array.from({ length: ROOMS_AT_ONCE }, work));
+        const failed = results.find(r => r.status === 'rejected');
+        if (failed) throw failed.reason;
+        if (Date.now() > until) return !await prismaClient.room.count({ where: { adminId: userId } });
+    }
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Takes a name or an address out of a text that others wrote. */
+export function without(text: string | null, { emails, names }: Person): string | null {
+    const known = [...emails, ...names].map(escaped);
+    return text && known.length ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${known.join('|')})(?![\\p{L}\\p{N}])`, 'giu'), 'the candidate') : text;
+}
+
+/** The interview stays with its scores and the work. Whoever ran it no longer sees who it was. */
+async function leaveInterviewsAsCandidate(userId: string, person: Person) {
+    const booked = person.emails.length ? [{ candidateEmail: { in: person.emails } }] : [];
+    const interviews = await prismaClient.interview.findMany({
+        where: { room: { adminId: { not: userId } }, OR: [{ room: { members: { some: { userId, role: 'CANDIDATE' } } } }, ...booked] },
+        select: { id: true, roomId: true, title: true, candidateNotes: true }
+    });
+    for (const { id, roomId, title, candidateNotes } of interviews) {
+        await stopReminders(id);
+        await prismaClient.$transaction([
+            prismaClient.interview.updateMany({
+                where: { id },
+                data: { candidateEmail: null, candidateAddedAt: new Date(), invitedAt: null, title: without(title, person), candidateNotes: without(candidateNotes, person) }
+            }),
+            prismaClient.roomInvite.deleteMany({ where: { roomId, emailed: true, usedAt: null } })
+        ]);
+        // What the email service does not take back now is written down, and the daily job tries again
+        await syncReminders(id);
+        await removeFromCall(roomId, userId);
+    }
+}
+
+/** false when they made something new meanwhile. Nothing is changed then. */
+async function deleteRest(userId: string): Promise<boolean> {
+    // Before the transaction, because this can be a lot
+    await prismaClient.roomMessage.deleteMany({ where: { userId } });
+    await prismaClient.dsaSubmission.deleteMany({ where: { userId } });
+    return prismaClient.$transaction(async tx => {
+        // Whoever adds a row that belongs to this account waits here until we are done
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+        if (await tx.room.count({ where: { adminId: userId } })) return false;
+        for (const table of [tx.roomMessage, tx.dsaSubmission, tx.dsaProgress, tx.dsaDay, tx.emailUse] as { deleteMany(q: object): Promise<unknown> }[]) {
+            await table.deleteMany({ where: { userId } });
+        }
+        await tx.interviewQuestion.deleteMany({ where: { ownerId: userId } });
+        await tx.interviewNote.deleteMany({ where: { authorId: userId } });
+        await tx.interviewReview.updateMany({ where: { authorId: userId }, data: { authorId: null } });
+        // As a candidate they stay in the interview, without a name. Every other membership goes.
+        await tx.roomMember.deleteMany({ where: { userId, role: { not: 'CANDIDATE' } } });
+        await tx.user.update({
+            where: { id: userId },
+            data: { name: NOBODY, email: `${randomUUID()}@deleted.invalid`, photo: null, password: DELETED_ACCOUNT },
+            select: { id: true }
+        });
+        return true;
+    }, { timeout: 20_000, maxWait: 10_000 });
+}
+
+/** Kept until the end, because an interview that is gone cannot tell us again after a failure. */
+const notToldYet = new Map<string, Set<string>>();
+
+/**
+ * Every step can be done again, so a failure anywhere is mended by asking once more. The login goes last:
+ * without it nobody could ask.
+ */
+async function deleteAccount(userId: string): Promise<DeleteAccountResult> {
+    const until = Date.now() + WORK_MS;
+    const notTold = notToldYet.get(userId) ?? new Set<string>();
+    notToldYet.set(userId, notTold);
+    const working = async (): Promise<DeleteAccountResult> =>
+        ({ state: 'working', left: await prismaClient.room.count({ where: { adminId: userId } }), notTold: [...notTold] });
+
+    const person = await personOf(userId);
+    if (!await deleteRecordings(userId, until)) return working();
+    if (!await deleteOwnRooms(userId, until, notTold)) return working();
+    await leaveInterviewsAsCandidate(userId, person);
+    if (!await deleteRest(userId)) return working();
+    forgetUser(userId);
+    // A request that was already on its way may have saved something after all
+    if (!await deleteOwnRooms(userId, Date.now() + WORK_MS, notTold) || !await deleteRest(userId)) return working();
+    await forgetPerson(userId, NOBODY);
+    await deleteLogin(userId);
+    notToldYet.delete(userId);
+    return { state: 'done', notTold: [...notTold] };
+}
+
+const running = new Map<string, Promise<DeleteAccountResult>>();
+/** A double click, or a second window, waits for the one that is running. */
+function deleteOnce(userId: string) {
+    let work = running.get(userId);
+    if (!work) {
+        work = deleteAccount(userId).finally(() => running.delete(userId));
+        running.set(userId, work);
+    }
+    return work;
+}
+
+/** Everything here is about the person who asks, and nobody else can be named. */
+export function createAccountRouter(): Router {
+    const router = Router();
+    router.use(middlewareForDeletion);
+    const limit = (max: number, minutes: number) => rateLimit({
+        windowMs: minutes * 60_000,
+        limit: max,
+        keyGenerator: userIdOf,
+        message: { message: 'Too many attempts. Wait a few minutes and try again.' },
+        standardHeaders: 'draft-7',
+        legacyHeaders: false
+    });
+
+    router.get('/', limit(20, 1), handle(async (req): Promise<AccountSummary> => summary(userIdOf(req))));
+
+    router.get('/data', limit(200, 10), handle(async req => {
+        const { from } = parse(AccountDataSchema, req.query);
+        if (await isDeleted(userIdOf(req))) throw new HttpError(410, 'Your data is already deleted');
+        return accountData(userIdOf(req), from);
+    }));
+
+    router.post('/delete', limit(10, 1), handle(async req => {
+        parse(DeleteAccountSchema, req.body);
+        return deleteOnce(userIdOf(req));
+    }));
+
+    return router;
+}

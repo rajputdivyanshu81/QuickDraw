@@ -19,7 +19,7 @@ import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { cluesFor, problemOf, readCluesUsed, readSetup } from './problem.js';
 import { loadReadyQuestion } from './questions.js';
-import { FOOTER, syncRemindersLater } from './reminders.js';
+import { FOOTER, stopReminders, syncReminders, syncRemindersLater } from './reminders.js';
 import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
 
@@ -523,6 +523,27 @@ async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved
         console.error('Could not tell a candidate about a change:', e instanceof Error ? e.message : e);
         return 'failed';
     }
+}
+
+/** Not started, not cancelled, and not in the past. */
+export const stillPlanned = () => ({ startedAt: null, endedAt: null, cancelledAt: null, OR: [{ startsAt: null }, { startsAt: { gt: new Date() } }] });
+
+/**
+ * Before an interview is deleted with the account of its owner: cancels it if it was still to come, tells the
+ * candidate as usual, and takes back the reminders. Returns the address of a candidate who got no email about it.
+ */
+export async function cancelForDeletion(userId: string, roomId: number): Promise<string[]> {
+    const interview = await findInterview(roomId);
+    if (!interview) return [];
+    const { id, candidateEmail } = interview;
+    const cancelledAt = new Date();
+    const { count } = await prismaClient.interview.updateMany({ where: { id, ...stillPlanned() }, data: { cancelledAt } });
+    const viewer: Viewer = { userId, roomId, role: 'OWNER', mode: interviewMode(interview.room.visibility), interview };
+    const told = count ? await tellCandidate(viewer, { ...interview, cancelledAt }, 'cancelled') : undefined;
+    await stopReminders(id);
+    // Once the row is gone, nobody would know what to take back
+    if (!await syncReminders(id)) throw new HttpError(502, 'The email service did not take back the reminders of an interview. Try again in a moment.');
+    return count && candidateEmail && told !== 'sent' ? [candidateEmail] : [];
 }
 
 /**

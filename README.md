@@ -23,6 +23,7 @@
 - Shared notes and chat beside the board. Export the board as an image or PDF, or build PowerPoint slides from it.
 - Find, rename and delete the boards you made in **My boards**.
 - Light and dark theme, on a computer or a phone.
+- Download a copy of your data, or delete your account, in **Settings**.
 
 ### Switch between Board, HLD, LLD and DSA
 Every ordinary room has these four screens. Each person picks their own, while the board, notes and code stay shared.
@@ -64,7 +65,7 @@ Choose a problem on the DSA screen and the function or class to fill in appears 
 - **HLD and LLD:** pick a problem and a length. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer.
 
 ### Use AI, if you want it
-An assistant that can read the diagrams and joined arrows on the board, written feedback and a voice interviewer. Candidates in an interview do not have the assistant. They need your own Claude, OpenAI, Grok or Groq key, which you add in AI settings. The key is saved in your browser and not in our database.
+An assistant that can read the diagrams and joined arrows on the board, written feedback and a voice interviewer. Candidates in an interview do not have the assistant. They need your own Claude, OpenAI, Grok or Groq key, which you add in Settings. The key is saved in your browser and not in our database.
 
 ## Run it on your computer
 

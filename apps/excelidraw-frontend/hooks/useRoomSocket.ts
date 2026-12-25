@@ -51,6 +51,8 @@ export function useRoomSocket(roomId: string) {
                 ? "Could not open this room. Reload to try again."
                 : data.reason === "finished"
                     ? "This interview is finished, so you cannot open its room any more."
+                    : data.reason === "account"
+                    ? "This account was deleted."
                     : data.reason === "deleted"
                     ? "This board was deleted by its owner."
                     : data.reason === "missing"
