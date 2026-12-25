@@ -23,6 +23,8 @@ const STYLES: Partial<Record<Shape["type"], readonly (keyof Style)[]>> = {
 };
 const VALUES: Record<keyof Style, readonly unknown[]> = { fill: [true], dash: [true], stroke: ["thin", "thick"], textSize: ["small", "large"] };
 
+export const STYLE_KEYS = Object.keys(VALUES) as (keyof Style)[];
+
 export const stylesOf = (type: string): readonly (keyof Style)[] => Object.hasOwn(STYLES, type) ? STYLES[type as Shape["type"]]! : [];
 
 /** Only the parts of a style that this kind of shape has. */
@@ -113,5 +115,5 @@ export function labelElements(shape: LabelledShape, color: string, origin: Point
     if (!shape.label) return [];
     const { lines, size, x, y, width, height } = labelLayout(shape), each = height / lines.length;
     return lines.map((text, i) => (
-        { type: "label", text, x: x - origin.x, y: y - origin.y + i * each, width, height: each, fontSize: size, bold: false, italic: false, align: "center", color }));
+        { type: "label", text, x: x - origin.x, y: y - origin.y + i * each, width, height: each, fontSize: size, bold: false, italic: false, align: "center", color, font: "Arial" }));
 }

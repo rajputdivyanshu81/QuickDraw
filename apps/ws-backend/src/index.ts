@@ -71,12 +71,16 @@ function setWorkLock(roomId: number, at: Date | null) {
   else workLocks.delete(roomId);
 }
 
+/** Connections whose login is still being checked. The WebSocket server does not know them yet. */
+const waiting = new Set<Duplex>();
+
 let stopping: Promise<void> | undefined;
 /** Disconnects everyone and saves code that is still only in memory. */
 export function shutdown(): Promise<void> {
   stopping ??= (async () => {
     server.close();
     wss.close();
+    for (const socket of waiting) socket.destroy();
     for (const client of wss.clients) client.close(1001);
     await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);
   })();
@@ -190,7 +194,8 @@ server.on('upgrade', async (request, socket, head) => {
   // Without a listener, someone who leaves while they wait ends the whole process.
   const onError = (e: Error) => console.warn("Connection error before the login:", e.message);
   socket.on('error', onError);
-  const loginLimit = setTimeout(() => refuse(socket, '503 Service Unavailable'), LOGIN_LIMIT_MS);
+  waiting.add(socket);
+  const loginLimit = setTimeout(() => refuse(socket, '503 Service Unavailable'), LOGIN_LIMIT_MS).unref();
   try {
     const login = await checkUser(new URLSearchParams(request.url?.split('?')[1]).get('token') || "");
     if (!login) return refuse(socket, '401 Unauthorized');
@@ -203,6 +208,7 @@ server.on('upgrade', async (request, socket, head) => {
     console.error("Failed to sync user to local DB:", error);
     refuse(socket, '503 Service Unavailable');
   } finally {
+    waiting.delete(socket);
     clearTimeout(loginLimit);
   }
 });

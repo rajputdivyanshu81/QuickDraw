@@ -1,7 +1,7 @@
 import type { ClassShape, ConnectorShape } from "./uml";
 import { MAX_ARROW_LABEL, type ArrowShape } from "./arrow";
 import { ICON_PATH, MAX_ICON_LABEL, MAX_ICON_PATH, MAX_ICON_SIZE, MIN_ICON_SIZE, type IconShape } from "./icon";
-import { MAX_SHAPE_LABEL, styleFor, stylesOf, type Style } from "./style";
+import { MAX_SHAPE_LABEL, STYLE_KEYS, styleFor, type Style } from "./style";
 import { MAX_SEQUENCE_CHARS, MAX_SEQUENCE_TITLE, type SequenceShape } from "./sequence";
 import { CLASS_KINDS, DEFAULT_CLASS_WIDTH, MAX_LABEL_LENGTH, MAX_LINE_LENGTH, MAX_MEMBERS, MAX_NAME_LENGTH, RELATIONS, clampClassWidth } from "./uml";
 
@@ -115,7 +115,7 @@ export function parseShape(raw: unknown, fallbackId?: string): Shape | null {
 
     const result: Record<string, unknown> = { ...shape, id };
     if (typeof shape.color !== "string") delete result.color;
-    for (const key of stylesOf(shape.type)) delete result[key];
+    for (const key of STYLE_KEYS) delete result[key];
     Object.assign(result, styleFor(shape.type, shape));
 
     /** Words that a shape can do without. */

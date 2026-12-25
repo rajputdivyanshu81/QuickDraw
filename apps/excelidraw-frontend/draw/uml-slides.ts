@@ -9,6 +9,8 @@ export type SlideElement =
     | {
         type: "label"; text: string; x: number; y: number; width: number; height: number;
         fontSize: number; bold: boolean; italic: boolean; align: "left" | "center" | "right"; color: string;
+        /** Class diagrams and arrows are in Consolas, which is the usual one. */
+        font?: "Arial";
     };
 
 /** `origin` is the top left corner of the captured area. */

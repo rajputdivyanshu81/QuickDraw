@@ -352,7 +352,7 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
                                 w: el.width * scaleX,
                                 h: el.height * scaleY,
                                 fontSize: Math.max(1, el.fontSize * Math.min(scaleX, scaleY) * 72),
-                                fontFace: "Consolas",
+                                fontFace: el.font === "Arial" ? "Arial" : "Consolas",
                                 bold: el.bold === true,
                                 italic: el.italic === true,
                                 align: el.align,

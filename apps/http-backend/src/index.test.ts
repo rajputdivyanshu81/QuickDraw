@@ -55,6 +55,7 @@ const voice = (user: string, roomName?: string) => call(user, '/api/livekit/toke
 it('counts voice tokens for each person, not for each address', async () => {
     const asked = await Promise.all(Array.from({ length: 21 }, () => voice('talker', 'interview-1')));
     expect(asked.filter(r => r.status === 429)).toHaveLength(1);
+    expect(asked.filter(r => r.status === 200)).toHaveLength(20);
     expect((await voice('owner', 'interview-1')).status).toBe(200);
 });
 

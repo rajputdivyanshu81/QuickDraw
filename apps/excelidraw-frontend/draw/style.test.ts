@@ -88,3 +88,12 @@ describe('the look', () => {
         expect(mergeWhileDragging(line, { ...line, startX: 9, stroke: 'thick' })).toEqual({ ...line, stroke: 'thick' });
     });
 });
+
+it('drops a look that this kind of shape does not have', () => {
+    const line = parseShape({ type: 'pencil', id: 'p', points: [{ x: 0, y: 0 }, { x: 9, y: 9 }], fill: true, dash: 'x', stroke: 'thick' });
+    expect(line).toEqual({ type: 'pencil', id: 'p', points: [{ x: 0, y: 0 }, { x: 9, y: 9 }], stroke: 'thick' });
+});
+
+it('sends the words to PowerPoint in the font they were measured in', () => {
+    expect(labelElements(rect({ label: 'API' }), 'black', { x: 0, y: 0 })).toMatchObject([{ type: 'label', text: 'API', font: 'Arial' }]);
+});

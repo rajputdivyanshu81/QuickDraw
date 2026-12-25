@@ -440,7 +440,13 @@ it('saves everything on shutdown', async () => {
     textOf(a.doc).insert(0, 'bye ');
     await pause();
     expect(saved.size).toBe(0);
+    // Someone whose login is still being checked is not connected yet, but must not stay behind either
+    db.user.upsert.mockReturnValueOnce(new Promise(() => {}));
+    const waiting = new WebSocket(`ws://localhost:${process.env.PORT}?token=slow-login`);
+    const gone = new Promise(done => waiting.on('error', done));
+    await waitFor(() => expect(db.user.upsert).toHaveBeenCalledTimes(1));
     await shutdown();
+    await gone;
     expect(textOf(savedDoc(1)).toString()).toMatch(/^bye /);
     expect(saved.has(3)).toBe(true);
     expect(server.listening).toBe(false);

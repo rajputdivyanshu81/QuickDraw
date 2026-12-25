@@ -227,7 +227,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         if (onShapes) shapesTimer ??= setTimeout(() => { shapesTimer = undefined; onShapes(existingShapes); }, 500);
     };
 
-    let toldChosen = "[]";
+    /** null: a new board tells it once, because the page may still show what was selected on the last one. */
+    let toldChosen: string | null = null;
     const tellChosen = () => {
         if (!onChosen) return;
         const chosen = selectedIds().flatMap(id => shapeById(id) ?? []);
@@ -298,8 +299,13 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         const held = [startDragShape, ...(startDragShapes ?? [])].find(s => s?.id === updated.id);
         const moved = held && JSON.stringify(held) !== JSON.stringify(existingShapes[index]);
         existingShapes[index] = moved ? mergeWhileDragging(existingShapes[index], updated) : updated;
-        if (startDragShape?.id === updated.id) startDragShape = cloneShape(updated);
-        if (startDragShapes) startDragShapes = startDragShapes.map(s => s.id === updated.id ? cloneShape(updated) : s);
+        // The drag goes on from where it began, so their new place must not become its start
+        const startOf = (start: Shape) => moved ? mergeWhileDragging(start, cloneShape(updated)) : cloneShape(updated);
+        if (startDragShape?.id === updated.id) {
+            startDragShape = startOf(startDragShape);
+            startDragShapeBox = null; // worked out again from the shape above
+        }
+        if (startDragShapes) startDragShapes = startDragShapes.map(s => s.id === updated.id ? startOf(s) : s);
         syncSelection();
     };
 
