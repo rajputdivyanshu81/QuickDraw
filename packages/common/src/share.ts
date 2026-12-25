@@ -32,6 +32,8 @@ export interface Sharing {
 
 /** Sent as `room_access` to one browser when it joins, and when that changes. */
 export interface RoomAccessMessage {
+    /** The number of the room, also when it was opened by its name. */
+    id: number;
     role: 'OWNER' | 'INTERVIEWER' | 'CANDIDATE' | 'GUEST' | SharedRole;
     canEdit: boolean;
 }

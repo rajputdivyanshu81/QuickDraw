@@ -315,8 +315,8 @@ function connected(ws: WebSocket, { userId, name }: Login) {
     }
   }
 
-  const tellAccess = (key: string, { role, canEdit }: Extract<RoomAccess, { status: 'ok' }>) =>
-    ws.send(JSON.stringify({ type: "room_access", roomId: key, role, canEdit }));
+  const tellAccess = (key: string, { roomId, role, canEdit }: Extract<RoomAccess, { status: 'ok' }>) =>
+    ws.send(JSON.stringify({ type: "room_access", roomId: key, id: roomId, role, canEdit }));
 
   async function recheck(roomId: number, asked: Promise<RoomAccess>) {
     // The list is copied before anything is waited for: who joins later was let in by a newer answer

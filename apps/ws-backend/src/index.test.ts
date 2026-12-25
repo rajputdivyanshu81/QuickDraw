@@ -840,7 +840,7 @@ describe('a board with a secret link', () => {
         const o = await connect('owner'), e = await connect('ed'), v = await connect('vi'), s = await connect('stranger');
         await join(o, '3'); await join(e, 'shared'); await join(v, '3');
         expect([o, e, v].map(roles)).toEqual([[['OWNER', true]], [['EDITOR', true]], [['VIEWER', false]]]);
-        expect(e.access[0].roomId).toBe('shared');
+        expect(e.access[0]).toMatchObject({ roomId: 'shared', id: 3 });
         for (const key of ['3', 'shared']) s.send({ type: 'join_room', roomId: key });
         await until(() => expect(s.got.map(m => [m.type, m.reason])).toEqual([['room_denied', 'denied'], ['room_denied', 'denied']]));
     });
