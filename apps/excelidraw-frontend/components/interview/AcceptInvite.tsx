@@ -82,7 +82,7 @@ export function AcceptInvite() {
             <>
                 <h1>You run this interview</h1>
                 <p className="iv-lead" role="status">
-                    With this account you are an interviewer here, so you would see the interviewer tools. A candidate never does. The link was not used and still works.
+                    With this account you are an interviewer here, so you would see the interviewer tools. A candidate never does. Opening the link did not use it up.
                 </p>
                 <p>To see what the candidate sees, open the link in a private window and log in with another account.</p>
                 <Link href={interviewRoomPath(ownRoom)} className="qd-btn">Open the room as interviewer</Link>

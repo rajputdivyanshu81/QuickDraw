@@ -70,6 +70,7 @@ export function Boards() {
                             <SharedRow key={board.roomId} board={board} onLeft={() => {
                                 setData((now) => now && { ...now, shared: now.shared?.filter((b) => b.roomId !== board.roomId) });
                                 setDeleted(`You left ${nameOf(board)}.`);
+                                void reload(); // an older answer on its way would bring it back
                             }} />
                         ))}
                     </ul>

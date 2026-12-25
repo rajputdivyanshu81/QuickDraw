@@ -185,7 +185,7 @@ const view = (row: RecordingRow, room: RoomRow, callId: string, host: boolean): 
 });
 
 /** The numbers of rooms and recordings can be guessed, so someone who is not a member also needs the id of the call. */
-const hasKey = (role: RoomAccessRole, callId: string, key: string | undefined) => role !== 'GUEST' || key === callId;
+const hasKey = (role: RoomAccessRole, callId: string, key: string | undefined) => !['GUEST', 'EDITOR', 'VIEWER'].includes(role) || key === callId;
 /** One that is not valid counts as none, so the answer does not differ. */
 const keyOf = (req: Request) => RecordingKeySchema.safeParse(req.query.key).data;
 

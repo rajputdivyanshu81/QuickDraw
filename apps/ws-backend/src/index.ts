@@ -266,6 +266,8 @@ function connected(ws: WebSocket, userId: string, name: string) {
   ws.on('pong', () => silent.delete(ws));
 
   const joined = new Map<string, Promise<Entry> | null>();
+  /** The room behind each key. The same room can be open by its number and by its name. */
+  const roomOf = new Map<string, number>();
 
   /**
    * Access for a room this connection asked to join, or null. Events that arrive
@@ -288,6 +290,7 @@ function connected(ws: WebSocket, userId: string, name: string) {
     }
     if (access.status !== "ok" || joined.get(key) !== pending) return null;
     const { roomId } = access;
+    roomOf.set(key, roomId);
     const user = users.find(u => u.ws === ws);
     if (user) changeRoom(roomId, user, () => user.rooms.set(roomId, key));
     return access;
@@ -320,16 +323,32 @@ function connected(ws: WebSocket, userId: string, name: string) {
   const tellAccess = (key: string, { roomId, role, canEdit }: Extract<RoomAccess, { status: 'ok' }>) =>
     ws.send(JSON.stringify({ type: "room_access", roomId: key, id: roomId, role, canEdit }));
 
+  /** For an entry in `joined`: what the newest check said, and the entry that took its place because of it. */
+  const checked = new WeakMap<Promise<Entry>, { order: number, access: Entry, next?: Promise<Entry> }>();
+  let checks = 0;
+
   async function recheck(roomId: number, asked: Promise<RoomAccess>) {
+    // Two checks can overlap. An answer that was asked for earlier must not undo a newer one.
+    const order = ++checks;
     // The list is copied before anything is waited for: who joins later was let in by a newer answer
     for (const [key, pending] of [...joined]) {
       const known = await pending?.catch(() => null);
       if (known?.status !== "ok" || known.roomId !== roomId) continue;
       const now = await asked;
-      if (joined.get(key) !== pending) continue;
+      let entry = pending!;
+      for (let next = checked.get(entry)?.next; next; next = checked.get(entry)?.next) entry = next;
+      const last = checked.get(entry);
+      if (joined.get(key) !== entry || (last && last.order > order)) continue;
       if (now.status === "ok") {
-        if (now.role === known.role && now.canEdit === known.canEdit) continue;
-        joined.set(key, Promise.resolve(now));
+        const before = last?.access ?? known;
+        if (before.status === "ok" && now.role === before.role && now.canEdit === before.canEdit) {
+          checked.set(entry, { order, access: now });
+          continue;
+        }
+        const next = Promise.resolve<Entry>(now);
+        checked.set(entry, { order, access: now, next });
+        checked.set(next, { order, access: now });
+        joined.set(key, next);
         tellAccess(key, now);
         continue;
       }
@@ -421,7 +440,11 @@ function connected(ws: WebSocket, userId: string, name: string) {
       codeRooms.leave(ws, event.roomId);
       const user = users.find(u => u.ws === ws);
       user?.rooms.forEach((key, id) => {
-        if (key === event.roomId) leaveRoom(id, user);
+        if (key !== event.roomId) return;
+        // Still open under its other key, so they stay among the people in it
+        const other = [...roomOf].find(([k, room]) => room === id && joined.has(k))?.[0];
+        if (other) user.rooms.set(id, other);
+        else leaveRoom(id, user);
       });
       return;
     }

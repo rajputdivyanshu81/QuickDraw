@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({
     user: { upsert: vi.fn() },
     room: { findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
-    roomMember: { findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
+    roomMember: { count: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     interview: { findUnique: vi.fn() },
     roomCall: { findUnique: vi.fn(), findFirst: vi.fn() },
     $transaction: vi.fn()
@@ -53,6 +53,7 @@ beforeEach(() => {
     });
     db.room.updateMany.mockImplementation(updateMany(() => rooms));
     db.roomMember.findMany.mockImplementation(async ({ where }: any) => members.filter(m => matches(m, where)));
+    db.roomMember.count.mockImplementation(async ({ where }: any) => members.filter(m => matches(m, where)).length);
     db.roomMember.updateMany.mockImplementation(updateMany(() => members));
     db.roomMember.create.mockImplementation(async ({ data }: any) => {
         if (members.some(m => m.roomId === data.roomId && m.userId === data.userId)) throw { code: 'P2002' };
@@ -104,6 +105,15 @@ it('lets nobody new in when the owner says so', async () => {
     expect((await join('new', PRACTICE)).status).toBe(403);
     expect((await join('new', PRACTICE, 'o'.repeat(43))).status).toBe(410);
     expect(roleOf('new', PRACTICE)).toBeUndefined();
+});
+
+it('takes at most 500 people, so that the owner sees everyone', async () => {
+    members.push(...Array.from({ length: 498 }, (_, i) => ({ userId: `p${i}`, role: 'EDITOR', roomId: BOARD, user: { name: null } })));
+    const full = await join('late-comer', BOARD);
+    expect([full.status, full.body.message]).toEqual([409, expect.stringContaining('500 people')]);
+    expect((await join('p1', BOARD)).status).toBe(200);
+    members.pop();
+    expect((await join('late-comer', BOARD)).status).toBe(200);
 });
 
 it('an old board needs no key', async () => {

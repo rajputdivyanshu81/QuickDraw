@@ -36,7 +36,7 @@ Only the owner, the person who made the board, sees the link and these settings:
 When you remove someone, the link changes too, because they know the old one. Opening a link never changes the role of someone who is on the board already.
 
 > [!WARNING]
-> Boards from before December 2026 still open for everyone who is signed in and knows or guesses their number. To close yours, press **Share** and **Make a secret link**. An [interview](/docs/interviews) is private: only the people you invite can open it.
+> Boards made before QuickDraw had secret links (December 2026) still open for everyone who is signed in and knows or guesses their number. To close yours, press **Share** and **Make a secret link**. An [interview](/docs/interviews) is private: only the people you invite can open it.
 
 ## Find a room again
 
@@ -47,7 +47,7 @@ Open [My boards](https://quick-draw-ai.vercel.app/boards) in the menu, or press 
 - **Delete** removes the board for everyone, with its drawing, notes, code, chat and call recordings. It asks first. This cannot be undone.
 
 > [!NOTE]
-> Boards that other people made are not in your list. Keep their links. Interviews and rounds for HLD and LLD have their own pages: **My interviews**, and **HLD and LLD** under **Practice**. The list shows at most 500 boards. Older ones still open from their link.
+> Older boards of other people, which you opened only by their number, are not in the list. Keep their links. Interviews and rounds for HLD and LLD have their own pages: **My interviews**, and **HLD and LLD** under **Practice**. The list shows at most 500 boards. Older ones still open from their link.
 
 ## What is in a room
 

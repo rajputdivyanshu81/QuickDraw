@@ -898,6 +898,52 @@ describe('a board with a secret link', () => {
     });
 });
 
+describe('two checks at the same time', () => {
+    /** Holds the answers of the next checks. Each call of the result answers one, with what the room was then. */
+    const hold = () => {
+        const waiting: (() => void)[] = [];
+        db.room.findMany.mockImplementation(({ where }: any) => {
+            const rows = structuredClone(rooms.filter(r => where.id.in.includes(r.id)));
+            return new Promise(done => waiting.push(() => done(rows)));
+        });
+        return waiting;
+    };
+    const editor = () => { rooms[2]!.members = [{ userId: 'vi', role: 'EDITOR' }]; };
+
+    it.each([
+        ['a removal', () => { rooms[2]!.members = []; }], ['a role that is what they had', () => { rooms[2]!.members = [{ userId: 'vi', role: 'VIEWER' }]; }]
+    ])('the older answer does not undo %s, whichever comes first', async (_, change) => {
+        for (const order of [[0, 1], [1, 0]]) {
+            rooms[2]!.members = [{ userId: 'vi', role: 'VIEWER' }];
+            const o = await connect('owner'), v = await connect('vi');
+            await join(o, '3'); await join(v, '3');
+            const answers = hold();
+            editor();
+            o.send({ type: 'sharing_changed', roomId: '3' });
+            await until(() => expect(answers).toHaveLength(1));
+            change();
+            o.send({ type: 'sharing_changed', roomId: '3' });
+            await until(() => expect(answers).toHaveLength(2));
+            for (const i of order) { answers[i]!(); await pause(30); }
+            db.chat.create.mockClear();
+            v.send(draw('3'));
+            await pause(80);
+            expect(db.chat.create).not.toHaveBeenCalled();
+        }
+    });
+});
+
+it('a room open by its number and its name is still checked after one of them is left', async () => {
+    const o = await connect('owner'), e = await connect('ed');
+    await join(o, '3'); await join(e, '3'); await join(e, 'shared');
+    e.send({ type: 'leave_room', roomId: 'shared' });
+    await pause(80); // and then they send nothing more
+    rooms[2]!.members = [];
+    await ping(o, '3');
+    await recheckBusyRooms();
+    await until(() => expect(e.got).toContainEqual({ type: 'room_denied', roomId: '3', reason: 'denied' }));
+});
+
 describe('without a message from the browser', () => {
     it('someone who was removed loses a busy room, and a quiet one asks nothing', async () => {
         await recheckBusyRooms(); // what the tests before left

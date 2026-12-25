@@ -20,7 +20,7 @@ Please do not write about a security problem in a public issue. Use a private wa
 | Kind of room | Who gets in |
 | --- | --- |
 | `LINK`: ordinary rooms and design rounds | The owner, and people who joined with the secret link |
-| `LINK` without a secret link: boards from before December 2026 | Everyone who is signed in and knows the number |
+| `LINK` without a secret link: boards made before there were secret links (December 2026) | Everyone who is signed in and knows the number |
 | `PRIVATE`: the code of a DSA practice page | Its owner |
 | `PRIVATE`: interviews | The owner, and people who accepted an invite or signed in with the email address that the interviewer entered |
 
@@ -32,8 +32,8 @@ Please do not write about a security problem in a public issue. Use a private wa
 - The link has a random key of 256 bits behind the `#`. The site sends it in the body of a request, so it is in no address that a server sees or writes down.
 - The database holds the key itself, because the owner must be able to copy the link again.
 - Whoever joins becomes a member who can edit or only look. The servers check that for every change, whatever the site shows.
-- Removing someone makes a new key. They leave the board and the call at once.
-- If the browser of the owner cannot tell the drawing server, the server finds out by itself. It checks rooms where something happens once a minute.
+- Removing someone makes a new key. They leave the board at once. We also ask the video service to take them out of the call, which can fail when that service has a problem.
+- If the browser of the owner cannot tell the drawing server, the server finds out by itself. It checks rooms where something happens once a minute. Until such a check works, that person keeps what they could do.
 - A person can try 20 links in a minute.
 
 ## Invite links

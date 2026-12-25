@@ -47,6 +47,16 @@ it('lets people in without an answer, keeps the name we have, and asks again aft
     vi.useRealTimers();
 });
 
+it('a slow answer does not replace a newer name', async () => {
+    let answer!: (user: { fullName: string; username: null }) => void;
+    const d = db(), user = { id: 'g', email: 'g@x', name: null };
+    const slow = syncUser(d, user, () => new Promise(done => { answer = done; }));
+    await syncUser(d, { ...user, name: 'New' });
+    answer({ fullName: 'Old', username: null });
+    expect(await slow).toBe('New');
+    expect(d.user.upsert).toHaveBeenCalledTimes(1);
+});
+
 it('has a word for people without any name', async () => {
     expect(await syncUser(db(), { id: 'f', email: 'f@x', name: null }, async () => ({ fullName: null, username: null }))).toBe('User');
 });

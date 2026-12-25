@@ -28,7 +28,7 @@ Every signed-in person could open an ordinary board by its number, and numbers c
 
 ## Consequences
 - Everyone needs an account, also to only look.
-- If `sharing_changed` gets lost, someone who was removed still sees the board for up to a minute after the next thing happens there.
+- If `sharing_changed` gets lost, someone who was removed still sees the board until the next check, which is within a minute after something happens there. If the database does not answer then, it takes until a check works.
 - A person who knows the new link can come back after being removed. We do not keep a list of banned people.
 - The link to a shared recording has its own key and still works without the board.
 - The migration must run before the new servers start. A server with the old code ignores the key, and fails for people with the new roles.

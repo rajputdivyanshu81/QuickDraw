@@ -14,6 +14,7 @@ import { boardName, practiceRooms } from './room-name.js';
 
 const MAX_BOARDS = 500;
 const MAX_PEOPLE = 500;
+const FULL = `This board already has ${MAX_PEOPLE} people. Ask the owner to remove someone first.`;
 const NOT_FOUND = 'Board not found';
 const OLD_LINK = 'This link does not work any more. Ask the owner of the board for the new one.';
 const sharedRoles = { in: [...SHARED_ROLES] };
@@ -65,6 +66,8 @@ async function joinWithKey(userId: string, roomId: number, key: string): Promise
             // Changes nothing, but locks the row: the owner may be replacing the link at this moment
             const { count } = await tx.room.updateMany({ where: { id: roomId, shareKey: key, linkAccess }, data: { linkAccess } });
             if (count === 0) throw new HttpError(410, OLD_LINK);
+            // The owner has to be able to see and remove everyone
+            if (await tx.roomMember.count({ where: { roomId, role: sharedRoles } }) >= MAX_PEOPLE) throw new HttpError(409, FULL);
             await tx.roomMember.create({ data: { roomId, userId, role: linkAccess === 'EDIT' ? 'EDITOR' : 'VIEWER' } });
         });
     } catch (e) {

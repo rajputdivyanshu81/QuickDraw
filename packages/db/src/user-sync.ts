@@ -26,6 +26,9 @@ export async function syncUser(db: Pick<PrismaClient, 'user'>, { id, email, name
         const next = { details, at: Date.now(), done: Promise.resolve(NO_NAME) };
         next.done = (async () => {
             const known = name ?? await askName(id, lookUpName);
+            // A newer login brought other details meanwhile, and those stay
+            const newer = synced.get(id);
+            if (name === null && newer && newer !== next) return newer.done;
             // Without an answer the name we already have stays, and we ask again soon
             if (known === undefined) next.at = Date.now() - FRESH_MS + NAME_AGAIN_MS;
             const row = await db.user.upsert({

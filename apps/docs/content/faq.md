@@ -25,7 +25,7 @@ A current version of Chrome or Edge is the best choice, above all for interviews
 
 ### I lost the link to my room
 
-If you made it, open [My boards](https://quick-draw-ai.vercel.app/boards). A board that someone shared with you is there too, under **Shared with you**. Interviews are under **My interviews**.
+If you made it, open [My boards](https://quick-draw-ai.vercel.app/boards). A board that someone shared with you is there too, under **Shared with you**. An older board that you opened only by its number is not in the list: look in the history of your browser, or ask its owner. Interviews are under **My interviews**.
 
 ### My drawing is gone
 
@@ -79,7 +79,7 @@ You opened a board by its number, or the link lost its end. Ask the owner to pre
 
 ### "This link does not work any more."
 
-The owner made a new link, or removed someone, which also makes a new one. Ask for the new link. If you were on the board already, it is in [My boards](https://quick-draw-ai.vercel.app/boards).
+The owner made a new link, or removed someone, which also makes a new one. Ask for the new link. If you were on the board already and nobody removed you, it is in [My boards](https://quick-draw-ai.vercel.app/boards).
 
 ### "You can only look at this board."
 

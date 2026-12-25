@@ -711,10 +711,14 @@ describe('a recording shared in an ordinary room', () => {
         expect((await list('stranger', `/rooms/${SIMPLE}/recordings`)).status).toBe(403);
         expect((await join('stranger', SIMPLE)).status).toBe(403);
         for (const who of ['viewer', 'editor']) {
-            expect((await listed(who)).sort()).toEqual([1, 2]);
-            expect((await link(who, 3)).status).toBe(404);
-            expect((await call(who, 'PUT', '/recordings/1/share', { shared: false })).status).toBe(403);
-            expect((await call(who, 'DELETE', '/recordings/1')).status).toBeGreaterThanOrEqual(403);
+            // Being on the board is not enough: the owner sends each recording to whom they want
+            expect(await listed(who)).toEqual([]);
+            expect(await listed(who, `?key=${KEY}`)).toEqual([1]);
+            expect((await link(who, 1)).status).toBe(404);
+            expect((await link(who, 1, `?key=${KEY}`)).status).toBe(200);
+            expect((await link(who, 3, `?key=${KEY}`)).status).toBe(404);
+            expect((await call(who, 'PUT', `/recordings/1/share?key=${KEY}`, { shared: false })).status).toBe(403);
+            expect((await call(who, 'DELETE', `/recordings/1?key=${KEY}`)).status).toBeGreaterThanOrEqual(403);
             expect((await join(who, SIMPLE)).body).toMatchObject({ host: false });
         }
         expect(recordings).toHaveLength(3);
