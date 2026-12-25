@@ -2,8 +2,9 @@ import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
-import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { accessTo, getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { loginLeewayMs } from '@repo/db/login';
+import { newShareKey } from '@repo/db/share-key';
 import { syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
@@ -35,8 +36,8 @@ interface User {
   name: string,
   /** Rooms where this window is in the video call. */
   inCall: Set<number>,
-  /** Closes the room for this window if the person may no longer be there. */
-  recheck(roomId: number): Promise<void>
+  /** Takes in what this person may do in the room now, and closes it for this window if that is nothing. */
+  recheck(roomId: number, now: Promise<RoomAccess>): Promise<void>
 }
 
 /** One entry per open window. The same person may have several. */
@@ -55,7 +56,7 @@ const heartbeat = setInterval(() => {
   }
 }, HEARTBEAT_MS);
 heartbeat.unref();
-wss.on('close', () => { clearInterval(heartbeat); server.close(); });
+wss.on('close', () => { clearInterval(heartbeat); clearInterval(recheckTimer); server.close(); });
 
 /** `finished`: a candidate after the interview. Their access to the scorecard and recordings stays. */
 type Entry = RoomAccess | { status: 'finished' };
@@ -73,6 +74,50 @@ function setWorkLock(roomId: number, at: Date | null) {
 
 /** Connections whose login is still being checked. The WebSocket server does not know them yet. */
 const waiting = new Set<Duplex>();
+
+/** Rooms where something happened since the last look at who may be there. Nothing leaks out of a quiet room. */
+const busyRooms = new Set<number>();
+const RECHECK_MS = 60_000;
+const ROOMS_AT_ONCE = 200;
+
+/** Looks up everyone who is in these rooms again, with one query. */
+async function recheckRooms(roomIds: number[]) {
+  const inside = users.flatMap(user => roomIds.filter(id => user.rooms.has(id)).map(roomId => ({ user, roomId })));
+  if (!inside.length) return;
+  const query = prismaClient.room.findMany({
+    where: { id: { in: [...new Set(inside.map(i => i.roomId))] } },
+    select: {
+      id: true, adminId: true, visibility: true, shareKey: true,
+      members: { where: { userId: { in: [...new Set(inside.map(i => i.user.userId))] } }, select: { userId: true, role: true } }
+    }
+  });
+  const rooms = query.then(rows => new Map(rows.map(row => [row.id, row])));
+  await Promise.all(inside.map(async ({ user, roomId }) => {
+    const now = rooms.then(all => {
+      const room = all.get(roomId);
+      return accessTo(room, user.userId, room?.members.find(m => m.userId === user.userId));
+    });
+    await Promise.all([user.recheck(roomId, now), now]); // `now` too: nobody waits for it if they just left
+  }));
+}
+
+/**
+ * Someone who was removed must lose the room also when the browser that removed them never told us.
+ * Only for busy rooms, so that a forgotten tab does not keep the database awake.
+ */
+export async function recheckBusyRooms() {
+  const rooms = [...busyRooms];
+  busyRooms.clear();
+  for (let i = 0; i < rooms.length; i += ROOMS_AT_ONCE) {
+    const some = rooms.slice(i, i + ROOMS_AT_ONCE);
+    await recheckRooms(some).catch(e => {
+      console.warn("Could not check who may be in the open rooms:", e?.code ?? e);
+      some.forEach(id => busyRooms.add(id)); // again next time. Until then they stay.
+    });
+  }
+}
+const recheckTimer = setInterval(() => void recheckBusyRooms(), RECHECK_MS);
+recheckTimer.unref();
 
 let stopping: Promise<void> | undefined;
 /** Disconnects everyone and saves code that is still only in memory. */
@@ -143,7 +188,7 @@ async function closeIfDeleted(key: string) {
   const inside = users.filter(u => [...u.rooms].some(([id, joinedAs]) => String(id) === key || joinedAs === key));
   const roomId = inside[0] && [...inside[0].rooms].find(([id, joinedAs]) => String(id) === key || joinedAs === key)?.[0];
   if (roomId === undefined || await prismaClient.room.findUnique({ where: { id: roomId }, select: { id: true } })) return;
-  await Promise.all(users.filter(u => u.rooms.has(roomId)).map(u => u.recheck(roomId)));
+  await recheckRooms([roomId]);
 }
 
 function leaveRoom(roomId: number, user: User) {
@@ -262,20 +307,30 @@ function connected(ws: WebSocket, { userId, name }: Login) {
     const parsed = parseRoomKey(key);
     if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
     try {
-      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, lastOpenedAt: new Date() } });
-      return { status: "ok", roomId: room.id, role: "OWNER" };
+      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, shareKey: newShareKey(), lastOpenedAt: new Date() } });
+      return { status: "ok", roomId: room.id, role: "OWNER", canEdit: true };
     } catch {
       // Someone else may have created it at the same moment
       return getRoomAccess(prismaClient, userId, key);
     }
   }
 
-  async function recheck(roomId: number) {
+  const tellAccess = (key: string, { role, canEdit }: Extract<RoomAccess, { status: 'ok' }>) =>
+    ws.send(JSON.stringify({ type: "room_access", roomId: key, role, canEdit }));
+
+  async function recheck(roomId: number, asked: Promise<RoomAccess>) {
+    // The list is copied before anything is waited for: who joins later was let in by a newer answer
     for (const [key, pending] of [...joined]) {
       const known = await pending?.catch(() => null);
       if (known?.status !== "ok" || known.roomId !== roomId) continue;
-      const now = await getRoomAccess(prismaClient, userId, String(roomId));
-      if (now.status === "ok" || joined.get(key) !== pending) continue;
+      const now = await asked;
+      if (joined.get(key) !== pending) continue;
+      if (now.status === "ok") {
+        if (now.role === known.role && now.canEdit === known.canEdit) continue;
+        joined.set(key, Promise.resolve(now));
+        tellAccess(key, now);
+        continue;
+      }
       joined.delete(key);
       codeRooms.leave(ws, key);
       const user = users.find(u => u.ws === ws);
@@ -351,11 +406,11 @@ function connected(ws: WebSocket, { userId, name }: Login) {
         }
       }
       const latest = joined.get(event.roomId);
-      const status = (await latest)?.status;
-      if (status && status !== "ok" && joined.get(event.roomId) === latest) {
-        joined.delete(event.roomId); // so asking again after an invite is checked afresh
-        ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason: status }));
-      }
+      const entry = await latest;
+      if (!entry || joined.get(event.roomId) !== latest) return;
+      if (entry.status === "ok") return tellAccess(event.roomId, entry);
+      joined.delete(event.roomId); // so asking again after an invite is checked afresh
+      ws.send(JSON.stringify({ type: "room_denied", roomId: event.roomId, reason: entry.status }));
       return;
     }
 
@@ -379,6 +434,8 @@ function connected(ws: WebSocket, { userId, name }: Login) {
       return;
     }
     const { roomId } = access;
+    busyRooms.add(roomId);
+    if (!access.canEdit && WORK_EVENTS.includes(event.type)) return;
     if (access.role === "CANDIDATE" && WORK_EVENTS.includes(event.type) && Date.now() >= (workLocks.get(roomId) ?? Infinity)) return;
     const self = users.find(u => u.ws === ws);
 
@@ -496,7 +553,11 @@ function connected(ws: WebSocket, { userId, name }: Login) {
 
       case "member_removed":
         if (!canControlInterview(access.role)) return;
-        await Promise.all(users.filter(u => u.userId === event.userId).map(u => u.recheck(roomId)));
+        await recheckRooms([roomId]);
+        return;
+
+      case "sharing_changed":
+        if (access.role === "OWNER") await recheckRooms([roomId]);
         return;
 
       case "interview_refresh": {

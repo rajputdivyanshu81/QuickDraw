@@ -37,7 +37,7 @@ beforeEach(() => {
         await pause(10);
         const isPrivate = where.id === 2;
         const isMember = select.members.where.userId === 'cand';
-        return { id: where.id, adminId: 'owner', visibility: isPrivate ? 'PRIVATE' : 'LINK', members: isPrivate && isMember ? [{ role: 'CANDIDATE' }] : [] };
+        return { id: where.id, adminId: 'owner', visibility: isPrivate ? 'PRIVATE' : 'LINK', shareKey: null, members: isPrivate && isMember ? [{ role: 'CANDIDATE' }] : [] };
     });
     db.codeDocument.findUnique.mockImplementation(async ({ where }: any) => {
         await pause(20); // slow enough for a second joiner to arrive during the load
