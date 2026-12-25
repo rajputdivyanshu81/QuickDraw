@@ -74,6 +74,7 @@ function Manage({ roomId, practice, onChanged }: { roomId: number; practice: boo
         try {
             setData(await work());
             onChanged();
+            void reload(); // so that an answer that was asked for before the change is thrown away
             setDone(message);
         } catch (e) {
             setError(e);

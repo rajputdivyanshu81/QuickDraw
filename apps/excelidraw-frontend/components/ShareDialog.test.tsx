@@ -18,6 +18,8 @@ const open = async (sharing: Sharing, role: RoomAccessMessage["role"] = "OWNER",
     api.sharing.mockResolvedValue(sharing);
     await act(async () => root.render(<ShareDialog access={{ id: 7, role, canEdit: true }} practice={practice} onChanged={onChanged} onClose={onClose} />));
 };
+/** What the server says from now on, to the change and to the next look. */
+const answers = (change: ReturnType<typeof vi.fn>, sharing: Sharing) => { change.mockResolvedValue(sharing); api.sharing.mockResolvedValue(sharing); };
 const button = (name: string) => [...box.querySelectorAll("button")].find((b) => b.textContent === name || b.getAttribute("aria-label") === name);
 const press = (name: string) => act(async () => button(name)!.click());
 const link = () => box.querySelector<HTMLInputElement>('[aria-label="Link to this board"]')?.value;
@@ -37,7 +39,7 @@ it("shows the secret link and changes what it allows", async () => {
     await open({ linkAccess: "EDIT", key: KEY, people: [] });
     expect(link()).toBe(`${window.location.origin}/canvas/7?screen=lld#k=${KEY}`);
     expect(radio("Can edit").checked).toBe(true);
-    api.changeSharing.mockResolvedValue({ linkAccess: "NONE", key: KEY, people: [] });
+    answers(api.changeSharing, { linkAccess: "NONE", key: KEY, people: [] });
     await act(async () => radio("Nobody new").click());
     expect(api.changeSharing).toHaveBeenCalledWith(7, { linkAccess: "NONE" });
     expect(radio("Nobody new").checked).toBe(true);
@@ -49,7 +51,7 @@ it("an older board says that its number can be guessed, and gets a secret link w
     await open({ linkAccess: "EDIT", key: null, people: [] });
     expect(box.textContent).toContain("guesses its number, 7");
     expect(link()).toBe(`${window.location.origin}/canvas/7?screen=lld`);
-    api.changeSharing.mockResolvedValue({ linkAccess: "EDIT", key: NEW, people: [] });
+    answers(api.changeSharing, { linkAccess: "EDIT", key: NEW, people: [] });
     await press("Make a secret link");
     expect(api.changeSharing).toHaveBeenCalledWith(7, { newLink: true });
     expect(link()).toContain(`#k=${NEW}`);
@@ -58,7 +60,7 @@ it("an older board says that its number can be guessed, and gets a secret link w
 
 it("changes and removes people, and asks before removing", async () => {
     await open({ linkAccess: "EDIT", key: KEY, people: [ann] });
-    api.changePerson.mockResolvedValue({ linkAccess: "EDIT", key: KEY, people: [{ ...ann, role: "VIEWER" }] });
+    answers(api.changePerson, { linkAccess: "EDIT", key: KEY, people: [{ ...ann, role: "VIEWER" }] });
     const select = box.querySelector("select")!;
     await act(async () => { select.value = "VIEWER"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(api.changePerson).toHaveBeenCalledWith(7, "ann", "VIEWER");
@@ -66,7 +68,7 @@ it("changes and removes people, and asks before removing", async () => {
 
     await press("Remove Ann");
     expect(api.removePerson).not.toHaveBeenCalled();
-    api.removePerson.mockResolvedValue({ linkAccess: "EDIT", key: NEW, people: [] });
+    answers(api.removePerson, { linkAccess: "EDIT", key: NEW, people: [] });
     await press("Yes, remove");
     expect(box.querySelector("select")).toBeNull();
     expect(link()).toContain(NEW);
