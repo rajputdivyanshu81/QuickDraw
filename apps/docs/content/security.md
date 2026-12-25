@@ -11,7 +11,7 @@ Please do not write about a security problem in a public issue. Use a private wa
 
 - [Clerk](https://clerk.com) handles accounts and passwords. QuickDraw never sees your password.
 - The browser sends a token from Clerk with each request to the HTTP server, and once when it opens the WebSocket. Both servers check it with the secret key.
-- Three requests to the HTTP server work without a login. One finds the number of an ordinary room by its name. `GET /health` only says that the server is awake. `POST /reminders/run` needs its own secret.
+- Three requests to the HTTP server work without a login. One finds the number of an older board, without a secret link, by its name. `GET /health` only says that the server is awake. `POST /reminders/run` needs its own secret.
 
 ## Who may open a room
 
@@ -19,12 +19,22 @@ Please do not write about a security problem in a public issue. Use a private wa
 
 | Kind of room | Who gets in |
 | --- | --- |
-| `LINK`: ordinary rooms and design rounds | Everyone who is signed in and has the link |
+| `LINK`: ordinary rooms and design rounds | The owner, and people who joined with the secret link |
+| `LINK` without a secret link: boards from before December 2026 | Everyone who is signed in and knows the number |
 | `PRIVATE`: the code of a DSA practice page | Its owner |
 | `PRIVATE`: interviews | The owner, and people who accepted an invite or signed in with the email address that the interviewer entered |
 
 > [!WARNING]
-> Room numbers count up, so the number of a `LINK` room can be guessed. Treat these rooms as public for all signed-in people.
+> Room numbers count up, so the number of an older board can be guessed. Treat it as public for all signed-in people, until its owner makes a secret link in the Share window.
+
+## Shared boards
+
+- The link has a random key of 256 bits behind the `#`. The site sends it in the body of a request, so it is in no address that a server sees or writes down.
+- The database holds the key itself, because the owner must be able to copy the link again.
+- Whoever joins becomes a member who can edit or only look. The servers check that for every change, whatever the site shows.
+- Removing someone makes a new key. They leave the board and the call at once.
+- If the browser of the owner cannot tell the drawing server, the server finds out by itself. It checks rooms where something happens once a minute.
+- A person can try 20 links in a minute.
 
 ## Invite links
 

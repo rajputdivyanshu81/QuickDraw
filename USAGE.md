@@ -7,7 +7,7 @@ Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. E
 ## Draw with other people
 
 1. Press **New room**. The board opens.
-2. Press **Share** and send the link. Anyone who signs in with it can draw with you.
+2. Press **Share**, copy the link and send it. Whoever opens it signs in and can draw with you.
 3. Pick a tool on the left. **Notes** and **Chat** are in the bar beside it.
 4. Double-click a rectangle or circle to write in it. The small bar on the board changes the look of the selected shape, or of the next one: fill, line and text size.
 5. Press **Icons** above the board, or the I key, to search for icons such as client, server, AWS or Kubernetes. Click one to add it, or drag it to its place. Double-click an icon on the board to rename it.
@@ -17,7 +17,17 @@ Open [quick-draw-ai.vercel.app](https://quick-draw-ai.vercel.app) and sign in. E
 
 Your work saves by itself. Press **?** for the keyboard shortcuts.
 
-**My boards**, in the menu and in the bar beside the drawing tools, lists the boards you made. There you can search, rename and delete them. Deleting a board removes it for everyone and cannot be undone.
+**My boards**, in the menu and in the bar beside the drawing tools, lists the boards you made. There you can search, rename and delete them. Deleting a board removes it for everyone and cannot be undone. Below them are the boards that others shared with you, with **Leave** to take yourself off one.
+
+### Decide who can open it
+
+**Share** opens a window for the owner of the board:
+
+- **Can edit**, **Can only look** or **Nobody new** says what the link does for new people. Someone who can only look sees the board, notes and code live, and can chat and join the call.
+- Below the link are the people on the board. Change what someone can do, or remove them. It counts at once. Removing someone also makes a new link, because they know the old one.
+- **Make a new link** stops the old one. People who are on the board already stay.
+
+Without the link, a new person cannot open a new board, even if they know its number. Boards from before this change still open by their number. In their Share window, press **Make a secret link** to close that.
 
 ## Change the screen
 
@@ -25,7 +35,7 @@ At the top of an ordinary room, choose **Board**, **HLD**, **LLD** or **DSA**. H
 
 ![A room with an HLD problem beside the board](docs/images/room-hld.png)
 
-Only your own view changes. To show others the same problem, choose it and then send them the link from **Share**.
+Only your own view changes. To show others the same problem, choose it and then copy the link in **Share**.
 
 ### Run your code
 
@@ -108,6 +118,8 @@ If you used a board for a problem before, its code is on the practice page too. 
 ### HLD and LLD
 
 Open **Practice**, then **HLD and LLD**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
+
+Only you can open the room. To let someone in, press **Share** and choose what they can do. They never see your hints, the model answer or your reviews.
 
 The built-in LLD problems have more help: **I'm stuck** gives one small hint at a time, and after you finish you can read a model answer.
 

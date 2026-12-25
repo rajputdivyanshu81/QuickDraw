@@ -33,7 +33,7 @@ A recording is private to the hosts at first. Turn on the switch below it to sha
 | Kind of room | The switch | Who can then watch and download |
 | --- | --- | --- |
 | Interview | Share with the candidate | The candidate. They find it in their own list. |
-| Ordinary or practice room | Share with the room | Everyone who is signed in and has the link. Press **Copy link** and send it. |
+| Ordinary or practice room | Share with the room | Everyone who is signed in and has the link to the recording, also if they cannot open the board. Press **Copy link** and send it. |
 
 Turn the switch off to stop sharing. Files that people downloaded before that stay with them.
 

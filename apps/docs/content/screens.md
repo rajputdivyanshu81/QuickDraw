@@ -21,7 +21,7 @@ Each person picks their own screen and problem. The others are not told. The boa
 Your choice is kept in the address of the room. This gives you a way to show others the same problem:
 
 1. Choose the screen and the problem.
-2. Press **Share** and send the link.
+2. Press **Share**, copy the link and send it.
 3. Whoever opens that link sees the same screen and problem.
 
 ## Use your own problem

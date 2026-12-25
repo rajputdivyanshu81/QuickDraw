@@ -14,7 +14,8 @@
 ## What you can do
 
 ### Draw together
-- Open a room, share the link and draw on the same board at the same time. You see where the others point, with their names.
+- Open a room, share its secret link and draw on the same board at the same time. You see where the others point, with their names.
+- Decide who can edit and who can only look, and take people off the board again.
 - Pen, shapes, arrows, text, class boxes, sequence diagrams and a laser pointer, with zoom, undo and keyboard shortcuts.
 - Write inside shapes, and choose their fill, line and text size.
 - Arrows stay joined to the shapes they connect when you move them, and you can write on them.

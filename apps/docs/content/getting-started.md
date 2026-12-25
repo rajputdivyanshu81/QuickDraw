@@ -17,18 +17,30 @@ The room is saved from the first line you draw. There is no save button.
 
 ## Share the room
 
-1. Press **Share** in the bar at the left edge of the room. On a phone the bar is at the top. This copies the address of the room.
-2. Send the address to the others.
+1. Press **Share** in the bar at the left edge of the room. On a phone the bar is at the top.
+2. Press **Copy link** and send the link to the others.
 3. They open it and sign in. After that they see the same board and can draw on it.
 
 Someone who has the link can also paste it into the field on the home page and press **Join room**.
 
+Only the owner, the person who made the board, sees the link and these settings:
+
+| In the Share window | What it does |
+| --- | --- |
+| **Can edit** | New people who open the link can draw, write and code. A new board starts like this. |
+| **Can only look** | They see the board, the notes and the code live. They can chat and join the call, but change nothing. |
+| **Nobody new** | The link lets nobody new in. People who are on the board already stay. |
+| **Make a new link** | The old link stops working. People who are on the board already stay. |
+| **People on this board** | Change what one person can do, or remove them. It counts at once, also if they have the board open. |
+
+When you remove someone, the link changes too, because they know the old one. Opening a link never changes the role of someone who is on the board already.
+
 > [!WARNING]
-> Everyone who is signed in and has the link of an ordinary room can see and change everything in it. The link holds the number of the room, and numbers can be guessed. Do not put secrets on a board. An [interview](/docs/interviews) is private: only the people you invite can open it.
+> Boards from before December 2026 still open for everyone who is signed in and knows or guesses their number. To close yours, press **Share** and **Make a secret link**. An [interview](/docs/interviews) is private: only the people you invite can open it.
 
 ## Find a room again
 
-Open [My boards](https://quick-draw-ai.vercel.app/boards) in the menu, or press **Boards** in the bar of an ordinary room. The page lists the boards you made, last used first.
+Open [My boards](https://quick-draw-ai.vercel.app/boards) in the menu, or press **Boards** in the bar of an ordinary room. The page lists the boards you made, last used first. Below them are the boards that others shared with you. **Leave** takes you off such a board.
 
 - **Search by name** finds a board. A board without a name is called "Untitled board".
 - **Rename** gives it a name of up to 80 characters.

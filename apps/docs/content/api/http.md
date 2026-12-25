@@ -43,19 +43,32 @@ An error has a status code and a `message` for people:
 | Route | What it does |
 | --- | --- |
 | `POST /room` | Makes an ordinary room. Body: `name`, 3 to 20 characters. Returns `roomId`. |
-| `GET /room/:slug` | Finds an ordinary room by name. **No login.** Returns `room` with `id` and `slug`, or `null`. |
+| `GET /room/:slug` | Finds an older board without a secret link by name. **No login.** Returns `room` with `id` and `slug`, or `null`. |
 | `GET /chats/:roomId` | Shapes on the board, oldest first, up to 1,000. Returns `messages` and `nextCursor`. Send `?after=` with that cursor to get more, until it is `null`. |
 | `GET /document/:roomId` | The shared notes as HTML, in `document` |
-| `PUT /document/:roomId` | Replaces the shared notes. Body: `document` |
-| `GET /rooms` | Boards that you made, last opened first, up to 500. Returns `boards`, and `more` if there are older ones. |
+| `PUT /document/:roomId` | Replaces the shared notes. Body: `document`. Someone who may only look gets 403. |
+| `GET /rooms` | Boards that you made, last opened first, up to 500. Returns `boards`, and `more` if there are older ones. `shared` has the boards that others shared with you. |
 | `PATCH /rooms/:roomId` | Renames your board. Body: `title`, up to 80 characters. An empty one takes the name away. Returns `board`. |
 | `DELETE /rooms/:roomId` | Deletes your board with everything in it, for everyone |
 
 `GET /chats` and `GET /document` answer a candidate with 403 when the room is closed, 15 minutes after the finish.
 
-The three `/rooms` routes know only your own boards. For a board of someone else, an interview or an unknown number the answer is 404. The list also leaves out the rooms behind DSA practice pages. `:roomId` must be the number here. If a recording of the board is not ready yet, deleting it answers with 409. After a delete, send [`room_deleted`](/docs/api/ws#room-and-board) over the WebSocket, which closes the board for everyone who has it open.
+The routes for `/rooms` and `/rooms/:roomId` know only your own boards. For a board of someone else, an interview or an unknown number the answer is 404. The list also leaves out the rooms behind DSA practice pages. `:roomId` must be the number here. If a recording of the board is not ready yet, deleting it answers with 409. After a delete, send [`room_deleted`](/docs/api/ws#room-and-board) over the WebSocket, which closes the board for everyone who has it open.
 
 `POST /room` has two unusual answers. If the name is too short or too long, the status is 200, with the message "Incorrect inputs" and without a `roomId`. If the name is taken, the status is 411.
+
+### Sharing
+
+| Route | Who | What it does |
+| --- | --- | --- |
+| `POST /rooms/:roomId/join` | Everyone | Body: `key`, the part of the link after `#k=`. Makes you a member. `joined` is `false` if you could open the board before, and then your role stays the same. |
+| `DELETE /rooms/:roomId/membership` | People it was shared with | Leaves the board |
+| `GET /rooms/:roomId/sharing` | Owner | Returns `linkAccess` (`EDIT`, `VIEW` or `NONE`), `key` and `people` |
+| `PUT /rooms/:roomId/sharing` | Owner | Body: `linkAccess`, or `newLink: true` for a new key. An older board, where `key` is `null`, gets one with any change. |
+| `PUT /rooms/:roomId/people/:userId` | Owner | Body: `role`, `EDITOR` or `VIEWER` |
+| `DELETE /rooms/:roomId/people/:userId` | Owner | Removes someone, and makes a new key |
+
+The routes of the owner return the same as `GET`. They work for boards and design rounds. For an interview, a DSA practice page or a board of someone else the answer is 404. A wrong or old key gets 410, and 403 if the owner lets nobody new in. After a change, send [`sharing_changed`](/docs/api/ws#room-and-board) over the WebSocket, so that it counts at once.
 
 ## Interviews
 
@@ -192,7 +205,7 @@ You only reach your own data. An unknown problem gives 404. The ids are in `pack
 | `PUT /recordings/:id/share` | Host | Body: `shared` |
 | `DELETE /recordings/:id` | Host | Deletes the file |
 
-Someone who is not a member of an ordinary room also needs `?key=` with the id of the call to see a shared recording. It is part of the link that the host copies.
+Someone who does not own an ordinary room and is not a member also needs `?key=` with the id of the call to see a shared recording. It is part of the link that the host copies.
 
 ## AI
 
@@ -236,6 +249,7 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. C
 | `POST /interviews/invites/accept` | 10 in a minute |
 | `POST /interviews/:roomId/invitation` | 20 emails in a day, together with emails about changes |
 | `POST /rooms/:roomId/call` | 20 in a minute |
+| `POST /rooms/:roomId/join` | 20 in a minute |
 | `POST /reminders/run` | 20 in a minute for everyone together |
 | `POST /api/livekit/token` | 20 in a minute |
 

@@ -19,7 +19,7 @@ This page describes what the software does. It is not a legal document.
 | Private notes, scorecards and AI feedback | Interviewers. The candidate sees only scorecards and AI feedback that were shared. |
 | Your own questions | You. Interviewers see a question when it is used in their interview. |
 
-Ordinary rooms and the rooms of design rounds can be opened by everyone who is signed in and has the link or the number of the room. Interviews can be opened only by the people who were invited. Your code for a DSA problem on its practice page can be opened only by you.
+Ordinary rooms can be opened by you and by people who joined with your secret link. Older boards without a secret link can be opened by everyone who is signed in and knows the number. The rooms of new design rounds can be opened only by you, until you share them. The owner of a board sees the names of the people on it. Interviews can be opened only by the people who were invited. Your code for a DSA problem on its practice page can be opened only by you.
 
 Where the others point on the board is sent to the people in the room and not saved.
 

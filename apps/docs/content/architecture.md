@@ -69,7 +69,7 @@ On a free plan, the servers can sleep when nobody uses them. Every page of the s
 
 ## Who may open a room
 
-One function decides this for both servers: `getRoomAccess` in `packages/db/src/access.ts`. A room is either `LINK` or `PRIVATE`. In a `LINK` room, every signed-in person gets in. In a `PRIVATE` room, only its owner and members do. See [Security](/docs/security).
+One function decides this for both servers: `getRoomAccess` in `packages/db/src/access.ts`. A room is either `LINK` or `PRIVATE`. In both, the owner and the members get in. A `LINK` room has a secret key in its link, and whoever opens the link becomes a member who can edit or only look. A board from before that has no key, and every signed-in person gets in. See [Security](/docs/security).
 
 ## Calls
 
@@ -84,11 +84,11 @@ Python and TypeScript run in the browser of the person who presses Run, in a wor
 | Table | What it holds |
 | --- | --- |
 | `User` | Copied from Clerk: id, name and email address |
-| `Room` | Name, owner, visibility, problem, notes, and when its owner last opened it |
+| `Room` | Name, owner, visibility, secret key of the link and what it allows, problem, notes, and when its owner last opened it |
 | `Chat` | One row for each shape |
 | `RoomMessage` | Chat messages |
 | `CodeDocument` | The shared code of a room |
-| `RoomMember`, `RoomInvite` | People in a private room, and invite links as hashes |
+| `RoomMember`, `RoomInvite` | People in an interview or on a shared board with their role, and invite links to interviews as hashes |
 | `Interview`, `InterviewNote`, `InterviewReview`, `InterviewQuestion` | Plan and stage, private notes, scorecards with AI feedback, and own questions |
 | `DsaProgress`, `DsaSubmission`, `DsaDay` | Marks for DSA problems, the last answers with their code, and the days with a Submit |
 | `EmailUse` | How many emails someone sent on a day |

@@ -23,7 +23,7 @@ Every message is JSON text with a `type`. After connecting, join a room:
 { "type": "join_room", "roomId": "42" }
 ```
 
-If you are new in the room, everyone in it gets `room_people` with the number of other people. If something is wrong, you get `room_denied` or `room_error`. You can send events for the room directly after `join_room`. They wait until the check is done.
+You then get `room_access`, which says what you may do. If you are new in the room, everyone in it gets `room_people` with the number of other people. If something is wrong, you get `room_denied` or `room_error`. You can send events for the room directly after `join_room`. They wait until the check is done.
 
 > [!NOTE]
 > The server checks every message with the schema `ClientMessageSchema` in `packages/common/src/types.ts`. It ignores messages that do not fit, and does not answer them.
@@ -45,6 +45,7 @@ All of them have a `roomId`. It is the number of the room or its name, and you g
 | `pointer` | `x`, `y` | Where your mouse is on the board. It is never saved. Send at most 20 in a second, and none while you are alone. |
 | `room_people` | | Asks how many other people are in the room |
 | `room_deleted` | | Send it after you deleted a board over HTTP. If the room is not in the database any more, the server closes it for everyone. Otherwise nothing happens. |
+| `sharing_changed` | | Send it after you changed the sharing of your board over HTTP. The server checks everybody in the room again. |
 | `group_message` | `message` | A text message in the chat, 1 to 10,000 characters |
 | `call_presence` | `inCall` | Says whether this tab is in the video call |
 
@@ -88,6 +89,7 @@ Send `code_sync` first. The answer has everything that you do not have yet.
 | Type | Fields | When |
 | --- | --- | --- |
 | `room_denied` | `reason`: `missing`, `denied`, `finished` or `deleted` | The room does not exist, you may not open it, the interview is over for the candidate, or the owner deleted the board |
+| `room_access` | `id`, `role`, `canEdit` | You joined, or the owner changed what you may do. `id` is the number of the room. With `canEdit: false` the server ignores your shapes and code. |
 | `room_people` | `others` | Someone came or went, or you asked. The number of other people in the room. Someone with two windows counts once. |
 | `room_error` | | The room could not be checked after three tries |
 | `chat` | `message` | Someone added a shape |
