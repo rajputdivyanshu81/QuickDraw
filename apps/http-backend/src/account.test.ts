@@ -19,7 +19,7 @@ const steps = vi.hoisted(() => ({
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({
-    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; },
+    verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t, name: t }; },
     createClerkClient: () => ({ users: { getUser: steps.getUser, deleteUser: steps.deleteUser } })
 }));
 const pick = vi.hoisted(() => (...names: (keyof typeof steps)[]) => async (load: () => Promise<object>) =>

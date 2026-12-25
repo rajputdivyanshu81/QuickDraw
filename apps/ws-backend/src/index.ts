@@ -204,7 +204,7 @@ async function closeAccount(userId: string) {
   if (!open.length) return;
   const found = await prismaClient.room.findMany({ where: { id: { in: open } }, select: { id: true } });
   const gone = open.filter(id => !found.some(room => room.id === id));
-  await Promise.all(gone.flatMap(id => users.filter(u => u.rooms.has(id)).map(u => u.recheck(id))));
+  await recheckRooms(gone);
 }
 
 export async function closeDeletedAccounts() {

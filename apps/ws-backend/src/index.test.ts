@@ -347,9 +347,9 @@ describe('an account that was deleted', () => {
     const closed = (c: Client) => new Promise(done => { if (c.ws.readyState === WebSocket.CLOSED) done(1008); else c.ws.on('close', done); });
 
     it('is refused, and then its windows and its boards are closed for everyone', async () => {
-        rooms.push({ id: 3, slug: 'other', adminId: 'friend', visibility: 'LINK', members: [] });
+        rooms.push({ id: 4, slug: 'other', adminId: 'friend', visibility: 'LINK', shareKey: null, members: [] });
         const a = await connect('owner'), b = await connect('friend');
-        await join(a, '1'); await join(a, '3'); await join(b, 'open'); await join(b, '3');
+        await join(a, '1'); await join(a, '4'); await join(b, 'open'); await join(b, '4');
         rooms = rooms.filter(r => r.adminId !== 'owner');
         gone.add('owner');
         await expect(connect('owner')).rejects.toThrow('401');
@@ -357,9 +357,9 @@ describe('an account that was deleted', () => {
         expect(a.got).toContainEqual({ type: 'room_denied', roomId: '1', reason: 'account' });
         await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: 'open', reason: 'deleted' }));
         // The board of the other person goes on
-        b.send(draw('3'));
-        await until(() => expect(db.chat.create).toHaveBeenCalledWith({ data: expect.objectContaining({ roomId: 3, userId: 'friend' }) }));
-        expect(b.got).not.toContainEqual(expect.objectContaining({ type: 'room_denied', roomId: '3' }));
+        b.send(draw('4'));
+        await until(() => expect(db.chat.create).toHaveBeenCalledWith({ data: expect.objectContaining({ roomId: 4, userId: 'friend' }) }));
+        expect(b.got).not.toContainEqual(expect.objectContaining({ type: 'room_denied', roomId: '4' }));
     });
 
     it('cannot make a new room from a window that is still open', async () => {
