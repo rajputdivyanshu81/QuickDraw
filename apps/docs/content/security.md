@@ -57,6 +57,7 @@ Please do not write about a security problem in a public issue. Use a private wa
 ## Keys
 
 - AI keys of users stay in their browser. The server passes them on and never saves them. They can only go to four fixed addresses, those of the AI providers. See [AI with your own key](/docs/ai#where-your-key-is-stored).
+- A login token from Clerk is valid for one minute, and the app gets new ones by itself. The servers accept it for 2 minutes more, because a sleeping server needs time to wake up.
 - Tokens for calls are valid for one hour.
 
 ## What to know before you run your own copy

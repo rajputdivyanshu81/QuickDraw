@@ -15,6 +15,8 @@ ws://localhost:8080?token=<session token from Clerk>
 
 If the token is not valid, the server closes the connection. The server sends a ping every 30 seconds and ends connections that do not answer. Browsers answer by themselves.
 
+A message may have at most 32 MiB. If it is longer, the server closes the connection with the code 1009.
+
 Every message is JSON text with a `type`. After connecting, join a room:
 
 ```json

@@ -2,10 +2,12 @@ import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
+import { loginLeewayMs } from '@repo/db/login';
 import { syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { verifyToken } from '@clerk/backend';
+import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
 import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
@@ -17,7 +19,7 @@ const server = createServer((req, res) => {
   }
   res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end('{"status":"ok"}');
 });
-export const wss = new WebSocketServer({ server });
+export const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES });
 server.listen(port);
 
 console.log("WebSocket Server starting...");
@@ -42,8 +44,12 @@ const users: User[] = [];
 // A laptop that lost its network never says goodbye.
 const HEARTBEAT_MS = 30_000;
 const silent = new WeakSet<WebSocket>();
+/** The database may have to wake up first. */
+const LOGIN_LIMIT_MS = 90_000;
 const heartbeat = setInterval(() => {
   for (const client of wss.clients) {
+    // Their login is still being checked, so we could not read an answer. That has a time limit of its own.
+    if (client.isPaused) continue;
     if (silent.has(client)) { client.terminate(); continue; }
     silent.add(client);
     client.ping();
@@ -153,7 +159,7 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
   try {
     const decoded = await verifyToken(token, {
       secretKey: secretKey,
-      clockSkewInMs: 600000, // 10 minutes leeway for clock skew in local dev
+      clockSkewInMs: loginLeewayMs(),
     });
     return {
       userId: decoded.sub,
@@ -178,22 +184,17 @@ wss.on('connection', async function connection(ws, request) {
   }
   const queryParams = new URLSearchParams(url.split('?')[1]);
   const token = queryParams.get('token') || "";
-  // 1. Immediately register the message handler so we don't lose the initial 'join_room' message
-  const messageQueue: any[] = [];
-  let isReady = false;
-
-  ws.on('message', async function (data) {
-    if (!isReady) {
-      messageQueue.push(data);
-      return;
-    }
-    handleMessage(data);
-  });
+  // 1. Read nothing before the login is checked. What was sent already, such as 'join_room', waits in the
+  // network. If we kept it here, anyone without an account could fill the memory of the server.
+  ws.pause();
+  const loginLimit = setTimeout(() => ws.terminate(), LOGIN_LIMIT_MS);
 
   // 2. Perform authentication and sync in background
   const userData = await checkUser(token);
   if (userData == null) {
-    ws.close();
+    clearTimeout(loginLimit);
+    // Not close(), which would go on reading for up to 30 seconds
+    ws.terminate();
     return;
   }
 
@@ -266,7 +267,8 @@ wss.on('connection', async function connection(ws, request) {
   }
 
   try {
-    await syncUser(prismaClient, { id: userId, email: userData.email, name: userData.name });
+    await syncUser(prismaClient, { id: userId, email: userData.email, name: userData.name })
+      .finally(() => clearTimeout(loginLimit));
 
     // Closed while logging in, so its close event will not remove it again
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -292,15 +294,12 @@ wss.on('connection', async function connection(ws, request) {
       }
     });
 
-    // 3. Process queued messages
-    isReady = true;
-    while (messageQueue.length > 0) {
-      const data = messageQueue.shift();
-      handleMessage(data);
-    }
+    // 3. Now read what waited, and everything after it
+    ws.on('message', handleMessage);
+    ws.resume();
   } catch (error) {
     console.error("Failed to sync user to local DB:", error);
-    ws.close();
+    ws.terminate();
     return;
   }
 
