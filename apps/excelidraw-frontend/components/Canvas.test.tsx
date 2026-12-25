@@ -188,28 +188,71 @@ it("keeps the problem in the address, one for each screen", async () => {
     expect(window.location.search).toBe("?screen=lld&problemId=elevator");
 });
 
-it("an interviewer keeps the problem, but the address they may share does not have it", async () => {
-    const pick = async (id: string) => {
-        const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
-        await act(async () => {
-            Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, id);
-            picker.dispatchEvent(new Event("change", { bubbles: true }));
-        });
-    };
-    await open("?screen=dsa&problemId=valid-brackets", interview({}));
+/** Chooses in the list of problems. */
+const pick = async (id: string) => {
+    const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, id);
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+};
+
+it("an interviewer shows a problem to the candidate, and it is not in the address", async () => {
+    const status = interview({}), patch = vi.fn();
+    const saved = { screen: "dsa", problemId: "two-sum" };
+    const fetched = vi.fn(async (..._: [string, RequestInit]) => new Response(JSON.stringify({ interview: { shownProblem: saved } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetched);
+    await open("?screen=dsa&problemId=valid-brackets", { ...status, patch } as InterviewStatus);
+    // What an old address says is only for ordinary rooms
+    expect($<HTMLSelectElement>('select[aria-label="Problem"]')!.value).toBe("");
     await pick("two-sum");
-    expect(window.location.search).toBe("?screen=dsa");
+    expect(patch).toHaveBeenCalledWith({ shownProblem: saved });
+    const [url, init] = fetched.mock.calls.find(([url]) => url.includes("shown-problem"))!;
+    expect(url).toContain("/interviews/1/shown-problem");
+    expect(JSON.parse(init.body as string)).toEqual({ shown: saved });
+
+    await show(interview({ shownProblem: { screen: "dsa", problemId: "two-sum" } }));
     expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
     await press("LLD");
     await press("DSA");
     expect(window.location.search).toBe("?screen=dsa");
-    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+    expect(box.textContent).toContain("The candidate sees the problem you choose here.");
+    vi.unstubAllGlobals();
+});
 
-    for (const other of [{ mode: "solo" }] as const) {
-        await show(interview(other));
-        await pick("valid-brackets");
-        expect(window.location.search).toBe("?screen=dsa&problemId=valid-brackets");
-    }
+it("says so when the candidate does not get the problem", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response('{"message":"This interview already has a question"}', { status: 409 })));
+    const patch = vi.fn();
+    await open("?screen=dsa", { ...interview({}), patch } as InterviewStatus);
+    await pick("two-sum");
+    await vi.waitFor(() => expect(patch).toHaveBeenLastCalledWith({ shownProblem: null }));
+    expect($('[role="alert"]')!.textContent).toContain("The candidate does not see this problem.");
+    vi.unstubAllGlobals();
+});
+
+it("a candidate is taken to the problem that the interviewer shows, without a list", async () => {
+    await open("", interview({ role: "CANDIDATE" }));
+    expect(view()).toBe("canvas");
+    await show(interview({ role: "CANDIDATE", shownProblem: { screen: "dsa", problemId: "two-sum" } }));
+    expect(tabs()).toBe("Problem* Notes Code");
+    expect(view()).toBe("both");
+    expect(box.textContent).toContain("nums = [4, 9, 1, 6], target = 7");
+    expect($('select[aria-label="Problem"]')).toBeNull();
+    expect(mocks.codeProps.run).toMatchObject({ problemId: "two-sum" });
+    expect(window.location.search).toBe("?screen=dsa");
+    // They may look elsewhere, until the next problem comes
+    await press("Board");
+    await show(interview({ role: "CANDIDATE", shownProblem: { screen: "lld", problemId: "elevator" } }));
+    expect(tabs()).toBe("Problem* Notes Code");
+    expect(window.location.search).toBe("?screen=lld");
+    await show(interview({ role: "CANDIDATE", shownProblem: null }));
+    expect(tabs()).toBe("Notes* Code");
+});
+
+it("practice keeps the problem in the address", async () => {
+    await open("?screen=dsa", interview({ mode: "solo" }));
+    await pick("valid-brackets");
+    expect(window.location.search).toBe("?screen=dsa&problemId=valid-brackets");
 });
 
 it("opens an old practice link on the HLD screen, and writes nothing into the notes", async () => {

@@ -39,6 +39,7 @@ import { RequirementStrip } from "./interview/RequirementStrip";
 import { StageBar } from "./interview/StageBar";
 import { WaitingPanel } from "./interview/WaitingPanel";
 import { useDsaProgress } from "@/hooks/useDsaProgress";
+import { errorMessage } from "@/lib/interviews-api";
 import { useInterviewsApi, type InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { canControl } from "@/lib/interviews-api";
@@ -129,27 +130,29 @@ export function Canvas({
     // What this person has beside the board. An interview with a round decides it for everyone.
     const searchParams = useSearchParams();
     const [picked, setChoice] = useState(() => readScreen(searchParams));
-    // In a company interview the interviewer gives the problem, so a candidate gets no list to pick from
-    const isGivenProblem = isCandidate && interview.mode === "company";
-    const choice = isGivenProblem ? { ...picked, problemId: null } : picked;
+    // In a company interview the interviewer picks the problem for everyone, so a candidate gets no list
+    const isCompany = interview?.mode === "company";
+    const isGivenProblem = isCandidate && isCompany;
+    const shown = isCompany && !track ? interview.shownProblem ?? null : null;
+    const choice: ScreenChoice = isCompany ? { ...picked, problemId: shown?.screen === picked.screen ? shown.problemId : null } : picked;
     /** Kept while they look at another screen. Only the one in view is in the address. */
     const [problems, setProblems] = useState<Partial<Record<Screen, string | null>>>({ [choice.screen]: choice.problemId });
     const choose = (next: ScreenChoice) => {
         setChoice(next);
         setProblems((all) => ({ ...all, [next.screen]: next.problemId }));
-        // An interviewer may send this address to the candidate
-        const kept = canUsePanel && interview?.mode === "company" ? { ...next, problemId: null } : next;
+        const kept = isCompany ? { ...next, problemId: null } : next;
         window.history.replaceState(null, "", `${window.location.pathname}${writeScreen(window.location.search, kept)}${window.location.hash}`);
     };
     // Not before the server has answered, or the switch would show for a moment in every interview
     const canSwitch = !waiting && !track && (!!interview || status.refused);
     const { screen } = choice;
     const onDsa = screen === "dsa" && !track;
+    const api = useInterviewsApi();
     // Not in an interview: its results are not for a list of solved problems
     const keepsProgress = onDsa && status.refused;
-    const { markOf, save: saveProgress } = useDsaProgress(useInterviewsApi(), roomId, keepsProgress);
+    const { markOf, save: saveProgress } = useDsaProgress(api, roomId, keepsProgress);
     const isLldScreen = track ? track === "LLD" : screen === "lld";
-    const tabs = tabsFor(track, screen).filter((name) => track || !isGivenProblem || name !== "Brief");
+    const tabs = tabsFor(track, screen).filter((name) => name !== "Brief" || track || !isGivenProblem || choice.problemId);
 
     // Each screen remembers how it was left
     const layout = track || waiting ? "interview" : screen;
@@ -165,6 +168,46 @@ export function Canvas({
         // Otherwise it would look like the board after "Board only"
         if (to !== "board") setViews((all) => ({ ...all, [to]: "both" }));
     };
+
+    const [showError, setShowError] = useState<string | null>(null);
+    const showing = useRef(0);
+    /** An interviewer picks a problem, and the candidate sees it. */
+    const showProblem = async (problemId: string | null) => {
+        if (screen === "board") return;
+        const next = problemId ? { screen, problemId } : null, id = ++showing.current;
+        setShowError(null);
+        patchInterview({ shownProblem: next });
+        try {
+            const { interview: saved } = await api.showProblem(roomId, next);
+            // They may have picked another one already
+            if (id !== showing.current) return;
+            patchInterview({ shownProblem: saved.shownProblem });
+            announce();
+        } catch (e) {
+            if (id !== showing.current) return;
+            patchInterview({ shownProblem: shown });
+            setShowError(`The candidate does not see this problem. ${errorMessage(e)}`);
+        }
+    };
+    // The socket says that something changed, and the problem itself comes over HTTP
+    const followsProblem = isCompany && !track;
+    useEffect(() => {
+        if (!followsProblem) return;
+        const onMessage = (event: MessageEvent) => {
+            if (JSON.parse(event.data).type === "interview_state") void refreshInterview();
+        };
+        socket.addEventListener("message", onMessage);
+        return () => socket.removeEventListener("message", onMessage);
+    }, [followsProblem, refreshInterview, socket]);
+    // A candidate is taken to a new problem at once
+    const newProblem = isGivenProblem && shown ? `${shown.screen} ${shown.problemId}` : null;
+    useEffect(() => {
+        if (!newProblem || !shown) return;
+        choose({ screen: shown.screen, problemId: null });
+        setViews((all) => ({ ...all, [shown.screen]: "both" }));
+        setOpenTabs((all) => ({ ...all, [shown.screen]: "Brief" }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [newProblem]);
 
     // Opened when first needed. After that only hidden, so nothing typed is lost and the code keeps syncing.
     const needsNotes = !waiting && (tabs.length > 1 || viewMode !== "canvas");
@@ -671,9 +714,12 @@ export function Canvas({
                                             : <ProblemPanel
                                                 round={screen as Round}
                                                 problemId={choice.problemId}
-                                                canShare={interview?.mode !== "company"}
+                                                canShare={!isCompany}
+                                                fixed={isGivenProblem}
+                                                note={isCompany ? interview.startedAt ? "The candidate sees the problem you choose here." : "The candidate sees the problem you choose here as soon as the interview starts." : undefined}
+                                                error={showError}
                                                 markOf={keepsProgress ? markOf : undefined}
-                                                onProblem={(problemId) => choose({ screen, problemId })}
+                                                onProblem={(problemId) => isCompany ? void showProblem(problemId) : choose({ screen, problemId })}
                                                 onNotes={() => {
                                                     setTab("Notes");
                                                     // The button that was pressed is gone

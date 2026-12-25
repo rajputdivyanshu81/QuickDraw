@@ -243,6 +243,7 @@ const routes: [string, string, unknown, number, number, number, number, number, 
     ['PUT', '/ai', { enabled: true }, 200, 200, 403, 403, 200, 403],
     ['PUT', '/schedule', plan, 200, 200, 403, 403, 409, 403],
     ['PUT', '/question', { track: 'LLD', problemId: 'elevator' }, 200, 200, 403, 403, 409, 403],
+    ['PUT', '/shown-problem', { shown: null }, 409, 409, 403, 403, 409, 403], // these rooms have a chosen question
     ['PUT', '/cancelled', { cancelled: true }, 200, 200, 403, 403, 409, 403]
 ];
 const writes = () => [
@@ -279,7 +280,7 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 
 describe('what each role sees', () => {
     const publicKeys = ['aiEnabled', 'cancelledAt', 'candidateNotes', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
-        'role', 'roomClosed', 'roomId', 'roundMinutes', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
+        'role', 'roomClosed', 'roomId', 'roundMinutes', 'shownProblem', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
         const { body } = await call('cand', 'GET', '/2');
@@ -465,6 +466,33 @@ describe('planning', () => {
         expect(room().document).toBe('<div>my notes<br></div><div>more</div>');
         room().document = null;
         expect((await put('int', '/question', { track: 'HLD', problemId: 'url-shortener' })).status).toBe(200);
+    });
+
+    it('without a question, an interviewer shows problems to the candidate, also after the start', async () => {
+        Object.assign(room(), { track: null, problemId: null });
+        mine().setup = { roundMinutes: 90 };
+        const shown = { screen: 'dsa', problemId: 'two-sum' };
+        expect((await put('int', '/shown-problem', { shown })).body.interview).toMatchObject({ shownProblem: shown, roundMinutes: 90 });
+        expect((await call('cand', 'GET', '/2')).text).not.toContain('two-sum'); // not before the start
+        mine().startedAt = new Date();
+        expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toEqual(shown);
+        await put('owner', '/shown-problem', { shown: { screen: 'lld', problemId: 'elevator' } });
+        expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toEqual({ screen: 'lld', problemId: 'elevator' });
+        await put('int', '/shown-problem', { shown: null });
+        expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toBeNull();
+        expect(mine().setup.roundMinutes).toBe(90);
+
+        expect((await put('cand', '/shown-problem', { shown })).status).toBe(403);
+        for (const bad of [{ screen: 'board', problemId: 'two-sum' }, { screen: 'dsa', problemId: '<b>' }, { screen: 'dsa' }]) {
+            expect((await put('int', '/shown-problem', { shown: bad })).status).toBe(400);
+        }
+    });
+
+    it('a chosen question takes the place of a shown problem', async () => {
+        Object.assign(room(), { track: null, problemId: null });
+        await put('int', '/shown-problem', { shown: { screen: 'dsa', problemId: 'two-sum' } });
+        expect((await put('int', '/question', { track: 'LLD', problemId: 'elevator' })).body.interview).toMatchObject({ problemId: 'elevator', shownProblem: null });
+        expect(mine().setup).toEqual({ roundMinutes: 60 });
     });
 
     it('nothing changes after the start, not even when it starts at that moment', async () => {

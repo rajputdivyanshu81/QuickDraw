@@ -4,7 +4,7 @@ import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
 import type { Board, BoardList } from "@repo/common/board";
 import type { DsaProgress, DsaProgressList, DsaSubmission, SaveDsaProgress } from "@repo/common/dsa";
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
-import type { Question, RoundMinutes, Schedule } from "@repo/common/interview";
+import type { Question, RoundMinutes, Schedule, ShownProblem } from "@repo/common/interview";
 import type { RunCode, RunResult } from "@repo/common/run";
 import type { LinkAccess, SharedRole, Sharing } from "@repo/common/share";
 
@@ -22,6 +22,8 @@ export interface Interview {
     problemId: string | null;
     /** The brief of a question the interviewer wrote. null for built-in problems, which are in config/. */
     question: Brief | null;
+    /** What the interviewer shows while there is no chosen question. Old servers do not send it. */
+    shownProblem?: ShownProblem | null;
     /** 0 is practice without a timer. */
     roundMinutes: RoundMinutes;
     stage: string;
@@ -304,6 +306,9 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             request<{ interview: LiveInterview }>("POST", `${room(roomId)}/invitation`, { timeZone }),
         chooseQuestion: (roomId: number | string, input: QuestionChoice) =>
             request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/question`, input),
+        /** Only without a chosen question, and also after the start. null takes the problem away. */
+        showProblem: (roomId: number | string, shown: ShownProblem | null) =>
+            request<{ interview: LiveInterview }>("PUT", `${room(roomId)}/shown-problem`, { shown }),
         setCancelled: (roomId: number | string, cancelled: boolean) =>
             request<{ interview: LiveInterview; told?: Told }>("PUT", `${room(roomId)}/cancelled`, { cancelled }),
         /** A new empty room with the same problem and rules. */

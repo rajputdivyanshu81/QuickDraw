@@ -36,4 +36,4 @@ On the DSA screen, you can [run your code and check it](/docs/code) against test
 
 ## Rooms made for an interview
 
-A practice round or an interview has one problem that is the same for everyone. Such a room has a row with stages at the top in place of the four screens. If the interviewer has not chosen a question yet, the four screens stay, but the candidate gets no list of problems. See [Practise alone](/docs/practice) and [Run an interview](/docs/interviews/run).
+A practice round or an interview has one problem that is the same for everyone. Such a room has a row with stages at the top in place of the four screens. If the interviewer has not chosen a question yet, the four screens stay. The interviewer picks a problem on the HLD, LLD or DSA screen, and the candidate is taken to it. The candidate gets no list of problems. See [Practise alone](/docs/practice) and [Run an interview](/docs/interviews/run).

@@ -85,6 +85,7 @@ The routes of the owner return the same as `GET`. They work for boards and desig
 | `GET /interviews/:roomId` | People who may open the room | The interview, the reviews you may see and, for interviewers, the people. `?only=interview` leaves out the rest. |
 | `PUT /interviews/:roomId/schedule` | Interviewer | Changes title, time, length, email address and notes, before the start |
 | `PUT /interviews/:roomId/question` | Interviewer | Chooses the question, before the start |
+| `PUT /interviews/:roomId/shown-problem` | Interviewer | Shows the candidate a built-in problem while no question is chosen, also after the start: `{ shown: { screen, problemId } }`, or `null` to take it away |
 | `PUT /interviews/:roomId/cancelled` | Interviewer | Body: `cancelled`. Cancels before the start, or undoes it |
 
 ```json Body of POST /interviews
