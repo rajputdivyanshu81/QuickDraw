@@ -8,6 +8,8 @@ import { MessageSquare } from "lucide-react";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
 import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
 import { DARK_SHEET, LIGHT_SHEET } from "@/draw/ink";
+import type { Shape } from "@/draw/shapes";
+import { stylesOf, type Style } from "@/draw/style";
 import type { ClassKind, Relation } from "@/draw/uml";
 import { AssistantPanel } from "./AssistantPanel";
 import { BoardBar } from "./BoardBar";
@@ -23,6 +25,7 @@ import { Timer } from "./Timer";
 import { Toolbar, type Tool } from "./Toolbar";
 import { VoiceInterviewer } from "./VoiceInterviewer";
 import { MARGIN as SEQUENCE_EDITOR_GAP, MAX_HEIGHT as SEQUENCE_EDITOR_HEIGHT, SequenceEditor } from "./SequenceEditor";
+import { StyleBar } from "./StyleBar";
 import { UmlEditor } from "./UmlEditor";
 import { UmlOptions } from "./UmlOptions";
 import { CallButton } from "./call/CallButton";
@@ -217,6 +220,15 @@ export function Canvas({
 
     const [classKind, setClassKind] = useState<ClassKind>("class");
     const [relation, setRelation] = useState<Relation>("association");
+    /** A board opens clear. The look of the next shape can be chosen once someone picks a tool. */
+    const [toolPicked, setToolPicked] = useState(false);
+    const pickTool = (tool: Tool) => {
+        setSelectedTool(tool);
+        setToolPicked(true);
+    };
+    const [nextStyle, setNextStyle] = useState<Style>({});
+    /** The shapes that are selected on the board. */
+    const [chosen, setChosen] = useState<Shape[]>([]);
     const [umlTarget, setUmlTarget] = useState<UmlTarget | null>(null);
     const closeUmlEditor = useCallback(() => setUmlTarget(null), []);
     const [sequenceTarget, setSequenceTarget] = useState<SequenceTarget | null>(null);
@@ -279,6 +291,8 @@ export function Canvas({
         if (viewMode === "canvas") setViewMode("both");
     };
 
+    const pickToolRef = useRef(pickTool);
+    pickToolRef.current = pickTool;
     const toggleIcons = useRef(() => {});
     toggleIcons.current = () => {
         if (locked) return;
@@ -304,7 +318,7 @@ export function Canvas({
             if (!shortcut || ("view" in shortcut) !== (e.eventPhase === Event.CAPTURING_PHASE)) return;
             const board = drawerRef.current;
             if ("view" in shortcut) showView.current(shortcut.view);
-            else if ("tool" in shortcut) setSelectedTool(shortcut.tool);
+            else if ("tool" in shortcut) pickToolRef.current(shortcut.tool);
             else if (shortcut.action === "undo") board?.undo();
             else if (shortcut.action === "redo") board?.redo();
             else if (shortcut.action === "fit") board?.fitToBoard();
@@ -328,6 +342,10 @@ export function Canvas({
             drawerRef.current.updateColor(selectedColor);
         }
     }, [selectedColor]);
+
+    useEffect(() => {
+        drawerRef.current?.updateStyle(nextStyle);
+    }, [nextStyle]);
 
     useEffect(() => {
         drawerRef.current?.updateClassKind(classKind);
@@ -413,6 +431,7 @@ export function Canvas({
                         onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
                         pointerLayer: pointerLayerRef.current,
                         onOthers: setOthers,
+                        onChosen: setChosen,
                     }
                 );
                 if (closed) {
@@ -421,6 +440,7 @@ export function Canvas({
                     drawerRef.current = drawer;
                     drawer.updateTool(selectedTool);
                     drawer.updateColor(selectedColor);
+                    drawer.updateStyle(nextStyle);
                     drawer.updateClassKind(classKind);
                     drawer.updateRelation(relation);
                     drawer.updateBackgroundColor(...colorsRef.current);
@@ -703,7 +723,7 @@ export function Canvas({
                             slides={callView.on ? undefined : toggle("slides")}
                         />
                         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-                            {!locked && <Toolbar selectedTool={selectedTool} onSelect={setSelectedTool} selectedColor={selectedColor} onColorSelect={setSelectedColor} sheet={sheetColor} />}
+                            {!locked && <Toolbar selectedTool={selectedTool} onSelect={pickTool} selectedColor={selectedColor} onColorSelect={setSelectedColor} sheet={sheetColor} />}
                             <div ref={boardRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
                                 <canvas
                                     ref={canvasRef}
@@ -723,11 +743,18 @@ export function Canvas({
                                 {!umlTarget && !locked && (selectedTool === "class" || selectedTool === "connector") && (
                                     <UmlOptions tool={selectedTool} classKind={classKind} onClassKind={setClassKind} relation={relation} onRelation={setRelation} />
                                 )}
-                                {!locked && selectedTool === "arrow" && (
-                                    <p className="rm-float pointer-events-none absolute left-3 top-3 max-w-[calc(100%-24px)] px-3 py-2 text-[13px]">
-                                        Start or end on a shape to join the arrow to it. <span className="[@media(pointer:coarse)]:hidden">Hold Alt to keep it loose.</span> Double-click an arrow to write on it.
-                                    </p>
-                                )}
+                                {!locked && !umlTarget && (selectedTool === "select"
+                                    ? chosen.some((s) => stylesOf(s.type).length > 0) && (
+                                        <StyleBar shapes={chosen} onChange={(change) => drawerRef.current?.restyleChosen(change)} />
+                                    )
+                                    : toolPicked && stylesOf(selectedTool).length > 0 && (
+                                        <StyleBar
+                                            shapes={[{ ...nextStyle, type: selectedTool }]}
+                                            onChange={(change) => setNextStyle((style) => ({ ...style, ...change }))}
+                                            hint={selectedTool === "arrow" ? <>Start or end on a shape to join the arrow to it. <span className="[@media(pointer:coarse)]:hidden">Hold Alt to keep it loose.</span> Double-click an arrow to write on it.</>
+                                                : selectedTool === "rect" || selectedTool === "circle" ? "Double-click a shape to write in it." : undefined}
+                                        />
+                                    ))}
                             </div>
                         </div>
 

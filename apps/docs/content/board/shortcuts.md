@@ -33,7 +33,7 @@ Lasso copy and the laser pointer have no key.
 | <kbd>Space</kbd> + drag | Move the board |
 | <kbd>Shift</kbd> + <kbd>1</kbd> | Show everything |
 | <kbd>Alt</kbd> + drag, with the arrow | Draw an arrow that does not [join](/docs/board#arrows) |
-| Double-click an arrow | Write on it |
+| Double-click a rectangle, circle or arrow | Write in or on it. <kbd>Shift</kbd> + <kbd>Enter</kbd> starts a new line in a shape. |
 | <kbd>I</kbd> | Open or close the [icons](/docs/board/icons) |
 | <kbd>Esc</kbd> | Reset the view. In an interview it goes back to Select. |
 | <kbd>?</kbd> | List of shortcuts |

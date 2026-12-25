@@ -112,5 +112,7 @@ All events also have the `roomId`. You also get your own shapes and text message
 - **Time:** count down to `stageEndsAt` with `serverNow`, not with the clock of the browser.
 - **Lost connections:** the server does not remember what you missed. Join again, load the shapes, and send `code_sync` again. The app does this by itself, with a pause of up to 15 seconds between two tries.
 - **After an interview has finished,** drawing and code from the candidate are ignored. From 15 minutes after the finish, a candidate who joins gets `room_denied` with `finished`.
+- **Looks:** `fill: true`, `dash: true`, `stroke` (`thin` or `thick`) and `textSize` (`small` or `large`). A missing field means the usual look. Which shapes have which field is in `draw/style.ts`.
+- **Rectangles and circles** can have a `label`, the words inside.
 - **Arrows** can have `fromId` and `toId`, the shapes at their ends, and a `label`. The saved points of a joined end are only where it was last. Each browser works out the real place, so moving a shape sends that shape only.
 - **Awake or not:** `GET /health` on the same address answers without a login. It wakes a server that sleeps.
