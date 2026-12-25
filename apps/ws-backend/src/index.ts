@@ -8,7 +8,7 @@ import { newShareKey } from '@repo/db/share-key';
 import { syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
-import { verifyToken } from '@clerk/backend';
+import { createClerkClient, verifyToken } from '@clerk/backend';
 import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
 import { CodeRooms } from './code-rooms';
 
@@ -198,7 +198,9 @@ function leaveRoom(roomId: number, user: User) {
   }));
 }
 
-interface Login { userId: string, email: string, name: string }
+interface Login { userId: string, email: string, name: string | null }
+
+const nameOf = (id: string) => createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY }).users.getUser(id);
 
 async function checkUser(token: string): Promise<Login | null> {
   const secretKey = process.env.CLERK_SECRET_KEY;
@@ -214,7 +216,7 @@ async function checkUser(token: string): Promise<Login | null> {
     return {
       userId: decoded.sub,
       email: (decoded as any).email || (decoded as any).email_address || `${decoded.sub}@clerk.com`,
-      name: (decoded as any).name || (decoded as any).first_name || "User"
+      name: (decoded as any).name || (decoded as any).first_name || null
     };
   } catch (e: any) {
     console.error("WS Auth Failed:", e.message || e);
@@ -244,11 +246,11 @@ server.on('upgrade', async (request, socket, head) => {
   try {
     const login = await checkUser(new URLSearchParams(request.url?.split('?')[1]).get('token') || "");
     if (!login) return refuse(socket, '401 Unauthorized');
-    await syncUser(prismaClient, { id: login.userId, email: login.email, name: login.name });
+    const name = await syncUser(prismaClient, { id: login.userId, email: login.email, name: login.name }, nameOf);
     // They left, or the time was up
     if (!socket.writable) return;
     socket.off('error', onError);
-    wss.handleUpgrade(request, socket, head, ws => connected(ws, login));
+    wss.handleUpgrade(request, socket, head, ws => connected(ws, login.userId, name));
   } catch (error) {
     console.error("Failed to sync user to local DB:", error);
     refuse(socket, '503 Service Unavailable');
@@ -258,7 +260,7 @@ server.on('upgrade', async (request, socket, head) => {
   }
 });
 
-function connected(ws: WebSocket, { userId, name }: Login) {
+function connected(ws: WebSocket, userId: string, name: string) {
   // Without a listener, one malformed frame from anyone ends the whole process.
   ws.on('error', (e) => console.warn("WS connection error:", e.message));
   ws.on('pong', () => silent.delete(ws));

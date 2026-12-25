@@ -74,13 +74,11 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     // Identity for local laser/interactions
     let myUserId = "anon";
-    let myUserName = "User";
     try {
         const parts = token.split('.');
         if (parts.length >= 2) {
             const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
             myUserId = (payload.sub || payload.userId || "anon").toString();
-            myUserName = (payload.name || payload.first_name || "User").toString();
         }
     } catch (e) {
         console.warn("Could not decode token for identity", e);
@@ -1122,7 +1120,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             } else {
                 laserPointers.set(myUserId, {
                     points: [newPoint],
-                    name: myUserName,
+                    name: "You",
                     lastUpdate: now
                 });
             }

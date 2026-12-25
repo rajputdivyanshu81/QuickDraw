@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { verifyToken } from '@clerk/backend';
+import { createClerkClient, verifyToken } from '@clerk/backend';
 import { prismaClient } from '@repo/db/client';
 import { loginLeewayMs } from '@repo/db/login';
 import { syncUser } from '@repo/db/user-sync';
@@ -7,6 +7,8 @@ import { syncUser } from '@repo/db/user-sync';
 interface CustomRequest extends Request {
     userId?: string;
 }
+
+const nameOf = (id: string) => createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY }).users.getUser(id);
 
 export async function middleware(req: CustomRequest, res: Response, next: NextFunction) {
     const token = req.headers["authorization"] ?? "";
@@ -18,7 +20,7 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
         return;
     }
 
-    let user: { id: string; email: string; name: string };
+    let user: { id: string; email: string; name: string | null };
     try {
 
         // Remove 'Bearer ' prefix if present
@@ -38,7 +40,7 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
         }
 
         const email = (decoded as any).email || (decoded as any).email_address || `${decoded.sub}@clerk.com`;
-        const name = (decoded as any).name || (decoded as any).first_name || "User";
+        const name = (decoded as any).name || (decoded as any).first_name || null;
 
         user = { id: decoded.sub, email, name };
     } catch (err: any) {
@@ -55,7 +57,7 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
 
     // Kept apart from the login check: a database that is slow to wake is not a bad login.
     try {
-        await syncUser(prismaClient, user);
+        await syncUser(prismaClient, user, nameOf);
     } catch (e) {
         console.error("Could not save the signed-in user:", e);
         res.status(503).json({ message: "QuickDraw is starting up. Try again in a moment." });
