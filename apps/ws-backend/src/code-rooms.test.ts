@@ -18,7 +18,7 @@ const db = vi.hoisted(() => {
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t, name: t }) }));
 
-const { wss, shutdown } = await import('./index');
+const { server, wss, shutdown } = await import('./index');
 const { CodeRooms } = await import('./code-rooms');
 
 const saved = new Map<number, { state: Uint8Array; updatedAt: Date }>();
@@ -443,5 +443,5 @@ it('saves everything on shutdown', async () => {
     await shutdown();
     expect(textOf(savedDoc(1)).toString()).toMatch(/^bye /);
     expect(saved.has(3)).toBe(true);
-    expect(wss.address()).toBeNull();
+    expect(server.listening).toBe(false);
 });

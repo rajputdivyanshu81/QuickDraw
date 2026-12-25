@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
@@ -12,14 +13,14 @@ import { CodeRooms } from './code-rooms';
 
 const port = Number(process.env.PORT) || 8080;
 // Plain HTTP is only for /health: the site and the daytime bot call it to wake the server. No database, no details.
-const server = createServer((req, res) => {
+export const server = createServer((req, res) => {
   if (req.url?.split('?')[0] !== '/health' || (req.method !== 'GET' && req.method !== 'HEAD')) {
     res.writeHead(426, { 'Content-Type': 'text/plain' }).end('Upgrade Required');
     return;
   }
   res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end('{"status":"ok"}');
 });
-export const wss = new WebSocketServer({ server, maxPayload: MAX_MESSAGE_BYTES });
+export const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
 server.listen(port);
 
 console.log("WebSocket Server starting...");
@@ -48,8 +49,6 @@ const silent = new WeakSet<WebSocket>();
 const LOGIN_LIMIT_MS = 90_000;
 const heartbeat = setInterval(() => {
   for (const client of wss.clients) {
-    // Their login is still being checked, so we could not read an answer. That has a time limit of its own.
-    if (client.isPaused) continue;
     if (silent.has(client)) { client.terminate(); continue; }
     silent.add(client);
     client.ping();
@@ -150,7 +149,9 @@ function leaveRoom(roomId: number, user: User) {
   }));
 }
 
-async function checkUser(token: string): Promise<{ userId: string, email: string, name: string } | null> {
+interface Login { userId: string, email: string, name: string }
+
+async function checkUser(token: string): Promise<Login | null> {
   const secretKey = process.env.CLERK_SECRET_KEY;
   if (!secretKey) {
     console.error("CRITICAL: CLERK_SECRET_KEY is missing in backend env!");
@@ -173,41 +174,43 @@ async function checkUser(token: string): Promise<{ userId: string, email: string
   }
 }
 
-/**
- * Ends a connection that is not logged in. The goodbye goes first: without it, the network of the host
- * tells the browser only after 20 seconds, and what is drawn until then is lost. We do not wait for the
- * answer, and read nothing more.
- */
-function refuse(ws: WebSocket) {
-  ws.close();
-  setTimeout(() => ws.terminate(), 1000);
+/** Answers "no" instead of opening the WebSocket. */
+function refuse(socket: Duplex, status: '401 Unauthorized' | '503 Service Unavailable') {
+  if (!socket.writable) return;
+  socket.once('finish', () => socket.destroy());
+  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-wss.on('connection', async function connection(ws, request) {
+/**
+ * The WebSocket opens only after the login is checked. If we opened it first, the board would look
+ * connected and send drawings that nobody saves: our host tells a browser up to 20 seconds late that
+ * we closed it again. Until then we read nothing, so nobody without an account can fill our memory.
+ */
+server.on('upgrade', async (request, socket, head) => {
+  // Without a listener, someone who leaves while they wait ends the whole process.
+  const onError = (e: Error) => console.warn("Connection error before the login:", e.message);
+  socket.on('error', onError);
+  const loginLimit = setTimeout(() => refuse(socket, '503 Service Unavailable'), LOGIN_LIMIT_MS);
+  try {
+    const login = await checkUser(new URLSearchParams(request.url?.split('?')[1]).get('token') || "");
+    if (!login) return refuse(socket, '401 Unauthorized');
+    await syncUser(prismaClient, { id: login.userId, email: login.email, name: login.name });
+    // They left, or the time was up
+    if (!socket.writable) return;
+    socket.off('error', onError);
+    wss.handleUpgrade(request, socket, head, ws => connected(ws, login));
+  } catch (error) {
+    console.error("Failed to sync user to local DB:", error);
+    refuse(socket, '503 Service Unavailable');
+  } finally {
+    clearTimeout(loginLimit);
+  }
+});
+
+function connected(ws: WebSocket, { userId, name }: Login) {
   // Without a listener, one malformed frame from anyone ends the whole process.
   ws.on('error', (e) => console.warn("WS connection error:", e.message));
   ws.on('pong', () => silent.delete(ws));
-
-  const url = request.url;
-  if (!url) {
-    return;
-  }
-  const queryParams = new URLSearchParams(url.split('?')[1]);
-  const token = queryParams.get('token') || "";
-  // 1. Read nothing before the login is checked. What was sent already, such as 'join_room', waits in the
-  // network. If we kept it here, anyone without an account could fill the memory of the server.
-  ws.pause();
-  const loginLimit = setTimeout(() => refuse(ws), LOGIN_LIMIT_MS);
-
-  // 2. Perform authentication and sync in background
-  const userData = await checkUser(token);
-  if (userData == null) {
-    clearTimeout(loginLimit);
-    refuse(ws);
-    return;
-  }
-
-  const userId = userData.userId;
 
   const joined = new Map<string, Promise<Entry> | null>();
 
@@ -275,42 +278,19 @@ wss.on('connection', async function connection(ws, request) {
     }
   }
 
-  try {
-    await syncUser(prismaClient, { id: userId, email: userData.email, name: userData.name })
-      .finally(() => clearTimeout(loginLimit));
+  users.push({ userId, rooms: new Map(), ws, name, inCall: new Set(), recheck });
 
-    // Closed while logging in, so its close event will not remove it again
-    if (ws.readyState !== WebSocket.OPEN) return;
-
-    users.push({
-      userId,
-      rooms: new Map(),
-      ws,
-      name: userData.name,
-      inCall: new Set(),
-      recheck
-    });
-
-    ws.on('close', () => {
-      codeRooms.leave(ws);
-      const index = users.findIndex(u => u.ws === ws);
-      if (index !== -1) {
-        const user = users[index];
-        if (user) {
-          [...user.rooms.keys()].forEach(roomId => leaveRoom(roomId, user));
-          users.splice(index, 1);
-        }
+  ws.on('close', () => {
+    codeRooms.leave(ws);
+    const index = users.findIndex(u => u.ws === ws);
+    if (index !== -1) {
+      const user = users[index];
+      if (user) {
+        [...user.rooms.keys()].forEach(roomId => leaveRoom(roomId, user));
+        users.splice(index, 1);
       }
-    });
-
-    // 3. Now read what waited, and everything after it
-    ws.on('message', handleMessage);
-    ws.resume();
-  } catch (error) {
-    console.error("Failed to sync user to local DB:", error);
-    refuse(ws);
-    return;
-  }
+    }
+  });
 
   async function handleMessage(data: any) {
     let parsedData;
@@ -346,6 +326,7 @@ wss.on('connection', async function connection(ws, request) {
 
   // Messages are handled side by side, so a change can arrive while its new shape is still being saved
   const saving = new Set<Promise<unknown>>();
+  ws.on('message', handleMessage);
 
   async function processMessage(event: ClientMessage) {
     if (event.type === "join_room") {
@@ -393,7 +374,6 @@ wss.on('connection', async function connection(ws, request) {
     }
     const { roomId } = access;
     if (access.role === "CANDIDATE" && WORK_EVENTS.includes(event.type) && Date.now() >= (workLocks.get(roomId) ?? Infinity)) return;
-    const name = userData?.name || "User";
     const self = users.find(u => u.ws === ws);
 
     switch (event.type) {
@@ -539,4 +519,4 @@ wss.on('connection', async function connection(ws, request) {
         return;
     }
   }
-});
+}

@@ -34,7 +34,7 @@ function login(jwt: string) {
     return new Promise<string>((done, fail) => {
         ws.on('open', () => ws.send(JSON.stringify({ type: 'join_room', roomId: 7 })));
         ws.on('message', data => { done(JSON.parse(data.toString()).type); ws.terminate(); });
-        ws.on('close', () => done('closed'));
+        ws.on('unexpected-response', (_, res) => { done(String(res.statusCode)); ws.terminate(); });
         ws.on('error', fail);
     });
 }
@@ -49,8 +49,8 @@ it('takes a login that is valid, or expired while the server was waking up', asy
 
 it('refuses a login that expired three minutes ago, except in development', async () => {
     vi.stubEnv('NODE_ENV', 'production');
-    expect(await login(token(180))).toBe('closed');
+    expect(await login(token(180))).toBe('401');
     vi.stubEnv('NODE_ENV', 'development');
     expect(await login(token(180))).toBe('room_denied');
-    expect(await login(token(660))).toBe('closed');
+    expect(await login(token(660))).toBe('401');
 });

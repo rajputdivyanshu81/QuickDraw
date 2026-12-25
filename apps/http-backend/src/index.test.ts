@@ -52,6 +52,12 @@ async function call(user: string, path: string, method = 'GET', body?: unknown) 
 }
 const voice = (user: string, roomName?: string) => call(user, '/api/livekit/token', 'POST', { roomName });
 
+it('counts voice tokens for each person, not for each address', async () => {
+    const asked = await Promise.all(Array.from({ length: 21 }, () => voice('talker', 'interview-1')));
+    expect(asked.filter(r => r.status === 429)).toHaveLength(1);
+    expect((await voice('owner', 'interview-1')).status).toBe(200);
+});
+
 it('strangers are refused everything in a private room', async () => {
     expect((await call('stranger', '/chats/2')).status).toBe(403);
     expect((await call('stranger', '/chats/secret')).status).toBe(403);

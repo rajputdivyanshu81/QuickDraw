@@ -424,14 +424,16 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
 });
 
 const tokenRateLimiter = rateLimit({
-    windowMs: 1 * 60 * 1000, // 1 minute
-    max: 20, // Limit each IP to 20 requests per `window` (here, per 1 minute)
-    message: { message: 'Too many token requests from this IP, please try again later' },
+    windowMs: 60 * 1000,
+    limit: 20,
+    // Not by address: behind the proxy of our host, many people share one
+    keyGenerator: userIdOf,
+    message: { message: 'You have started the voice many times. Wait a minute and try again.' },
     standardHeaders: 'draft-7',
     legacyHeaders: false,
 });
 
-app.post("/api/livekit/token", tokenRateLimiter, middleware, async (req: Request, res: Response) => {
+app.post("/api/livekit/token", middleware, tokenRateLimiter, async (req: Request, res: Response) => {
     // @ts-ignore
     const userId = req.userId;
     const requested = req.body.roomName;

@@ -237,6 +237,6 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. C
 | `POST /interviews/:roomId/invitation` | 20 emails in a day, together with emails about changes |
 | `POST /rooms/:roomId/call` | 20 in a minute |
 | `POST /reminders/run` | 20 in a minute for everyone together |
-| `POST /api/livekit/token` | 20 in a minute for each network address |
+| `POST /api/livekit/token` | 20 in a minute |
 
 The code for a run has up to 150,000 characters and the input up to 10,000. Output and errors are cut at 50,000 characters each.

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import net, { type Socket } from 'node:net';
 import WebSocket from 'ws';
 import { MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES } from '@repo/common/limits';
 
@@ -24,7 +25,7 @@ vi.mock('@clerk/backend', () => ({
 }));
 
 const timers = vi.spyOn(globalThis, 'setInterval');
-const { wss } = await import('./index');
+const { server, wss } = await import('./index');
 /** Pings everyone, and ends connections that did not answer the last time. */
 const heartbeat = timers.mock.calls.find(([, ms]) => ms === 30_000)![0] as () => void;
 timers.mockRestore();
@@ -461,9 +462,9 @@ it('a tab that closes while logging in does not replace the live one', async () 
     // Long enough later for the user to be saved again, which is the slow part of logging in
     const later = Date.now() + 11 * 60_000;
     const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
-    const dead = await connect('owner');
+    const dead = new WebSocket(`ws://localhost:${process.env.PORT}?token=owner`).on('error', () => {});
     await until(() => expect(finish).toBeDefined()).finally(() => clock.mockRestore());
-    dead.ws.terminate();
+    dead.terminate();
     await pause(100);
     finish();
     await pause(40);
@@ -525,8 +526,9 @@ it('health answers anyone without the database, and nothing else is served over 
     expect(db.room.findUnique).not.toHaveBeenCalled();
 });
 
-it('survives a malformed frame from someone who is not logged in', async () => {
-    const bad = await connect('');
+it('survives a malformed frame', async () => {
+    const bad = await connect('owner');
+    bad.ws.on('error', () => {});
     (bad.ws as any)._socket.write(Buffer.from([0xff, 0x80, 0, 0, 0, 0]));
     await pause(100);
     await join(await connect('owner'), '1');
@@ -534,35 +536,32 @@ it('survives a malformed frame from someone who is not logged in', async () => {
 
 describe('before the login is checked', () => {
     const MiB = 1024 * 1024;
-    /** 1006 would mean that the connection was only cut, which browsers learn late on our host. */
-    const SAID_GOODBYE = 1005;
     let finish = () => {};
     beforeEach(() => { checking = new Promise(done => { finish = done; }); });
     afterEach(() => { finish(); checking = undefined; });
-    /** Sends 40 MiB, and gives back how much of it the server has taken. */
-    const flood = async (c: Client) => {
-        const [there] = [...wss.clients].slice(-1);
-        for (let i = 0; i < 40; i++) c.ws.send(Buffer.alloc(MiB, 0x20), () => {});
-        await pause(500);
-        return (there as any)._socket.bytesRead as number;
-    };
 
-    it('nothing is read, and what was sent is handled in order afterwards', async () => {
-        const c = await connect('owner');
-        c.send({ type: 'join_room', roomId: '1' });
-        c.send({ type: 'group_message', roomId: '1', message: 'first' });
-        expect(await flood(c)).toBeLessThan(MiB);
-        c.send({ type: 'group_message', roomId: '1', message: 'last' });
-        expect(db.roomMessage.create).not.toHaveBeenCalled();
-        finish();
-        await until(() => expect(c.got.map(m => m.message)).toEqual(['first', 'last']));
-    });
+    /** Asks for a connection without waiting for the answer. `there` is the server's end of it. */
+    async function knock(user: string) {
+        const arrived = new Promise<Socket>(done => server.once('upgrade', (_, socket) => done(socket as Socket)));
+        const here = net.connect(Number(process.env.PORT), 'localhost');
+        let answer = '';
+        here.on('data', d => { answer += d; }).on('error', () => {});
+        here.write(`GET /?token=${user} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n`
+            + 'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+        const there = await arrived;
+        return { here, there, answer: () => answer.split('\r\n')[0] };
+    }
 
-    it('a slow login is not taken for a dead connection', async () => {
-        const c = await connect('owner');
-        heartbeat();
+    it('the connection is not open, and works normally afterwards', async () => {
+        const opening = connect('owner');
+        let opened = false;
+        void opening.then(() => { opened = true; });
+        await pause(200);
+        expect(opened).toBe(false);
+        heartbeat(); // a slow login is not taken for a dead connection
         heartbeat();
         finish();
+        const c = await opening;
         await join(c, '1');
         heartbeat(); // from now on it has to answer, which it does
         await pause(100);
@@ -570,26 +569,61 @@ describe('before the login is checked', () => {
         await ping(c, '1');
     });
 
-    it('a login that takes too long ends the connection', async () => {
+    it('what someone sends anyway is not taken in, and the login still gets its answer', async () => {
+        const { here, there, answer } = await knock('expired');
+        for (let i = 0; i < 40; i++) here.write(Buffer.alloc(MiB, 0x20));
+        await pause(500);
+        expect(there.bytesRead).toBeLessThan(MiB);
+        finish();
+        await until(() => expect(there.destroyed).toBe(true));
+        expect(answer()).not.toContain('101');
+        here.destroy();
+    });
+
+    it('a wrong login is answered with 401 at once', async () => {
+        const { here, there, answer } = await knock('expired');
+        const gone = new Promise(done => here.on('close', done));
+        finish();
+        await gone;
+        expect(answer()).toBe('HTTP/1.1 401 Unauthorized');
+        expect(there.destroyed).toBe(true);
+        expect(db.user.upsert).not.toHaveBeenCalled();
+    });
+
+    it('a database that is down is answered with 503', async () => {
+        db.user.upsert.mockRejectedValueOnce(new Error('down'));
+        const { here, answer } = await knock('newcomer'); // someone known is not saved again for a while
+        const gone = new Promise(done => here.on('close', done));
+        finish();
+        await gone;
+        expect(answer()).toBe('HTTP/1.1 503 Service Unavailable');
+    });
+
+    it('a login that takes too long is answered with 503, and never opens', async () => {
         const limits = vi.spyOn(globalThis, 'setTimeout');
-        const c = await connect('owner');
+        const { here, answer } = await knock('owner');
         const giveUp = limits.mock.calls.find(([, ms]) => ms === 90_000)![0] as () => void;
         limits.mockRestore();
-        const gone = new Promise(done => { c.ws.on('close', done); });
+        const gone = new Promise(done => here.on('close', done));
         giveUp();
-        expect(await gone).toBe(SAID_GOODBYE);
+        await gone;
         finish();
         await pause();
+        expect(answer()).toBe('HTTP/1.1 503 Service Unavailable');
         expect(wss.clients.size).toBe(0);
     });
 
-    it('a refused login ends the connection within a moment, and says so first', async () => {
-        const c = await connect('expired');
-        expect(await flood(c)).toBeLessThan(MiB);
-        const gone = new Promise(done => { c.ws.on('close', done); });
+    it.each([['closes', false], ['is cut off', true]])('someone who %s while they wait leaves nothing behind', async (_, cut) => {
+        const { here } = await knock('owner');
+        if (cut) here.resetAndDestroy(); else here.destroy();
+        await pause(100);
         finish();
-        expect(await gone).toBe(SAID_GOODBYE);
-        await until(() => expect(wss.clients.size).toBe(0));
+        await pause(100);
+        expect(wss.clients.size).toBe(0);
+        checking = undefined;
+        const a = await connect('friend');
+        await join(a, '1');
+        expect(a.others.at(-1)).toBe(0);
     });
 });
 

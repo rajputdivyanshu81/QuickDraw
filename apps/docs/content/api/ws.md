@@ -13,7 +13,7 @@ The token from Clerk is part of the address:
 ws://localhost:8080?token=<session token from Clerk>
 ```
 
-If the token is not valid, the server closes the connection. The server sends a ping every 30 seconds and ends connections that do not answer. Browsers answer by themselves.
+The server checks the token before it opens the connection. If the token is not valid, it answers with 401. If it cannot reach the database, it answers with 503. A browser shows both as a connection that did not open. The server sends a ping every 30 seconds and ends connections that do not answer. Browsers answer by themselves.
 
 A message may have at most 32 MiB. If it is longer, the server closes the connection with the code 1009.
 
