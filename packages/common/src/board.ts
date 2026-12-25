@@ -14,8 +14,19 @@ export interface Board {
     lastOpenedAt: string | null;
 }
 
+/** A board of someone else that this person joined with its link. */
+export interface SharedBoard {
+    roomId: number;
+    title: string | null;
+    ownerName: string;
+    canEdit: boolean;
+    joinedAt: string;
+}
+
 export interface BoardList {
     boards: Board[];
     /** There are older ones that are not in the list. */
     more: boolean;
+    /** Newest first. Not sent by a server from before boards had secret links. */
+    shared?: SharedBoard[];
 }

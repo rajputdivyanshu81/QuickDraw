@@ -49,6 +49,10 @@ model Room {
   track      RoomTrack?
   problemId  String?
   visibility RoomVisibility @default(LINK)
+  /// What the secret link lets new people do. Not used without a shareKey.
+  linkAccess LinkAccess     @default(EDIT)
+  /// The secret part of the link. Empty for a board from before there were any: that one opens by its number.
+  shareKey   String?
   /// The name its owner gave it. Empty for a board that nobody named.
   title        String?
   /// When its owner last opened it
@@ -76,10 +80,19 @@ enum RoomVisibility {
   PRIVATE
 }
 
+enum LinkAccess {
+  EDIT
+  VIEW
+  NONE
+}
+
 enum RoomRole {
   OWNER
   INTERVIEWER
   CANDIDATE
+  /// These two came in with the secret link of a board
+  EDITOR
+  VIEWER
 }
 
 enum InterviewStage {
