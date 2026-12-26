@@ -24,11 +24,13 @@ This page describes what the software does. It is not a legal document.
 
 Ordinary rooms can be opened by you and by people who joined with your secret link. Older boards without a secret link can be opened by everyone who is signed in and knows the number. The rooms of new design rounds can be opened only by you, until you share them. The owner of a board sees the names of the people on it. Interviews can be opened only by the people who were invited. Your code for a DSA problem on its practice page can be opened only by you.
 
+Pictures on a board are saved with the drawing. A copy of QuickDraw can also keep them in a store at Cloudflare. That store is private: a picture is given only to people who can open its room, with an address that stops working after two minutes. When you download your data, those addresses work for one hour.
+
 Where the others point on the board is sent to the people in the room and not saved.
 
 ## Delete your data
 
-- **A board:** press **Delete** in [My boards](/docs/getting-started#find-a-room-again). This deletes its drawing, notes, code, chat and call recordings.
+- **A board:** press **Delete** in [My boards](/docs/getting-started#find-a-room-again). This deletes its drawing, pictures, notes, code, chat and call recordings. If you only erase a picture from a board, its file can stay in the store until the board is deleted.
 - **Code for a DSA problem:** **Start again** deletes your code in the editor. Your marks, answers and days stay. For each problem the newest 20 answers are kept, and always the last accepted one.
 
 - **A candidate of your team:** an admin presses **Delete this candidate** on their page. This deletes the notes and the decision. The interviews stay.
@@ -75,6 +77,7 @@ Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download 
 | [jsDelivr](https://www.jsdelivr.com) | A request for the Python files, but not your code | When you first run Python |
 | The AI provider you chose | Your key, and the text of your question or work. The assistant also sends the diagrams and joined arrows on the board. | When you use an AI feature |
 | [LiveKit](https://livekit.io) and [Deepgram](https://deepgram.com) | Your voice, and what the AI says. Your key also passes through LiveKit. | When you use AI voice |
+| [Cloudflare](https://www.cloudflare.com) | The pictures you add to a board (PNG, JPEG, WebP and GIF), without your name | When you add or open a picture, if this copy of QuickDraw has a store for pictures |
 | [Vercel](https://vercel.com) | Page views, without the parts of the address that can hold secrets | When you open a page of the app |
 
 If this copy of QuickDraw has no email service, nothing goes to Brevo. Emails never name the problem.

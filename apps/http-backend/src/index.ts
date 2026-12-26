@@ -15,6 +15,7 @@ import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } f
 import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
+import { createPicturesRouter, deleteStrayPictures } from './pictures.js';
 import { createRemindersRouter } from './reminders.js';
 import { createRoomsRouter } from './rooms.js';
 import { createTeamsRouter, forgetOldTeamInvites } from './teams.js';
@@ -236,7 +237,11 @@ app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer 
 
 app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
-app.use("/reminders", createRemindersRouter(async () => (await Promise.all([finishDeletions(), forgetOldTeamInvites()]))[0]));
+app.use("/pictures", createPicturesRouter());
+app.use("/reminders", createRemindersRouter(async () => {
+    const [accounts, pictures] = await Promise.all([finishDeletions(), deleteStrayPictures(), forgetOldTeamInvites()]);
+    return accounts + pictures;
+}));
 app.use("/teams", createTeamsRouter());
 app.use("/dsa", createDsaRouter());
 app.use(createCallsRouter());

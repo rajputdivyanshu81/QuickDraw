@@ -88,3 +88,23 @@ Run `apps/ai-interviewer-agent` as a program that is always on. It connects to L
 4. Solve a DSA problem with **Submit**. It must be marked as solved in the list.
 5. If you use emails, book an interview with an address of your own and press **Send invitation**. Check the link in the email.
 6. If you use Stream, start a call and record for a few seconds.
+## Pictures on boards
+
+This part is optional. Without it, pictures are kept in the database, inside the drawing. With it, new pictures go to a store such as [Cloudflare R2](https://developers.cloudflare.com/r2/), and the database stays small. Older pictures stay where they are.
+
+1. Make a bucket in R2. Keep it private. Use a bucket of its own for each database, because pictures of rooms that are not in the database get deleted.
+2. In the settings of the bucket, add this CORS policy with the address of your site. Without it, browsers refuse to send and show pictures.
+
+   ```json
+   [{ "AllowedOrigins": ["https://your-site.example"], "AllowedMethods": ["GET", "PUT"], "AllowedHeaders": ["content-type"] }]
+   ```
+
+3. Make an API token for R2 that can read and write objects in this bucket only.
+4. Set `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` on the HTTP server. The endpoint is `https://<account id>.r2.cloudflarestorage.com`, without the name of the bucket.
+5. Release the site before you set them. An older site does not show the new pictures.
+
+> [!WARNING]
+> Do not take the settings away again. Pictures in the store cannot be shown without them, and are not deleted with their rooms.
+
+The [daily job](#emails-and-reminders) also looks for pictures that arrived just after their room was deleted, and deletes them.
+

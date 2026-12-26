@@ -408,6 +408,21 @@ describe('the copy of the data', () => {
         expect(starts).toContain('rooms:4');
     });
 
+    it('gives an address for a stored picture, also from a board they cannot open any more', async () => {
+        const keys = { R2_ENDPOINT: 'https://store.test', R2_BUCKET: 'pics', R2_ACCESS_KEY_ID: 'a', R2_SECRET_ACCESS_KEY: 'b' };
+        const picture = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
+        db.$queryRaw.mockResolvedValue([{ id: 1, chars: 9 }]);
+        db.chat.findMany.mockResolvedValue([{ roomId: 9, message: JSON.stringify({ shape: { id: 'p', type: 'image', picture } }) }]);
+        for (const [key, value] of Object.entries(keys)) vi.stubEnv(key, value);
+        try {
+            const [drawing] = (await call('/account/data?from=drawings:0')).body.data.drawingsOnOtherBoards;
+            expect(drawing).toMatchObject({ room: 9, shape: { picture, pictureUrl: expect.stringContaining(`https://store.test/pics/rooms/9/${picture}?`) } });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+        expect((await call('/account/data?from=drawings:0')).body.data.drawingsOnOtherBoards[0].shape).toEqual({ id: 'p', type: 'image', picture });
+    });
+
     it('does not continue the board of somebody else', async () => {
         db.room.count.mockResolvedValue(0);
         expect((await call('/account/data?from=shapes:7:0')).body).toEqual({ owner: me, data: {}, next: 'rooms:7' });

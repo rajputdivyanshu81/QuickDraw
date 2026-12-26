@@ -2,6 +2,7 @@ import type { AccountDataPart } from '@repo/common/account';
 import { Prisma, prismaClient } from '@repo/db/client';
 import { NO_NAME } from '@repo/db/user-sync';
 import { HttpError } from './http.js';
+import { withPictureLink } from './pictures.js';
 import { boardName, isPracticeRoom } from './room-name.js';
 import { verifiedEmails } from './verified-emails.js';
 
@@ -9,12 +10,14 @@ import { verifiedEmails } from './verified-emails.js';
 const PART_CHARS = 8_000_000;
 const ROWS = 200;
 
-function shapeOf(message: string): unknown {
+async function shapeOf({ roomId, message }: { roomId: number; message: string }): Promise<unknown> {
+    let shape: unknown;
     try {
-        return (JSON.parse(message) as { shape?: unknown }).shape ?? null;
+        shape = (JSON.parse(message) as { shape?: unknown }).shape ?? null;
     } catch {
         return null;
     }
+    return withPictureLink(roomId, shape);
 }
 
 /** As many shapes as fit into one part, and at least one. One shape can hold a picture, so their sizes are asked for first. */
@@ -42,7 +45,7 @@ async function drawingOf(roomId: number, after = 0) {
     let chars = 0, next: number | null = after;
     do {
         const part = await drawings(Prisma.sql`c."roomId" = ${roomId}`, next);
-        for (const row of part.rows) shapes.push(shapeOf(row.message));
+        for (const row of part.rows) shapes.push(await shapeOf(row));
         chars += part.chars;
         next = part.next;
     } while (next !== null && chars < PART_CHARS);
@@ -199,7 +202,7 @@ async function partOf(userId: string, from?: string): Promise<Omit<AccountDataPa
     const { rows, next } = await drawings(Prisma.sql`c."userId" = ${userId} AND r."adminId" <> ${userId}`, after);
     const nameOf = await namesFor(userId, rows.map(row => row.roomId));
     return {
-        data: { drawingsOnOtherBoards: rows.map(({ roomId, message }) => ({ room: roomId, ...nameOf(roomId), shape: shapeOf(message) })) },
+        data: { drawingsOnOtherBoards: await Promise.all(rows.map(async row => ({ room: row.roomId, ...nameOf(row.roomId), shape: await shapeOf(row) }))) },
         next: next === null ? null : `drawings:${next}`
     };
 }

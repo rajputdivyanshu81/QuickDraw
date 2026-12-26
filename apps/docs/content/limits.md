@@ -17,6 +17,7 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Sequence diagram | 4,000 characters, 60 steps, 12 names |
 | Class box | 100 fields and 100 methods |
 | Picture on the board | 24 MB |
+| Pictures you add | 60 in an hour for each person, if the server has a store for pictures |
 | PowerPoint files | 10 in a minute for each person |
 
 ## Code

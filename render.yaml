@@ -23,6 +23,15 @@ services:
         sync: false
       - key: STREAM_API_SECRET
         sync: false
+      # Optional. Without all four, pictures on boards are kept in the database
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
       # Optional. Empty uses Compiler Explorer and Wandbox for Java and C++, and off turns them off
       - key: CODE_RUNNER_URL
         sync: false

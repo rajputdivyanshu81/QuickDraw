@@ -45,13 +45,15 @@ An error has a status code and a `message` for people:
 | `POST /room` | Makes an ordinary room. Body: `name`, 3 to 20 characters. Returns `roomId`. |
 | `GET /room/:slug` | Finds an older board without a secret link by name. **No login.** Returns `room` with `id` and `slug`, or `null`. |
 | `GET /chats/:roomId` | Shapes on the board, oldest first, up to 1,000. Returns `messages` and `nextCursor`. Send `?after=` with that cursor to get more, until it is `null`. |
+| `POST /pictures/:roomId` | Asks to add a picture. Body: `type` (`image/png`, `image/jpeg`, `image/webp` or `image/gif`) and `size` in bytes. Returns `upload` with the name in `picture`, and a `url` that takes exactly this file with `PUT` for two minutes. `upload` is `null` if the server has no store. Then the picture goes into the shape. |
+| `GET /pictures/:roomId/:picture` | Returns a `url` where the picture can be loaded for two minutes |
 | `GET /document/:roomId` | The shared notes as HTML, in `document` |
 | `PUT /document/:roomId` | Replaces the shared notes. Body: `document`. Someone who may only look gets 403. |
 | `GET /rooms` | Boards that you made, last opened first, up to 500. Returns `boards`, and `more` if there are older ones. `shared` has the boards that others shared with you. |
 | `PATCH /rooms/:roomId` | Renames your board. Body: `title`, up to 80 characters. An empty one takes the name away. Returns `board`. |
 | `DELETE /rooms/:roomId` | Deletes your board with everything in it, for everyone |
 
-`GET /chats` and `GET /document` answer a candidate with 403 when the room is closed, 15 minutes after the finish.
+`GET /chats`, `GET /pictures` and `GET /document` answer a candidate with 403 when the room is closed, 15 minutes after the finish.
 
 The routes for `/rooms` and `/rooms/:roomId` know only your own boards. For a board of someone else, an interview or an unknown number the answer is 404. The list also leaves out the rooms behind DSA practice pages. `:roomId` must be the number here. If a recording of the board is not ready yet, deleting it answers with 409. After a delete, send [`room_deleted`](/docs/api/ws#room-and-board) over the WebSocket, which closes the board for everyone who has it open.
 
@@ -300,6 +302,8 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 | `POST /teams/:teamId/invites` | 20 in a minute |
 | `POST /teams/:teamId/invites/email` | 20 in a minute, and 20 emails in a day together with emails to candidates. One in 10 minutes to the same address |
 | `POST /interviews/:roomId/invitation` | 20 emails in a day, together with emails about changes |
+| `POST /pictures/:roomId` | 60 in an hour |
+| `GET /pictures/:roomId/:picture` | 600 in a minute |
 | `POST /rooms/:roomId/call` | 20 in a minute |
 | `POST /rooms/:roomId/join` | 20 in a minute |
 | `POST /reminders/run` | 20 in a minute for everyone together |

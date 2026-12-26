@@ -9,6 +9,7 @@ import { newShareKey } from '@repo/db/share-key';
 import { deleteRoomRecordings, removeFromCall } from './calls.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
+import { deleteRoomPictures } from './pictures.js';
 import { boardName, practiceRooms } from './room-name.js';
 import { limitOf } from './shared.js';
 
@@ -80,6 +81,8 @@ async function joinWithKey(userId: string, roomId: number, key: string): Promise
 
 /** Everything in the room. Chats and messages do not go with it by themselves. */
 export async function deleteRows(id: number) {
+    // First, so that the room stays when this fails and it can be tried again
+    await deleteRoomPictures(id);
     for (let attempt = 1; ; attempt++) {
         try {
             await prismaClient.$transaction([

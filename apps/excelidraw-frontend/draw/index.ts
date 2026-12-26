@@ -15,6 +15,8 @@ import { textWidth } from "./text";
 import { sequenceBox } from "./sequence";
 import { drawSequence } from "./sequence-render";
 import { LIGHT_SHEET, MARK, inkOn, isDark } from "./ink";
+import { Pictures, drawImageShape, imageSlideElements } from "./pictures";
+import { loadPicture, loadPictureFrom } from "@/lib/pictures";
 import type { ReconnectedDetail } from "@/lib/room-socket";
 import { isTyping } from "@/lib/shortcuts";
 import { PointerLayer } from "./pointers";
@@ -57,7 +59,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const imageCache = new Map<string, HTMLImageElement>();
+    const pictures = new Pictures(picture => loadPicture(roomId, picture, freshToken), () => redraw());
 
     let selectedTool: Tool = initialTool;
     /** You can look around and point, but not change anything. */
@@ -182,6 +184,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
 
     const handleReconnected = async (event: Event) => {
         const changed = new Set((event as CustomEvent<ReconnectedDetail>).detail.shapeIds);
+        pictures.retry();
         recent = changed;
         const saved: Shape[] = [];
         const complete = await loadShapes(roomId, freshToken, page => {
@@ -219,7 +222,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         const board = draftArrow ? [...existingShapes, draftArrow] : existingShapes;
         aimArrows(board);
         const joining = draftArrow ?? (draggedEnd ? selectedShape : null);
-        renderScene(board, canvas, ctx, camera, backgroundColor, imageCache, { selectedShape, selectedShapes, joining, laserPointers, redraw });
+        renderScene(board, canvas, ctx, camera, backgroundColor, pictures, { selectedShape, selectedShapes, joining, laserPointers });
         pointers?.place();
         tellChosen();
         if (onShapes) shapesTimer ??= setTimeout(() => { shapesTimer = undefined; onShapes(existingShapes); }, 500);
@@ -753,6 +756,61 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         }
     };
 
+    /** Makes a slide of a part of the board, given in the coordinates of the board. */
+    const capture = async (x: number, y: number, width: number, height: number) => {
+        await pictures.ready(existingShapes.filter(shape => shapeIntersectRect(shape, x, y, width, height, ctx)));
+        const tempCanvas = document.createElement("canvas");
+        tempCanvas.width = width;
+        tempCanvas.height = height;
+        const tempCtx = tempCanvas.getContext("2d");
+        if (!tempCtx || stopped) return;
+
+        renderScene(existingShapes, tempCanvas, tempCtx, { x: -x, y: -y, scale: 1 }, pictureColor, pictures);
+
+        const elements = [];
+        const bgColor = pictureColor;
+        const shapes = existingShapes.map(cloneShape);
+        const connectorPaths = layoutConnectors(shapes);
+        for (const saved of shapes) {
+            const shape = { ...saved, color: inkOn(bgColor, saved.color) };
+            if (shape.type === "class" || shape.type === "connector" || shape.type === "sequence") {
+                const path = connectorPaths.get(shape.id);
+                const box = getShapeBoundingBox(shape, ctx, connectorPaths);
+                if (box && box.x <= x + width && box.x + box.width >= x && box.y <= y + height && box.y + box.height >= y) {
+                    elements.push(...umlSlideElements(shape, path, { x, y }));
+                }
+            } else if (shape.type === "icon") {
+                if (shapeIntersectRect(shape, x, y, width, height, ctx)) elements.push(...iconSlideElements(shape, shape.color, { x, y }));
+            } else if (shapeIntersectRect(shape, x, y, width, height, ctx)) {
+                if (shape.type === "image") {
+                    elements.push(...await imageSlideElements(shape, pictures, shape.color, { x, y }));
+                    continue;
+                }
+                const normalized = JSON.parse(JSON.stringify(shape)); // deep copy
+                if (normalized.type === "rect" || normalized.type === "text") {
+                    normalized.x -= x;
+                    normalized.y -= y;
+                } else if (normalized.type === "circle") {
+                    normalized.centerX -= x;
+                    normalized.centerY -= y;
+                } else if (normalized.type === "line" || normalized.type === "arrow") {
+                    normalized.startX -= x;
+                    normalized.startY -= y;
+                    normalized.endX -= x;
+                    normalized.endY -= y;
+                } else if (normalized.type === "pencil") {
+                    normalized.points = simplifyPath(normalized.points.map((p: any) => ({ x: p.x - x, y: p.y - y })), 3);
+                }
+
+                elements.push(normalized);
+                if (shape.type === "rect" || shape.type === "circle") elements.push(...labelElements(shape, shape.color, { x, y }));
+                if (shape.type === "arrow") elements.push(...arrowLabelElements(shape, shape.color, { x, y }));
+            }
+        }
+
+        onCapture?.({ image: tempCanvas.toDataURL("image/png"), elements, pencilImage: null, width, height, bgColor });
+    };
+
     const handleMouseUp = (e: MouseEvent) => {
         if (!clicked) return;
         clicked = false;
@@ -786,62 +844,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
             const x = Math.min(worldPos.x, startX);
             const y = Math.min(worldPos.y, startY);
 
-            if (width > 5 && height > 5) {
-                const tempCanvas = document.createElement("canvas");
-                tempCanvas.width = width;
-                tempCanvas.height = height;
-                const tempCtx = tempCanvas.getContext("2d");
-
-                if (tempCtx) {
-                    renderScene(existingShapes, tempCanvas, tempCtx!, { x: -x, y: -y, scale: 1 }, pictureColor, imageCache);
-                    
-                    const elements = [];
-                    const connectorPaths = layoutConnectors(existingShapes);
-                    for (const saved of existingShapes) {
-                        const shape = { ...saved, color: inkOn(pictureColor, saved.color) };
-                        if (shape.type === "class" || shape.type === "connector" || shape.type === "sequence") {
-                            const path = connectorPaths.get(shape.id);
-                            const box = getShapeBoundingBox(shape, ctx, connectorPaths);
-                            if (box && box.x <= x + width && box.x + box.width >= x && box.y <= y + height && box.y + box.height >= y) {
-                                elements.push(...umlSlideElements(shape, path, { x, y }));
-                            }
-                        } else if (shape.type === "icon") {
-                            if (shapeIntersectRect(shape, x, y, width, height, ctx)) elements.push(...iconSlideElements(shape, shape.color, { x, y }));
-                        } else if (shapeIntersectRect(shape, x, y, width, height, ctx!)) {
-                            const normalized = JSON.parse(JSON.stringify(shape)); // deep copy
-                            if (normalized.type === "rect" || normalized.type === "text" || normalized.type === "image") {
-                                normalized.x -= x;
-                                normalized.y -= y;
-                            } else if (normalized.type === "circle") {
-                                normalized.centerX -= x;
-                                normalized.centerY -= y;
-                            } else if (normalized.type === "line" || normalized.type === "arrow") {
-                                normalized.startX -= x;
-                                normalized.startY -= y;
-                                normalized.endX -= x;
-                                normalized.endY -= y;
-                            } else if (normalized.type === "pencil") {
-                                normalized.points = simplifyPath(normalized.points.map((p: any) => ({ x: p.x - x, y: p.y - y })), 3);
-                            }
-                            
-                            elements.push(normalized);
-                            if (shape.type === "rect" || shape.type === "circle") elements.push(...labelElements(shape, shape.color, { x, y }));
-                            if (shape.type === "arrow") elements.push(...arrowLabelElements(shape, shape.color, { x, y }));
-                        }
-                    }
-
-                    if (onCapture) {
-                        onCapture({
-                            image: tempCanvas.toDataURL("image/png"),
-                            elements,
-                            pencilImage: null,
-                            width,
-                            height,
-                            bgColor: pictureColor
-                        });
-                    }
-                }
-            }
+            if (width > 5 && height > 5) void capture(x, y, width, height);
             redraw();
             return;
         }
@@ -1284,13 +1287,14 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     };
 
     /** What the board shows now, without the dots, the selection and the pointers. */
-    const picture = (): string => {
+    const picture = async (): Promise<{ address: string; missing: number }> => {
+        await pictures.ready(existingShapes);
         const copy = document.createElement("canvas");
         copy.width = canvas.width;
         copy.height = canvas.height;
         copy.style.width = canvas.style.width;
-        renderScene(existingShapes, copy, copy.getContext("2d")!, camera, pictureColor, imageCache);
-        return copy.toDataURL("image/png");
+        renderScene(existingShapes, copy, copy.getContext("2d")!, camera, pictureColor, pictures);
+        return { address: copy.toDataURL("image/png"), missing: pictures.missing(existingShapes) };
     };
 
     const resetView = () => {
@@ -1368,17 +1372,21 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     const updateClassKind = (kind: ClassKind) => { classKind = kind; };
     const updateRelation = (newRelation: Relation) => { relation = newRelation; };
 
-    function insertImage(data: string, x: number, y: number, width: number, height: number) {
+    /** `stored`: its name in the store, and the file so that it is not loaded again. False when nothing can be added now. */
+    function insertImage(image: { data: string } | { stored: string; file: Blob }, x: number, y: number, width: number, height: number): boolean {
+        if (readOnly) return false;
+        if ("stored" in image) pictures.add(image.stored, image.file);
         const imageShape: Shape = {
             id: newShapeId(),
             type: "image",
-            data,
+            ...("stored" in image ? { picture: image.stored } : image),
             x,
             y,
             width,
             height
         };
         commit([{ after: imageShape }]);
+        return true;
     }
 
     /** Puts an icon at a place on the screen, or near the middle of the view, and selects it. */
@@ -1413,6 +1421,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         window.removeEventListener("keyup", handleKeyUp);
         clearInterval(laserCleanupInterval);
         pointers?.stop();
+        pictures.stop();
     }
 
     return {
@@ -1658,7 +1667,7 @@ const MAX_PICTURE_SIDE = 4000;
 const MAX_PICTURE_AREA = 32_000_000;
 
 /** Draws the whole board as one picture, for the report. Returns false when there is nothing on it. */
-export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[], maxSide = MAX_PICTURE_SIDE, images = new Map<string, HTMLImageElement>()): boolean {
+export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[], pictures: Pictures, maxSide = MAX_PICTURE_SIDE): boolean {
     const ctx = canvas.getContext("2d");
     aimArrows(shapes);
     const box = ctx && boxAround(shapes, ctx);
@@ -1668,7 +1677,7 @@ export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[], maxSide 
     canvas.width = Math.max(1, Math.round(width * ratio));
     canvas.height = Math.max(1, Math.round(height * ratio));
     canvas.style.width = `${width}px`;
-    renderScene(shapes, canvas, ctx, { x: PICTURE_MARGIN - box.x, y: PICTURE_MARGIN - box.y, scale: 1 }, "#ffffff", images);
+    renderScene(shapes, canvas, ctx, { x: PICTURE_MARGIN - box.x, y: PICTURE_MARGIN - box.y, scale: 1 }, "#ffffff", pictures);
     return true;
 }
 
@@ -1677,20 +1686,23 @@ export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[], maxSide 
  * counts those that could not be read. No picture when there is nothing to see.
  */
 export async function boardPicture(shapes: Shape[]): Promise<{ picture: string | null; missing: number }> {
-    const images = new Map<string, HTMLImageElement>();
-    const wanted = new Set(shapes.flatMap((s) => (s.type === "image" && s.data.startsWith("data:image/") ? [s.data] : [])));
-    await Promise.all([...wanted].map(async (data) => {
-        const image = new Image();
-        image.src = data;
-        await image.decode().then(() => images.set(data, image), () => { /* a broken picture is left out */ });
-    }));
-    const canvas = document.createElement("canvas");
+    const addresses = new Map(shapes.flatMap((s) => (s.type === "image" && s.picture && s.pictureUrl ? [[s.picture, s.pictureUrl]] : [])));
+    const pictures = new Pictures(async (picture) => {
+        const address = addresses.get(picture);
+        if (!address) throw new Error("The server gave no address for this picture");
+        return loadPictureFrom(address);
+    });
     // A picture from another website would stop us from saving the canvas
-    const ready = shapes.filter((s) => s.type !== "image" || images.has(s.data));
-    return {
-        picture: drawPicture(canvas, ready, 8000, images) ? canvas.toDataURL("image/png") : null,
-        missing: shapes.filter((s) => s.type === "image" && s.data.startsWith("data:image/") && !images.has(s.data)).length,
-    };
+    const ours = shapes.filter((s) => s.type !== "image" || !s.data || s.data.startsWith("data:image/"));
+    await pictures.ready(ours);
+    // A broken picture is left out
+    const ready = ours.filter((s) => s.type !== "image" || pictures.of(s).state === "ready");
+    const canvas = document.createElement("canvas");
+    try {
+        return { picture: drawPicture(canvas, ready, pictures, 8000) ? canvas.toDataURL("image/png") : null, missing: ours.length - ready.length };
+    } finally {
+        pictures.stop();
+    }
 }
 
 const DOT_GAP = 24;
@@ -1721,10 +1733,9 @@ interface OnScreen {
     /** The arrow in the user's hand. The shapes it is joined to are marked. */
     joining: Shape | null;
     laserPointers: Map<string, LaserPointerData>;
-    redraw: () => void;
 }
 
-function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, camera: Camera, backgroundColor: string, imageCache: Map<string, HTMLImageElement>, onScreen?: OnScreen) {
+function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, camera: Camera, backgroundColor: string, pictures: Pictures, onScreen?: OnScreen) {
     const { selectedShape, selectedShapes, joining, laserPointers }: Partial<OnScreen> = onScreen ?? {};
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -1751,18 +1762,7 @@ function renderScene(existingShapes: Shape[], canvas: HTMLCanvasElement, ctx: Ca
         } else if (shape.type === "arrow") {
             drawArrow(ctx, shape, color);
         } else if (shape.type === "image") {
-            let img = imageCache.get(shape.data);
-            if (!img) {
-                img = new Image();
-                img.src = shape.data;
-                img.onload = () => {
-                    imageCache.set(shape.data, img!);
-                    if (onScreen) onScreen.redraw();
-                    else renderScene(existingShapes, canvas, ctx, camera, backgroundColor, imageCache);
-                };
-            } else if (img.complete) {
-                ctx.drawImage(img, shape.x, shape.y, shape.width, shape.height);
-            }
+            drawImageShape(ctx, shape, pictures, backgroundColor);
         } else if (shape.type === "icon") {
             drawIcon(ctx, shape, color);
         } else if (shape.type === "class") {

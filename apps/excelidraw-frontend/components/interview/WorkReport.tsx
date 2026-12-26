@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { drawPicture, loadShapes } from "@/draw";
+import { Pictures } from "@/draw/pictures";
 import type { Shape } from "@/draw/shapes";
 import { useLoad } from "@/hooks/useInterviews";
 import { readSavedCode } from "@/lib/code-files";
 import type { Report } from "@/lib/interviews-api";
+import { loadPicture } from "@/lib/pictures";
 import { sanitizeNotes } from "@/lib/sanitize-notes";
 import { ErrorNote } from "./ErrorNote";
 
@@ -71,8 +73,14 @@ function Diagram({ roomId }: { roomId: string }) {
     const { data: shapes, error, reload } = useLoad(load);
 
     useEffect(() => {
-        if (shapes && canvas.current) setIsEmpty(!drawPicture(canvas.current, shapes));
-    }, [shapes]);
+        const sheet = canvas.current;
+        if (!shapes || !sheet) return;
+        // Drawn again with each picture that arrives
+        const draw = () => setIsEmpty(!drawPicture(sheet, shapes, pictures));
+        const pictures = new Pictures((picture) => loadPicture(roomId, picture, () => latest.current()), draw);
+        draw();
+        return () => pictures.stop();
+    }, [shapes, roomId]);
 
     if (error !== null) return <ErrorNote error={error} onRetry={reload} />;
     return (

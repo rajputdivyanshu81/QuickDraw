@@ -361,28 +361,105 @@ it("choosing the question in the room moves everyone to the interview, without a
     expect(mocks.initDraw).toHaveBeenCalledTimes(1);
 });
 
-it("says that a picture is too large instead of sending it", async () => {
-    const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(() => { });
-    const pick = (size: number) => act(async () => {
-        const file = new File(["x"], "photo.png", { type: "image/png" });
-        Object.defineProperty(file, "size", { value: size });
-        vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
-            Object.defineProperty(this, "files", { value: [file] });
-            this.onchange!(new Event("change"));
-        });
-        $('[aria-label="Upload an image"]')!.click();
+const pickFile = (size: number, name = "photo.png", type = "image/png") => act(async () => {
+    const file = new File(["x"], name, { type });
+    Object.defineProperty(file, "size", { value: size });
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+        Object.defineProperty(this, "files", { value: [file] });
+        this.onchange!(new Event("change"));
     });
+    $('[aria-label="Upload an image"]')!.click();
+});
+/** A board that takes pictures, and a browser that can read them. `answer` is what the server and the store say. */
+function withPictures(answer: (url: string, init: RequestInit) => unknown) {
+    const insertImage = vi.fn((..._: unknown[]) => true);
+    mocks.initDraw.mockResolvedValue(new Proxy({}, {
+        get: (_, key) => key === "then" ? undefined : key === "shapes" ? () => [] : key === "camera" ? { x: 0, y: 0, scale: 1 } : key === "insertImage" ? insertImage
+            : key === "picture" ? async () => ({ address: "data:,", missing: 2 }) : () => { },
+    }));
+    vi.stubGlobal("Image", class { onload?: () => void; onerror?: () => void; width = 1000; height = 500; set src(url: string) { queueMicrotask(() => url.includes("broken") ? this.onerror?.() : this.onload?.()); } });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (file: File) => `blob:${file.name}`, revokeObjectURL: () => { } }));
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => answer(String(url), init)));
+    return insertImage;
+}
+const says = (status: number, body: object = {}) => ({ ok: status < 300, status, json: async () => body });
+const PICTURE = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+const alerts = () => [...box.querySelectorAll('[role="alert"]')].map((n) => n.textContent);
+
+it("sends a picture away first, and then puts only its name on the board", async () => {
+    let arrived = () => { };
+    const insertImage = withPictures((url) => url.endsWith("/pictures/1") ? says(200, { upload: { picture: PICTURE, url: "https://store.test/put" } })
+        : new Promise((resolve) => { arrived = () => resolve(says(200)); }));
     await open("");
-    await pick(MAX_PICTURE_BYTES + 1);
+    await pickFile(5);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(box.textContent).toContain("Adding photo.png…");
+    expect(insertImage).not.toHaveBeenCalled();
+    await act(async () => arrived());
+    await vi.waitFor(() => expect(insertImage).toHaveBeenCalledTimes(1));
+    // In the middle of a view of 1000 by 800, and smaller than it was
+    expect(insertImage.mock.calls[0]).toEqual([{ stored: PICTURE, file: expect.any(File) }, expect.any(Number), expect.any(Number), 500, 250]);
+    await act(async () => { });
+    expect(box.textContent).not.toContain("Adding photo.png");
+    expect(alerts()).toEqual([]);
+});
+
+it("puts the picture itself on the board when the server has no store", async () => {
+    const insertImage = withPictures(() => says(200, { upload: null }));
+    await open("");
+    await pickFile(5);
+    await vi.waitFor(() => expect(insertImage).toHaveBeenCalledTimes(1));
+    expect(insertImage.mock.calls[0]![0]).toEqual({ data: "data:image/png;base64,eA==" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("a picture that could not be sent is not lost without a word", async () => {
+    let works = false;
+    const insertImage = withPictures((url) => url.endsWith("/pictures/1") ? says(200, { upload: { picture: PICTURE, url: "https://store.test/put" } }) : says(works ? 200 : 403));
+    await open("");
+    await pickFile(5);
+    await vi.waitFor(() => expect(alerts()[0]).toContain("photo.png is not on the board. The picture could not be sent."));
+    expect(insertImage).not.toHaveBeenCalled();
+    works = true;
+    await press("Try again");
+    await vi.waitFor(() => expect(insertImage).toHaveBeenCalledTimes(1));
+    await act(async () => { });
+    expect(alerts()).toEqual([]);
+});
+
+it("says so when the board was locked meanwhile, or the file is no picture", async () => {
+    const insertImage = withPictures(() => says(200, { upload: null }));
+    insertImage.mockReturnValue(false);
+    await open("");
+    await pickFile(5);
+    await vi.waitFor(() => expect(alerts()[0]).toContain("The board cannot be changed now."));
+    await press("Close");
+    await pickFile(5, "broken.png");
+    await vi.waitFor(() => expect(alerts()[0]).toContain("broken.png is not on the board. This file could not be read as a picture."));
+});
+
+it("says when pictures are missing in an export", async () => {
+    withPictures(() => says(200));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => { });
+    await open("");
+    await act(async () => $('[title="Export Canvas"]')!.click());
+    await act(async () => [...document.querySelectorAll("button")].find((b) => /png/i.test(b.textContent ?? ""))!.click());
+    expect(alerts()[0]).toContain("2 pictures on the board could not be loaded");
+});
+
+it("says that a picture is too large instead of sending it", async () => {
+    const insertImage = withPictures(() => says(200, { upload: null }));
+    await open("");
+    await pickFile(MAX_PICTURE_BYTES + 1);
     expect($('[role="alert"]')!.textContent).toContain("This picture is too large. The largest is 24 MB.");
-    expect(read).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
     await press("Close");
     expect($('[role="alert"]')).toBeNull();
 
-    await pick(MAX_PICTURE_BYTES + 1);
-    await pick(MAX_PICTURE_BYTES);
+    await pickFile(MAX_PICTURE_BYTES + 1);
+    await pickFile(MAX_PICTURE_BYTES);
     expect($('[role="alert"]')).toBeNull();
-    expect(read).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(insertImage).toHaveBeenCalledTimes(1));
 });
 
 it("the call stays in reach in call view, and the chat does not", async () => {

@@ -43,6 +43,7 @@ These values are read when the site is built. Build again after you change one.
 | `REMINDER_SECRET` | For reminders | A long random text. The [daily job](/docs/deployment#emails-and-reminders) on GitHub needs the same one. |
 | `SITE_URL` | For emails from your own copy | Address of your site, for the links in emails. Without it, they lead to the public QuickDraw site. |
 | `BREVO_API_URL` | No | Another address in place of Brevo, for tests |
+| `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | No | A [store for pictures](/docs/deployment#pictures-on-boards) on boards. Unless all four are set, pictures are kept in the database. |
 | `CODE_RUNNER_URL` | No | Where Java and C++ run. Empty: Compiler Explorer, then Wandbox. `off`: they cannot be run. Another address: a service that works like Wandbox. |
 
 Without `BREVO_API_KEY` or `EMAIL_FROM`, the app does not offer emails, and everything else works.
