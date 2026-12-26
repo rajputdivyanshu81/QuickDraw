@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import type { Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { MAX_RUN_OUTPUT_CHARS, RunCodeSchema, type RunCode, type RunResult, type ServerRunLanguage } from '@repo/common/run';
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
+import { limitOf } from './shared.js';
 
 const EXPLORER_URL = 'https://godbolt.org/api/compiler/';
 const WANDBOX_URL = 'https://wandbox.org/api/compile.json';
@@ -228,13 +228,11 @@ function callerSignal(res: Response): AbortSignal {
 export function createRunCodeRouter(): Router {
     const router: Router = Router();
 
-    const runLimiter = rateLimit({
+    const runLimiter = limitOf('run-code', {
         windowMs: 60 * 1000,
         limit: 15,
         keyGenerator: userIdOf,
-        message: { message: 'You have run code many times. Wait a minute and try again.' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'You have run code many times. Wait a minute and try again.' }
     });
 
     // One person must not take all the places. The page runs one program at a time, so two leaves

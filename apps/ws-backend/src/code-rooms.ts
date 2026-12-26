@@ -4,6 +4,7 @@ import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import { z } from 'zod';
 import type { prismaClient } from '@repo/db/client';
+import type { BusMessage } from './bus';
 import { MAX_CODE_BYTES } from '@repo/common/types';
 import { CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, isCodeLanguage, starterFileName } from '@repo/common/code';
 
@@ -35,6 +36,8 @@ interface CodeRoom {
   /** Upper bound on the encoded size of `doc`. */
   size: number;
   clients: Map<WebSocket, CodeClient>;
+  /** Cursors of people on other servers, by their Yjs id. */
+  farCursors: Map<number, { clock: number; update: string; at: number }>;
   loading: Promise<void>;
   loaded: boolean;
   /** `updatedAt` of the row we last read or wrote; null when there is no row. */
@@ -64,6 +67,11 @@ const CursorState = z.object({
   cursor: z.object({ anchor: position, head: position }).nullish()
 }).strict().nullable();
 
+/** Marks what came from another server: it is not sent back, and that server saves it. */
+const OTHER_SERVER = Symbol('other server');
+/** Browsers repeat their cursor every 15 seconds. One that stopped belongs to a server that is gone. */
+const CURSOR_MS = 35_000;
+
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const fromBase64 = (text: string) => new Uint8Array(Buffer.from(text, 'base64'));
 
@@ -92,6 +100,16 @@ function starterState(): Uint8Array {
     doc.getMap('files').set('starter', file);
   });
   return Y.encodeStateAsUpdate(doc);
+}
+
+/** How y-protocols marks someone as gone: the same clock with a null state. */
+function goneCursor(clientId: number, clock: number): string {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, 1);
+  encoding.writeVarUint(encoder, clientId);
+  encoding.writeVarUint(encoder, clock);
+  encoding.writeVarString(encoder, 'null');
+  return toBase64(encoding.toUint8Array(encoder));
 }
 
 /** True when an update refers to earlier edits we never received. */
@@ -129,7 +147,8 @@ function sendToRoom(room: CodeRoom, payload: Record<string, unknown>, except?: u
 export class CodeRooms {
   private rooms = new Map<number, CodeRoom>();
 
-  constructor(private db: Db) {}
+  /** `share` sends to the other servers that have the room open. */
+  constructor(private db: Db, private share: (roomId: number, message: BusMessage) => void = () => {}) {}
 
   get openCount() {
     return this.rooms.size;
@@ -162,8 +181,48 @@ export class CodeRooms {
       roomId: key,
       update: toBase64(update),
       stateVector: toBase64(Y.encodeStateVector(room.doc)),
-      awareness: [...room.clients].flatMap(([other, c]) => (other !== ws && c.cursor ? [c.cursor.update] : []))
+      awareness: [
+        ...[...room.clients].flatMap(([other, c]) => (other !== ws && c.cursor ? [c.cursor.update] : [])),
+        ...[...room.farCursors.values()].filter(c => Date.now() - c.at < CURSOR_MS).map(c => c.update)
+      ]
     });
+  }
+
+  /** The other server checked it already, when it came from the browser. */
+  fromOtherServer(roomId: number, message: Extract<BusMessage, { kind: 'code' | 'code_cursor' | 'code_ask' }>) {
+    const room = this.rooms.get(roomId);
+    if (!room?.loaded) return; // while it loads, the answer to our own question brings it
+    if (message.kind === 'code_ask') {
+      this.share(roomId, { kind: 'code', update: toBase64(Y.encodeStateAsUpdate(room.doc, fromBase64(message.stateVector))) });
+      for (const { cursor } of room.clients.values()) if (cursor) this.share(roomId, { kind: 'code_cursor', ...cursor });
+      return;
+    }
+    if (message.kind === 'code_cursor') {
+      const { clientId, clock, update } = message;
+      if (update) room.farCursors.set(clientId, { clock, update, at: Date.now() });
+      else if (!room.farCursors.delete(clientId)) return; // they are connected to this server by now
+      sendToRoom(room, { type: 'code_awareness', update: update ?? goneCursor(clientId, clock) });
+      return;
+    }
+    const update = fromBase64(message.update);
+    Y.applyUpdate(room.trial, update);
+    if (hasGaps(room.trial)) {
+      // Something before it got lost. Code with a gap must never be saved, so ask for all of it.
+      this.resetTrial(room);
+      this.ask(room);
+      return;
+    }
+    Y.applyUpdate(room.doc, update, OTHER_SERVER);
+    room.size = Math.max(room.size, Y.encodeStateAsUpdate(room.doc).length);
+  }
+
+  private ask(room: CodeRoom) {
+    this.share(room.roomId, { kind: 'code_ask', stateVector: toBase64(Y.encodeStateVector(room.doc)) });
+  }
+
+  private resetTrial(room: CodeRoom) {
+    room.trial.destroy();
+    room.trial = newDoc(Y.encodeStateAsUpdate(room.doc));
   }
 
   update(ws: WebSocket, roomId: number, key: string, update: string) {
@@ -199,8 +258,10 @@ export class CodeRooms {
     for (const other of room.clients.values()) {
       if (other.cursor?.clientId === clientId) other.cursor = undefined;
     }
+    room.farCursors.delete(clientId);
     client.cursor = state ? { clientId, clock, update } : undefined;
     sendToRoom(room, { type: 'code_awareness', update }, ws);
+    this.share(roomId, { kind: 'code_cursor', clientId, clock, update: state ? update : null });
   }
 
   /** Forgets the connection in the room it joined as `key`, or in every room. */
@@ -210,13 +271,9 @@ export class CodeRooms {
       if (!client || (key !== undefined && client.key !== key)) continue;
       room.clients.delete(ws);
       if (client.cursor) {
-        // Same clock with a null state is how y-protocols marks someone as gone
-        const encoder = encoding.createEncoder();
-        encoding.writeVarUint(encoder, 1);
-        encoding.writeVarUint(encoder, client.cursor.clientId);
-        encoding.writeVarUint(encoder, client.cursor.clock);
-        encoding.writeVarString(encoder, 'null');
-        sendToRoom(room, { type: 'code_awareness', update: toBase64(encoding.toUint8Array(encoder)) });
+        const { clientId, clock } = client.cursor;
+        sendToRoom(room, { type: 'code_awareness', update: goneCursor(clientId, clock) });
+        this.share(room.roomId, { kind: 'code_cursor', clientId, clock, update: null });
       }
       if (room.clients.size === 0) this.settle(room);
     }
@@ -240,6 +297,7 @@ export class CodeRooms {
       trial: newDoc(),
       size: 0,
       clients: new Map(),
+      farCursors: new Map(),
       loading: Promise.resolve(),
       loaded: false,
       savedAt: null,
@@ -264,10 +322,14 @@ export class CodeRooms {
     room.loaded = true;
 
     room.doc.on('update', (update: Uint8Array, origin: unknown) => {
+      const text = toBase64(update);
+      sendToRoom(room, { type: 'code_update', update: text }, origin);
+      if (origin === OTHER_SERVER) return;
       this.markDirty(room);
-      sendToRoom(room, { type: 'code_update', update: toBase64(update) }, origin);
+      this.share(room.roomId, { kind: 'code', update: text });
     });
     if (!row) this.markDirty(room);
+    this.ask(room); // another server may hold edits that are not saved yet
     if (room.clients.size === 0) this.settle(room);
   }
 
@@ -290,8 +352,7 @@ export class CodeRooms {
       reason = 'invalid';
     }
     if (reason) {
-      room.trial.destroy();
-      room.trial = newDoc(Y.encodeStateAsUpdate(room.doc));
+      this.resetTrial(room);
       return reason;
     }
     room.size = size;

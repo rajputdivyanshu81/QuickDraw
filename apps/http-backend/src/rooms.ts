@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import type { Request } from 'express';
 import { timingSafeEqual } from 'node:crypto';
-import { rateLimit } from 'express-rate-limit';
 import { RenameBoardSchema, type Board, type BoardList } from '@repo/common/board';
 import { ChangePersonSchema, ChangeSharingSchema, JoinBoardSchema, SHARED_ROLES, type SharedPerson, type SharedRole, type Sharing } from '@repo/common/share';
 import { getRoomAccess } from '@repo/db/access';
@@ -11,6 +10,7 @@ import { deleteRoomRecordings, removeFromCall } from './calls.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { boardName, practiceRooms } from './room-name.js';
+import { limitOf } from './shared.js';
 
 const MAX_BOARDS = 500;
 const MAX_PEOPLE = 500;
@@ -125,13 +125,11 @@ export function createRoomsRouter(): Router {
     }));
 
     // The key is in the body, so that it stays out of request logs
-    const joinLimiter = rateLimit({
+    const joinLimiter = limitOf('join-room', {
         windowMs: 60 * 1000,
         limit: 20,
         keyGenerator: userIdOf,
-        message: { message: 'Too many attempts, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many attempts, please try again in a minute' }
     });
     router.post('/:roomId/join', middleware, joinLimiter, handle(async req => {
         const id = rowId(req.params.roomId as string, NOT_FOUND);

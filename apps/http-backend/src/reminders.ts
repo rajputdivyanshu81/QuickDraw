@@ -6,12 +6,12 @@
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Router, type Request } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { REMINDERS, REMINDER_GAP_MS, calledIn, fullWhen, remindersLeft } from '@repo/common/invitation';
 import { prismaClient } from '@repo/db/client';
 import { cancelBatch, forgetOldEmailCounts, isEmailReady, sendEmail, siteUrl, type Email } from './email.js';
 import { HttpError, handle } from './http.js';
 import { verifiedEmails } from './verified-emails.js';
+import { limitOf } from './shared.js';
 
 /** Both reminders of an interview are handed over together, so its start has to be this near. */
 const HAND_OVER_MS = 72 * 60 * 60_000;
@@ -171,7 +171,7 @@ function knowsSecret(req: Request): boolean {
 export function createRemindersRouter(alsoOnceADay: () => Promise<number> = async () => 0): Router {
     const router = Router();
     // One count for everybody without the secret. The job itself is never counted, so nobody can lock it out.
-    router.use(rateLimit({ windowMs: 60_000, limit: 20, skip: knowsSecret, keyGenerator: () => 'all', standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many attempts' } }));
+    router.use(limitOf('reminders', { windowMs: 60_000, limit: 20, skip: knowsSecret, keyGenerator: () => 'all', message: { message: 'Too many attempts' } }));
     router.post('/run', handle(async (req, res) => {
         if (!knowsSecret(req)) throw new HttpError(403, 'Not allowed');
         // It must not keep the reminders from going out

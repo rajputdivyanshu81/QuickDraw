@@ -34,6 +34,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.22.3",
     "express-rate-limit": "^8.5.2",
+    "ioredis": "^5.8.0",
     "jsonwebtoken": "^9.0.2",
     "livekit-server-sdk": "^2.17.0",
     "pptxgenjs": "^4.0.1",

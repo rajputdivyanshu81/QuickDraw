@@ -11,7 +11,6 @@ import cors from "cors";
 import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
 import { AccessToken } from 'livekit-server-sdk';
-import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
 import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
@@ -24,6 +23,7 @@ import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
 import { createRunCodeRouter } from './run-code.js';
 import { userIdOf } from './http.js';
+import { limitOf } from './shared.js';
 
 dotenv.config();
 
@@ -243,13 +243,11 @@ app.use(createCallsRouter());
 app.use(createAiRouter());
 app.use(createRunCodeRouter());
 
-const slidesLimiter = rateLimit({
+const slidesLimiter = limitOf('slides', {
     windowMs: 60 * 1000,
     limit: 10,
     keyGenerator: userIdOf,
-    message: { message: 'You have made many slide files. Wait a minute and try again.' },
-    standardHeaders: 'draft-7',
-    legacyHeaders: false
+    message: { message: 'You have made many slide files. Wait a minute and try again.' }
 });
 
 app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: Response) => {
@@ -451,14 +449,12 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
     }
 });
 
-const tokenRateLimiter = rateLimit({
+const tokenRateLimiter = limitOf('voice', {
     windowMs: 60 * 1000,
     limit: 20,
     // Not by address: behind the proxy of our host, many people share one
     keyGenerator: userIdOf,
-    message: { message: 'You have started the voice many times. Wait a minute and try again.' },
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
+    message: { message: 'You have started the voice many times. Wait a minute and try again.' }
 });
 
 app.post("/api/livekit/token", middleware, tokenRateLimiter, async (req: Request, res: Response) => {

@@ -381,8 +381,14 @@ model Chat {
   roomId    Int
   message   String
   userId    String
+  /// The id of the shape inside `message`, to find its row. Empty in rows from before there was this column.
+  shapeId   String?
   room      Room     @relation(fields: [roomId], references: [id])
   user      User     @relation(fields: [userId], references: [id])
+
+  @@index([roomId, id])
+  @@index([roomId, shapeId])
+  @@index([userId])
 }
 
 model RoomMessage {
@@ -393,6 +399,9 @@ model RoomMessage {
     createdAt DateTime @default(now())
     room      Room     @relation(fields: [roomId], references: [id])
     user      User     @relation(fields: [userId], references: [id])
+
+    @@index([roomId, id])
+    @@index([userId])
 }
 
 /// A video call in a room. The provider does not let people back into a call that was ended,

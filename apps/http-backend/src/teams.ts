@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Request } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { AcceptInviteSchema, SendInvitationSchema } from '@repo/common/interview';
 import { teamInvitation } from '@repo/common/invitation';
@@ -17,6 +16,7 @@ import { takeOutOfTeam } from './leave-team.js';
 import { middleware } from './middleware.js';
 import { syncRemindersLater } from './reminders.js';
 import { usersWithEmail } from './verified-emails.js';
+import { limitOf } from './shared.js';
 
 const MAX_TEAMS = 20;
 const MAX_MEMBERS = 200;
@@ -182,13 +182,11 @@ async function emailInvite(inside: InTeam, body: unknown): Promise<TeamPage> {
 export function createTeamsRouter(): Router {
     const router = Router();
     router.use(middleware);
-    const limit = (max: number) => rateLimit({
+    const limit = (name: string, max: number) => limitOf(`team-${name}`, {
         windowMs: 60_000,
         limit: max,
         keyGenerator: userIdOf,
-        message: { message: 'Too many attempts, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many attempts, please try again in a minute' }
     });
 
     router.get('/', handle(async (req): Promise<{ teams: Team[] }> => {
@@ -198,7 +196,7 @@ export function createTeamsRouter(): Router {
         return { teams: rows.map(row => view(row.team, row.role)) };
     }));
 
-    router.post('/', limit(10), handle(async (req, res) => {
+    router.post('/', limit('new', 10), handle(async (req, res) => {
         const userId = userIdOf(req);
         const { name } = parse(TeamNameSchema, req.body);
         const team = await prismaClient.$transaction(async tx => {
@@ -211,7 +209,7 @@ export function createTeamsRouter(): Router {
     }));
 
     // Before /:teamId. The token travels in the body so it stays out of request logs.
-    router.post('/invites/accept', limit(10), handle(async req => acceptInvite(userIdOf(req), parse(AcceptInviteSchema, req.body).token)));
+    router.post('/invites/accept', limit('accept', 10), handle(async req => acceptInvite(userIdOf(req), parse(AcceptInviteSchema, req.body).token)));
 
     router.get('/:teamId', handle(async req => loadTeam(await enterTeam(req))));
 
@@ -225,14 +223,14 @@ export function createTeamsRouter(): Router {
         return loadTeam(inside);
     }));
 
-    router.post('/:teamId/invites', limit(20), handle(async (req, res) => {
+    router.post('/:teamId/invites', limit('link', 20), handle(async (req, res) => {
         const inside = await enterTeam(req, true);
         const invite = await createInvite(inside, parse(TeamRoleSchema, req.body).role, null);
         res.status(201);
         return invite;
     }));
 
-    router.post('/:teamId/invites/email', limit(20), handle(async (req, res) => {
+    router.post('/:teamId/invites/email', limit('email', 20), handle(async (req, res) => {
         const page = await emailInvite(await enterTeam(req, true), req.body);
         res.status(201);
         return page;

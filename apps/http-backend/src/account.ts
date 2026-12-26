@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { AccountDataSchema, DeleteAccountSchema, type AccountSummary, type DeleteAccountResult } from '@repo/common/account';
 import { prismaClient } from '@repo/db/client';
 import { DELETED_ACCOUNT, forgetUser } from '@repo/db/user-sync';
@@ -15,6 +14,7 @@ import { stopReminders, syncReminders, syncRemindersLater } from './reminders.js
 import { practiceRooms } from './room-name.js';
 import { deleteRows } from './rooms.js';
 import { forgetPerson, isVideoReady } from './video.js';
+import { limitOf, forget, oneAtATime, remember } from './shared.js';
 
 /** One request works this long at most. The browser asks again until everything is gone. */
 const WORK_MS = 15_000;
@@ -242,6 +242,11 @@ async function deleteRest(userId: string): Promise<void> {
 
 /** Kept until the end, because an interview that is gone cannot tell us again after a failure. */
 const notToldYet = new Map<string, Set<string>>();
+const notToldName = (userId: string) => `not-told:${userId}`;
+/** Longer than one round of the work can take. */
+const LONGEST_ROUND_MS = 2 * 60_000;
+/** Before we say that another server is still busy with it. The page asks again at once. */
+const BUSY_MS = 7_000;
 
 /**
  * Every step can be done again, so a failure anywhere is mended by asking once more. The login goes last:
@@ -251,8 +256,8 @@ async function deleteAccount(userId: string): Promise<DeleteAccountResult> {
     const until = Date.now() + WORK_MS;
     const notTold = notToldYet.get(userId) ?? new Set<string>();
     notToldYet.set(userId, notTold);
-    const working = async (): Promise<DeleteAccountResult> =>
-        ({ state: 'working', left: await prismaClient.room.count({ where: { adminId: userId } }), notTold: [...notTold] });
+    for (const email of await remember(notToldName(userId), [])) notTold.add(email);
+    const working = () => stillWorking(userId, notTold);
 
     const person = await personOf(userId);
     if (!await deleteRecordings(userId, until)) return working();
@@ -270,7 +275,26 @@ async function deleteAccount(userId: string): Promise<DeleteAccountResult> {
     await deleteLogin(userId);
     await prismaClient.user.updateMany({ where: { id: userId, password: DELETED_ACCOUNT }, data: { email: `${randomUUID()}@deleted.invalid` } });
     notToldYet.delete(userId);
+    await forget(notToldName(userId));
     return { state: 'done', notTold: [...notTold] };
+}
+
+const stillWorking = async (userId: string, notTold: Iterable<string>): Promise<DeleteAccountResult> =>
+    ({ state: 'working', left: await prismaClient.room.count({ where: { adminId: userId } }), notTold: [...notTold] });
+
+/** The next round may be done by another server, and one that failed halfway too. */
+async function deleteRound(userId: string): Promise<DeleteAccountResult> {
+    const result = await oneAtATime(`delete:${userId}`, LONGEST_ROUND_MS, async () => {
+        try {
+            return await deleteAccount(userId);
+        } finally {
+            const notTold = notToldYet.get(userId);
+            if (notTold?.size) await remember(notToldName(userId), [...notTold]);
+        }
+    });
+    if (result) return result;
+    await new Promise(resolve => setTimeout(resolve, BUSY_MS));
+    return stillWorking(userId, await remember(notToldName(userId), []));
 }
 
 const running = new Map<string, Promise<DeleteAccountResult>>();
@@ -278,7 +302,7 @@ const running = new Map<string, Promise<DeleteAccountResult>>();
 function deleteOnce(userId: string) {
     let work = running.get(userId);
     if (!work) {
-        work = deleteAccount(userId).finally(() => running.delete(userId));
+        work = deleteRound(userId).finally(() => running.delete(userId));
         running.set(userId, work);
     }
     return work;
@@ -307,24 +331,22 @@ export async function finishDeletions(): Promise<number> {
 export function createAccountRouter(): Router {
     const router = Router();
     router.use(middlewareForDeletion);
-    const limit = (max: number, minutes: number) => rateLimit({
+    const limit = (name: string, max: number, minutes: number) => limitOf(`account-${name}`, {
         windowMs: minutes * 60_000,
         limit: max,
         keyGenerator: userIdOf,
-        message: { message: 'Too many attempts. Wait a few minutes and try again.' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many attempts. Wait a few minutes and try again.' }
     });
 
-    router.get('/', limit(20, 1), handle(async (req): Promise<AccountSummary> => summary(userIdOf(req))));
+    router.get('/', limit('look', 20, 1), handle(async (req): Promise<AccountSummary> => summary(userIdOf(req))));
 
-    router.get('/data', limit(200, 10), handle(async req => {
+    router.get('/data', limit('data', 200, 10), handle(async req => {
         const { from } = parse(AccountDataSchema, req.query);
         if (await isDeleted(userIdOf(req))) throw new HttpError(410, 'Your data is already deleted');
         return accountData(userIdOf(req), from);
     }));
 
-    router.post('/delete', limit(10, 1), handle(async req => {
+    router.post('/delete', limit('delete', 10, 1), handle(async req => {
         parse(DeleteAccountSchema, req.body);
         return deleteOnce(userIdOf(req));
     }));

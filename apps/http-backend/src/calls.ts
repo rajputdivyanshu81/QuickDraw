@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import {
     EARLY_JOIN_MINUTES, EndCallSchema, JoinCallSchema, RECORDING_DAYS, RecordCallSchema, RecordingKeySchema,
     ShareRecordingSchema,
@@ -12,6 +11,7 @@ import { candidatePhase, canControlInterview, interviewMode, interviewTimes } fr
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { boardName } from './room-name.js';
+import { limitOf } from './shared.js';
 import {
     CALL_TYPE, MAX_CALL_MS, callToken, deleteFile, endCall, enterCall, fileLink, isVideoReady, listFiles, removePerson,
     startRecording, stopRecording
@@ -327,13 +327,11 @@ export function createCallsRouter(): Router {
     // On each route, because this router sits at the root and must not ask others for a login
     const ready = [middleware, needsVideo];
 
-    const joinLimiter = rateLimit({
+    const joinLimiter = limitOf('join-call', {
         windowMs: 60 * 1000,
         limit: 20,
         keyGenerator: userIdOf,
-        message: { message: 'Too many attempts, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many attempts, please try again in a minute' }
     });
 
     router.get('/rooms/:roomId/call', middleware, handle(async (req): Promise<CallInfo> => {

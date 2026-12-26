@@ -1,7 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { Request } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import {
     AcceptInviteSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
     CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
@@ -27,6 +26,7 @@ import { FOOTER, stopReminders, syncReminders, syncRemindersLater } from './remi
 import { averageScore, pickScores } from './scores.js';
 import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
+import { limitOf } from './shared.js';
 
 interface InterviewsRouterOptions {
     /** Called each time the AI is switched off. Remove it from the live call here. */
@@ -572,23 +572,19 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.use(middleware);
 
     // Per account, because behind a proxy every user can share one IP address.
-    const acceptLimiter = rateLimit({
+    const acceptLimiter = limitOf('accept-interview', {
         windowMs: 60 * 1000,
         limit: 10,
         keyGenerator: userIdOf,
-        message: { message: 'Too many attempts, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many attempts, please try again in a minute' }
     });
 
     // Each change can mean several requests to the email service
-    const planLimiter = rateLimit({
+    const planLimiter = limitOf('plan-interview', {
         windowMs: 60 * 1000,
         limit: 30,
         keyGenerator: userIdOf,
-        message: { message: 'Too many changes, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many changes, please try again in a minute' }
     });
 
     router.post('/', handle(async (req, res) => {
