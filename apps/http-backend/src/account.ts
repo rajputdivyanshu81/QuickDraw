@@ -3,13 +3,13 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { AccountDataSchema, DeleteAccountSchema, type AccountSummary, type DeleteAccountResult } from '@repo/common/account';
 import { prismaClient } from '@repo/db/client';
-import { leaveTeam } from '@repo/db/team-access';
 import { DELETED_ACCOUNT, forgetUser } from '@repo/db/user-sync';
 import { accountData } from './account-data.js';
 import { deleteLogin, personOf, type Person } from './account-login.js';
 import { checkRoomRecordings, deleteRoomRecordings, removeFromCall } from './calls.js';
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { cancelForDeletion, stillPlanned } from './interviews.js';
+import { takeOutOfTeam } from './leave-team.js';
 import { middlewareForDeletion } from './middleware.js';
 import { stopReminders, syncReminders, syncRemindersLater } from './reminders.js';
 import { practiceRooms } from './room-name.js';
@@ -93,7 +93,7 @@ async function deleteRecordings(userId: string, until: number): Promise<boolean>
 async function leaveTeams(userId: string): Promise<void> {
     const teams = await prismaClient.teamMember.findMany({ where: { userId }, select: { teamId: true } });
     for (const { teamId } of teams) {
-        const left = await prismaClient.$transaction(tx => leaveTeam(tx, teamId, userId, true), { timeout: 20_000, maxWait: 10_000 });
+        const left = await takeOutOfTeam(teamId, userId, { by: userId, accountDeleted: true });
         for (const roomId of left?.roomIds ?? []) await removeFromCall(roomId, userId);
         // What fails here is tried again by the daily run
         for (const id of left?.reminderIds ?? []) await syncReminders(id).catch(e => console.error('Could not update the reminders of an interview:', e instanceof Error ? e.message : e));
@@ -104,18 +104,15 @@ async function leaveTeams(userId: string): Promise<void> {
 async function leaveCandidatePages(userId: string, person: Person): Promise<void> {
     // And teams that invited them by email forget the address
     await prismaClient.teamInvite.deleteMany({ where: { email: { in: person.emails } } });
-    const pages = await prismaClient.candidate.findMany({
-        where: { OR: [{ email: { in: person.emails } }, { interviews: { some: { room: { members: { some: { userId, role: 'CANDIDATE' } } } } } }] },
-        select: { id: true }
-    });
+    const isTheirs = { OR: [{ email: { in: person.emails } }, { interviews: { some: { room: { members: { some: { userId, role: 'CANDIDATE' as const } } } } } }] };
+    const pages = await prismaClient.candidate.findMany({ where: isTheirs, select: { id: true } });
     for (const { id } of pages) {
         await prismaClient.$transaction(async tx => {
             await tx.$queryRaw`SELECT "id" FROM "Candidate" WHERE "id" = ${id} FOR UPDATE`;
-            const page = await tx.candidate.findUnique({ where: { id }, select: { name: true, notes: true } });
+            // The team may have given the page to somebody else since we looked
+            const page = await tx.candidate.findFirst({ where: { id, ...isTheirs }, select: { name: true, email: true, notes: true } });
             if (!page) return;
-            // The team may have written the name in another way than the login has it
-            const known = { ...person, names: [...person.names, ...(page.name.includes(' ') ? [page.name] : [])] };
-            await tx.candidate.updateMany({ where: { id }, data: { name: NO_CANDIDATE, email: null, notes: without(page.notes, known) ?? '' } });
+            await tx.candidate.updateMany({ where: { id }, data: { name: NO_CANDIDATE, email: null, notes: withoutPerson(page, person) } });
         });
     }
 }
@@ -144,14 +141,32 @@ async function deleteOwnRooms(userId: string, until: number, notTold: Set<string
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** What we write in place of a name */
+const SOMEONE = 'the candidate';
 /** Takes a name or an address out of a text that others wrote. */
 export function without(text: string | null, { emails, names }: Person): string | null {
     const replace = (from: string, known: string[], before: string, after: string) =>
-        known.length ? from.replace(new RegExp(`(?<!${before})(?:${known.map(escaped).join('|')})(?!${after})`, 'giu'), 'the candidate') : from;
+        known.length ? from.replace(new RegExp(`(?<!${before})(?:${known.map(escaped).join('|')})(?!${after})`, 'giu'), SOMEONE) : from;
     if (!text) return text;
     // jo.ann@x.test and ann@x.test.au are the addresses of others, but a full stop can follow
     const withoutEmails = replace(text, emails, '[\\p{L}\\p{N}._%+-]', '[\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}]');
     return replace(withoutEmails, names, '[\\p{L}\\p{N}]', '[\\p{L}\\p{N}]');
+}
+
+/** The notes on the page of a candidate, without that person. "Asha" alone is this candidate too, and not any word. */
+export function withoutPerson(page: { name: string; email: string | null; notes: string }, person: Person): string {
+    // A page that was cleared before has no name to look for
+    const name = page.name === NO_CANDIDATE ? '' : page.name;
+    const notes = without(page.notes, {
+        emails: [...person.emails, ...(page.email ? [page.email] : [])], names: [...person.names, ...(name.includes(' ') ? [name] : [])]
+    }) ?? '';
+    // Our own words must stay, and one letter says nothing. Longer ones first, so that Ann does not cut Ann-Marie.
+    const words = [name, ...person.words ?? []].flatMap(part => part.split(/[^\p{L}\p{M}\p{N}'’-]+/u))
+        .filter(word => [...word].length > 1 && !SOMEONE.split(' ').includes(word.toLowerCase()))
+        .flatMap(word => [word, word[0]!.toUpperCase() + word.slice(1)])
+        .sort((a, b) => b.length - a.length);
+    // Not in every spelling: "will" is a word, and Will is a name
+    return words.length ? notes.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...new Set(words)].map(escaped).join('|')})(?![\\p{L}\\p{N}])`, 'gu'), SOMEONE) : notes;
 }
 
 /** The interview stays with its scores and the work. Whoever ran it no longer sees who it was. */

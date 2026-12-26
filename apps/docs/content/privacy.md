@@ -41,8 +41,8 @@ There is no button to delete one single interview at the moment. To ask for this
 | What | What happens |
 | --- | --- |
 | Your boards, practice, code, answers, own questions and chat messages | Deleted |
-| Your teams | You leave them. Rounds, scores and questions that you shared stay with the team, and an admin takes them over. A team where you are alone is deleted. |
-| Pages about you as a candidate of a team | The rounds, the notes and the decision stay. Your name and your email address are removed, in the notes too. |
+| Your teams | You leave them. Rounds, scores and questions that you shared stay with the team, and an admin takes them over. If the only other person is the candidate of a round, that round is deleted with your account. A team where you are alone is deleted. |
+| Pages about you as a candidate of a team | The rounds, the notes and the decision stay. Your name, its parts and your email address are removed, in the notes too. |
 | Interviews you made without a team | Deleted for everyone, with their recordings. Those still to come are cancelled first. Candidates who got an invitation by email from QuickDraw get an email. At the end you see the addresses of those who did not. |
 | Interviews where you were the candidate | The interviewer keeps the scores and the work. Your name, your email address and the recordings are removed. |
 | Interviews of others that you helped to run | Your scorecards stay without your name. Your private notes are deleted. |

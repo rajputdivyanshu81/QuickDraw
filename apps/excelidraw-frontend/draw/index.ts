@@ -1672,8 +1672,11 @@ export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[], maxSide 
     return true;
 }
 
-/** The whole board as an address that holds the picture itself, for a file. It waits for pasted pictures. null when the board is empty. */
-export async function boardPicture(shapes: Shape[]): Promise<string | null> {
+/**
+ * The whole board as an address that holds the picture itself, for a file. It waits for pasted pictures, and `missing`
+ * counts those that could not be read. No picture when there is nothing to see.
+ */
+export async function boardPicture(shapes: Shape[]): Promise<{ picture: string | null; missing: number }> {
     const images = new Map<string, HTMLImageElement>();
     const wanted = new Set(shapes.flatMap((s) => (s.type === "image" && s.data.startsWith("data:image/") ? [s.data] : [])));
     await Promise.all([...wanted].map(async (data) => {
@@ -1684,7 +1687,10 @@ export async function boardPicture(shapes: Shape[]): Promise<string | null> {
     const canvas = document.createElement("canvas");
     // A picture from another website would stop us from saving the canvas
     const ready = shapes.filter((s) => s.type !== "image" || images.has(s.data));
-    return drawPicture(canvas, ready, 8000, images) ? canvas.toDataURL("image/png") : null;
+    return {
+        picture: drawPicture(canvas, ready, 8000, images) ? canvas.toDataURL("image/png") : null,
+        missing: shapes.filter((s) => s.type === "image" && s.data.startsWith("data:image/") && !images.has(s.data)).length,
+    };
 }
 
 const DOT_GAP = 24;

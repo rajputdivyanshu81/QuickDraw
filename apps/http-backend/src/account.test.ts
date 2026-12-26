@@ -6,7 +6,7 @@ import { HttpError } from './http.js';
 /** What was done, in order. */
 const order = vi.hoisted(() => [] as string[]);
 const table = vi.hoisted(() => () => ({
-    count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), upsert: vi.fn()
+    count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), upsert: vi.fn()
 }));
 const db = vi.hoisted(() => {
     const names = ['user', 'room', 'roomMessage', 'roomMember', 'roomInvite', 'roomCall', 'callRecording', 'interview', 'interviewQuestion', 'interviewNote',
@@ -30,7 +30,7 @@ vi.mock('./rooms.js', pick('deleteRows'));
 vi.mock('./reminders.js', pick('stopReminders', 'syncReminders', 'syncRemindersLater'));
 vi.mock('./video.js', pick('forgetPerson', 'isVideoReady'));
 
-const { finishDeletions, without } = await import('./account.ts');
+const { finishDeletions, without, withoutPerson } = await import('./account.ts');
 let server: Server, base: string, who = 0, me: string;
 beforeAll(async () => {
     process.env.CLERK_SECRET_KEY = 'x';
@@ -117,6 +117,17 @@ describe('deleting', () => {
         const { data } = db.user.update.mock.calls[0]![0];
         expect(data).toMatchObject({ name: 'Deleted account', photo: null });
         expect(data.email).toMatch(/^pending-[\w-]{36}@deleted\.invalid$/);
+    });
+
+    it('clears the page a team has about them, and not one that is about somebody else by now', async () => {
+        db.candidate.findMany.mockResolvedValue([{ id: 5 }, { id: 6 }]);
+        db.candidate.findFirst.mockResolvedValueOnce({ name: 'Asha R.', email: 'work@x.test', notes: 'Asha was good. Write to work@x.test' }).mockResolvedValue(null);
+        await remove();
+        const [first] = db.candidate.findFirst.mock.calls[0]!;
+        expect(first.where).toEqual({ id: 5, ...db.candidate.findMany.mock.calls[0]![0].where });
+        expect(db.candidate.updateMany).toHaveBeenCalledExactlyOnceWith({
+            where: { id: 5 }, data: { name: 'Deleted candidate', email: null, notes: 'the candidate was good. Write to the candidate' }
+        });
     });
 
     it('takes name and address out of interviews where they were the candidate', async () => {
@@ -313,6 +324,17 @@ it.each([
     [null, null]
 ])('takes the person out of %j', (text, result) => {
     expect(without(text, { emails: ['asha@x.test'], names: ['Asha Rao'] })).toBe(result);
+});
+
+it('takes parts of the name out of the page about someone, and gives the same when it is done twice', () => {
+    const person = { emails: ['asha@x.test'], names: ['Asha Rao'], words: ['Asha', 'Rao'] };
+    const page = { name: 'asha will', email: null, notes: 'Asha Rao: ASHA RAO. Asha will do it, Will said. The candidate and the Raoul team like Rao.' };
+    const once = withoutPerson(page, person);
+    expect(once).toBe('the candidate: the candidate. the candidate do it, the candidate said. The candidate and the Raoul team like the candidate.');
+    expect(withoutPerson({ name: 'Deleted candidate', email: null, notes: once }, person)).toBe(once);
+    // One letter, and words that we write ourselves, are not names
+    expect(withoutPerson({ name: 'A Candidate', email: null, notes: 'A Candidate, the A team' }, { emails: [], names: [] })).toBe('the candidate, the A team');
+    expect(withoutPerson({ name: 'C++ (Dan)', email: null, notes: 'Knows C++ and Dan' }, { emails: [], names: [] })).toBe('Knows C++ and the candidate');
 });
 
 it('leaves a text alone when nothing is known about the person', () => {

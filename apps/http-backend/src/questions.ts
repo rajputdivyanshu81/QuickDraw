@@ -8,7 +8,8 @@ import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 
 const MAX_QUESTIONS = 200;
-const MAX_LISTED = 1000;
+/** Written into every list of its people, without leaving any out */
+const MAX_TEAM_QUESTIONS = 200;
 const NOT_FOUND = 'Question not found';
 
 const fields = {
@@ -62,7 +63,7 @@ export function createQuestionsRouter(): Router {
 
     router.get('/', handle(async req => {
         const rows = await prismaClient.interviewQuestion.findMany({
-            where: mayUse(userIdOf(req)), orderBy: { updatedAt: 'desc' }, take: MAX_LISTED, select: fields
+            where: mayUse(userIdOf(req)), orderBy: { updatedAt: 'desc' }, select: fields
         });
         return { questions: rows.map(view(userIdOf(req))) };
     }));
@@ -100,7 +101,9 @@ export function createQuestionsRouter(): Router {
                 // Whoever leaves the team at this moment waits, and then this question is handed over too
                 await lockTeam(tx, teamId);
                 if (!await teamRole(tx, userId, teamId)) throw new HttpError(404, 'Team not found');
-                if (await tx.interviewQuestion.count({ where: { teamId } }) >= MAX_LISTED / 2) throw new HttpError(409, 'This team has too many questions. Delete one first.');
+                if (await tx.interviewQuestion.count({ where: { teamId, id: { not: id } } }) >= MAX_TEAM_QUESTIONS) {
+                    throw new HttpError(409, `A team can have ${MAX_TEAM_QUESTIONS} questions. Delete one first.`);
+                }
             }
             const where = { id, ownerId: userId, OR: mayUse(userId).OR };
             const { count } = await tx.interviewQuestion.updateMany({ where, data: { teamId } });

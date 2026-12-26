@@ -4,6 +4,9 @@ import { createClerkClient } from '@clerk/backend';
 const FRESH_MS = 10 * 60_000;
 const TIMEOUT_MS = 4_000;
 const MAX_USERS = 10_000;
+/** Clerk takes 100 addresses and gives 500 people at most. Fewer addresses keep the request short. */
+const EMAILS_AT_ONCE = 50;
+const MAX_FOUND = 500;
 const known = new Map<string, { at: number; emails: string[] }>();
 
 let client: ReturnType<typeof createClerkClient> | undefined;
@@ -43,10 +46,23 @@ export async function verifiedEmails(userId: string): Promise<string[] | null> {
     return emails;
 }
 
-/** Who has confirmed this address. null when Clerk did not answer. */
-export async function usersWithEmail(email: string): Promise<string[] | null> {
-    const found = await ask(() => clerk().users.getUserList({ emailAddress: [email], limit: 10 }));
-    return found && found.data
-        .filter(({ emailAddresses }) => emailAddresses.some((a) => a.emailAddress.toLowerCase() === email && a.verification?.status === 'verified'))
-        .map(({ id }) => id);
+/**
+ * Who has confirmed each of these addresses, given in small letters. An address of nobody has an empty list. null
+ * when Clerk did not answer, or not with everyone.
+ */
+export async function usersWithEmails(emails: string[]): Promise<Map<string, string[]> | null> {
+    const users = new Map<string, string[]>(emails.map(email => [email, []]));
+    for (let i = 0; i < emails.length; i += EMAILS_AT_ONCE) {
+        const found = await ask(() => clerk().users.getUserList({ emailAddress: emails.slice(i, i + EMAILS_AT_ONCE), limit: MAX_FOUND }));
+        if (!found || found.data.length >= MAX_FOUND) return null;
+        for (const { id, emailAddresses } of found.data) {
+            for (const { emailAddress, verification } of emailAddresses) {
+                if (verification?.status === 'verified') users.get(emailAddress.toLowerCase())?.push(id);
+            }
+        }
+    }
+    return users;
 }
+
+/** Who has confirmed this address. null when Clerk did not answer. */
+export const usersWithEmail = async (email: string): Promise<string[] | null> => (await usersWithEmails([email]))?.get(email) ?? null;

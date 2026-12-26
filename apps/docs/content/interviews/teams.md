@@ -65,4 +65,5 @@ Press **Leave** beside your own name, or an admin presses **Remove**.
 - They lose the pages, the questions and the rooms of the team. A room that is open closes within about a minute after something happens there.
 - The rounds, the scores they gave and the questions they shared stay. An admin becomes the owner, and gets the reminders of planned rounds.
 - A team always has an admin. The last one has to make someone else an admin first.
-- If you are alone in a team and leave, the team and its candidates are deleted. Your interviews and questions stay yours.
+- The rounds never go to the candidate of that round. If nobody else is left who could take them, you cannot leave before you add another person.
+- If you are alone in a team and leave, the team and its candidates are deleted. QuickDraw asks you first. Your interviews and questions stay yours.

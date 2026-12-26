@@ -102,9 +102,13 @@ async function askName(id: string, lookUpName: LookUpName | undefined): Promise<
 /**
  * First in a transaction that saves something of this person. A deletion at the same moment waits until it is
  * saved, and then finds it. When the deletion was first, this throws AccountDeletedError.
+ *
+ * `oneAtATime` also makes two requests of the same person wait for each other. For a limit on how many they can have.
  */
-export async function holdAccount(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, id: string): Promise<void> {
-    const rows = await tx.$queryRaw<{ password: string }[]>`SELECT "password" FROM "User" WHERE "id" = ${id} FOR SHARE`;
+export async function holdAccount(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, id: string, oneAtATime = false): Promise<void> {
+    const rows = oneAtATime
+        ? await tx.$queryRaw<{ password: string }[]>`SELECT "password" FROM "User" WHERE "id" = ${id} FOR NO KEY UPDATE`
+        : await tx.$queryRaw<{ password: string }[]>`SELECT "password" FROM "User" WHERE "id" = ${id} FOR SHARE`;
     if (rows?.[0]?.password === DELETED_ACCOUNT) throw new AccountDeletedError();
 }
 

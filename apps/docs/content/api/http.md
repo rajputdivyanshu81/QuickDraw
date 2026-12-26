@@ -153,7 +153,7 @@ The names of the seven scores are `requirements`, `classDesign`, `relationships`
 | `POST /questions` | Saves a new one. Status 201 |
 | `PUT /questions/:id` | Changes one |
 | `DELETE /questions/:id` | Deletes one |
-| `PUT /questions/:id/team` | Body: `teamId`. Shares your question with a team, or takes it back with `null` |
+| `PUT /questions/:id/team` | Body: `teamId`. Shares your question with a team, which can have 200, or takes it back with `null` |
 
 You reach your own questions and those of your teams. Only the writer and the admins change a question of a team. Every field is optional, so that drafts can be saved. The answer has a list `missing` that says what a question still needs.
 
@@ -170,7 +170,7 @@ You reach your own questions and those of your teams. Only the writer and the ad
 | `DELETE /teams/:teamId/invites/:inviteId` | Admin | Stops a link that was not used |
 | `POST /teams/invites/accept` | Everyone | Body: `token`. Returns `teamId`, and `joined`, which is `false` if you were in the team before |
 | `PUT /teams/:teamId/members/:userId` | Admin | Body: `role` |
-| `DELETE /teams/:teamId/members/:userId` | Admin, or you for yourself | Takes someone out. `teamDeleted` is `true` if nobody is left. |
+| `DELETE /teams/:teamId/members/:userId` | Admin, or you for yourself | Takes someone out. If nobody else is in the team, this answers 409 unless you add `?deleteTeam=true`. `teamDeleted` then is `true`. |
 
 ### Candidates
 

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AiReviewSchema } from '@repo/common/interview';
 
 const db = vi.hoisted(() => {
-    const names = ['user', 'room', 'interview', 'interviewReview', 'interviewNote', 'roomInvite', 'roomMember', 'interviewQuestion', 'codeDocument'];
+    const names = ['user', 'room', 'interview', 'interviewReview', 'interviewNote', 'roomInvite', 'roomMember', 'interviewQuestion', 'codeDocument', 'candidate', 'teamMember'];
     const methods = ['findUnique', 'findFirst', 'findMany', 'create', 'update', 'updateMany', 'upsert', 'deleteMany', 'count'];
     const models: any = Object.fromEntries(
         names.map(n => [n, Object.fromEntries(methods.map(m => [m, vi.fn()]))])
@@ -786,6 +786,22 @@ describe('removing a person', () => {
         expect((await call('owner', 'DELETE', '/2/members/int')).status).toBe(200);
         expect((await call('int', 'GET', '/2')).status).toBe(403);
     });
+
+    it('someone who took over a round and interviews in it stays its interviewer', async () => {
+        // They would see the scores of the others before giving their own
+        rooms.find(r => r.id === COMPANY)!.adminId = 'int';
+        expect((await call('int', 'DELETE', '/2/members/int')).status).toBe(404);
+        expect(members.some(m => m.userId === 'int')).toBe(true);
+        expect((await call('int', 'DELETE', '/2/members/cand')).status).toBe(200);
+    });
+});
+
+it.each([['in the team', 'MEMBER', 200], ['from outside', null, 403]])('an interviewer %s changes the address of its candidate', async (_, role, status) => {
+    Object.assign(interviews.find(i => i.roomId === COMPANY)!, { teamId: 7, candidateId: 5 });
+    db.teamMember.findUnique.mockResolvedValue(role && { role });
+    const plan = { title: 'Round', startsAt: null, candidateNotes: null, roundMinutes: 60 };
+    expect((await call('int', 'PUT', '/2/schedule', { ...plan, candidateEmail: 'new@x.test' })).status).toBe(status);
+    expect(db.candidate.updateMany.mock.calls).toEqual(role ? [[{ where: { id: 5, teamId: 7 }, data: { email: 'new@x.test' } }]] : []);
 });
 
 describe('invites', () => {

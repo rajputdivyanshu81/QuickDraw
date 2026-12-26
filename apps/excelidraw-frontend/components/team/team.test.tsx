@@ -6,7 +6,7 @@ import type { CandidatePage, CandidateRound } from "@repo/common/team";
 import { InterviewApiError } from "@/lib/interviews-api";
 
 const mocks = vi.hoisted(() => ({
-    api: { teams: vi.fn(), team: vi.fn(), candidate: vi.fn(), candidates: vi.fn(), saveCandidate: vi.fn(), decide: vi.fn(), acceptTeamInvite: vi.fn(), inviteToTeam: vi.fn(), emailTeamInvite: vi.fn(), leaveTeam: vi.fn(), create: vi.fn(), questions: vi.fn(), upcoming: vi.fn() },
+    api: { teams: vi.fn(), team: vi.fn(), candidate: vi.fn(), candidates: vi.fn(), saveCandidate: vi.fn(), decide: vi.fn(), acceptTeamInvite: vi.fn(), createTeam: vi.fn(), inviteToTeam: vi.fn(), emailTeamInvite: vi.fn(), leaveTeam: vi.fn(), create: vi.fn(), questions: vi.fn(), upcoming: vi.fn() },
     router: { replace: vi.fn(), push: vi.fn() }, query: { now: "" },
 }));
 vi.mock("next/link", () => ({ default: ({ children, href, ...rest }: { children: React.ReactNode; href: string }) => <a href={href} {...rest}>{children}</a> }));
@@ -150,8 +150,37 @@ it("asks before leaving, and shows a member no tools of an admin", async () => {
     expect(box.querySelector(".iv-confirm")!.textContent).toContain("stay with the team");
     mocks.api.leaveTeam.mockRejectedValue(new InterviewApiError(409, "A team needs an admin."));
     await press("Yes, leave");
-    expect(mocks.api.leaveTeam).toHaveBeenCalledWith(1, "bob");
+    expect(mocks.api.leaveTeam).toHaveBeenCalledWith(1, "bob", false);
     expect(box.querySelector('[role="alert"]')!.textContent).toContain("A team needs an admin.");
+});
+
+it("deletes a team only after saying that, also when the others left meanwhile", async () => {
+    mocks.query.now = "";
+    await show(<TeamView />);
+    await press("Leave");
+    // The page learns that bob is alone now, while he reads something else
+    mocks.api.team.mockResolvedValue({ team: { ...team, role: "ADMIN" }, members: [{ ...people[1], role: "ADMIN" }], invites: [], canEmail: false });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    mocks.api.leaveTeam.mockRejectedValueOnce(new InterviewApiError(409, "Nobody else is in this team any more"));
+    await press("Yes, leave");
+    expect(mocks.api.leaveTeam.mock.calls).toEqual([[1, "bob", false]]);
+    await press("Leave");
+    expect(box.querySelector(".iv-confirm")!.textContent).toContain("the team and its candidates are deleted");
+    mocks.api.leaveTeam.mockResolvedValue({ teamDeleted: true });
+    await press("Yes, delete the team");
+    expect(mocks.api.leaveTeam).toHaveBeenLastCalledWith(1, "bob", true);
+});
+
+it("does not stay busy, or make a team twice, when the list does not load again", async () => {
+    mocks.query.now = "";
+    mocks.api.teams.mockResolvedValueOnce({ teams: [] }).mockRejectedValue(new InterviewApiError(500, "No"));
+    mocks.api.createTeam.mockResolvedValue({ team });
+    await show(<TeamView />);
+    await set(field("Name of the team"), "Acme");
+    await press("Make the team");
+    expect(button("Make the team")!.disabled).toBe(false);
+    expect(field("Name of the team").value).toBe("");
+    expect(mocks.api.createTeam).toHaveBeenCalledOnce();
 });
 
 it.each([[true, "/interviews/team?team=1"], [false, null]])("joins with a link (new: %s)", async (joined, to) => {
@@ -162,6 +191,26 @@ it.each([[true, "/interviews/team?team=1"], [false, null]])("joins with a link (
     expect(mocks.api.acceptTeamInvite).toHaveBeenCalledWith("t".repeat(43));
     if (to) expect(mocks.router.replace).toHaveBeenCalledWith(to);
     else expect(box.textContent).toContain("Opening the link did not use it up");
+});
+
+it.each([
+    ["joined", { teamId: 1, joined: true }], ["was refused", new InterviewApiError(410, "Not valid")]
+])("a link that %s after another one was opened changes nothing for the new one", async (_, answer) => {
+    const [first, second] = ["a".repeat(43), "b".repeat(43)];
+    window.history.replaceState(null, "", `/invite/team#${first}`);
+    let finish!: () => void;
+    mocks.api.acceptTeamInvite.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = () => (answer instanceof Error ? reject(answer) : resolve(answer)); }));
+    await show(<AcceptTeamInvite />);
+    await press("Join the team");
+    window.history.replaceState(null, "", `/invite/team#${second}`);
+    await act(async () => { window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    await act(async () => finish());
+    expect(mocks.router.replace).not.toHaveBeenCalled();
+    expect(JSON.stringify({ ...sessionStorage })).toContain(second);
+    mocks.api.acceptTeamInvite.mockResolvedValue({ teamId: 2, joined: true });
+    await press("Join the team");
+    expect(mocks.api.acceptTeamInvite).toHaveBeenLastCalledWith(second);
+    expect(mocks.router.replace).toHaveBeenCalledWith("/interviews/team?team=2");
 });
 
 it("emails an invitation, and still makes links to copy", async () => {

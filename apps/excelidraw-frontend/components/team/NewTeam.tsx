@@ -17,11 +17,14 @@ export function NewTeam({ onMade, onClose }: { onMade: (team: Team) => unknown; 
         setBusy(true);
         setError(null);
         try {
-            await onMade((await api.createTeam(name)).team);
+            const { team } = await api.createTeam(name);
+            // The form can stay on the page, when the list of teams does not load. It must not make the same team again.
+            setName("");
+            await onMade(team);
         } catch (e) {
             setError(e);
-            setBusy(false);
         }
+        setBusy(false);
     };
 
     return (

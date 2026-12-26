@@ -24,7 +24,12 @@ async function ask<T>(work: Promise<T>, message: string): Promise<T | null> {
     }
 }
 
-export interface Person { emails: string[]; names: string[] }
+export interface Person {
+    emails: string[];
+    names: string[];
+    /** Parts of the name. Only for a text that is about this person, because one word alone could be any word. */
+    words?: string[];
+}
 
 /** The confirmed addresses in small letters, and the full name. Asked for every time, because the login is about to go. */
 export async function personOf(userId: string): Promise<Person> {
@@ -33,8 +38,8 @@ export async function personOf(userId: string): Promise<Person> {
         emails: (user?.emailAddresses ?? [])
             .filter(({ verification }) => verification?.status === 'verified')
             .map(({ emailAddress }) => emailAddress.toLowerCase()),
-        // One word alone could be any word in a title
-        names: user?.firstName && user.lastName ? [`${user.firstName} ${user.lastName}`] : []
+        names: user?.firstName && user.lastName ? [`${user.firstName} ${user.lastName}`] : [],
+        words: [user?.firstName, user?.lastName].filter(word => !!word) as string[]
     };
 }
 

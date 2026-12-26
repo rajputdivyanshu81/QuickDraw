@@ -7,12 +7,13 @@ import { AcceptInviteSchema, SendInvitationSchema } from '@repo/common/interview
 import { teamInvitation } from '@repo/common/invitation';
 import { TEAM_INVITE_HOURS, TeamNameSchema, TeamRoleSchema, type Team, type TeamPage, type TeamRole } from '@repo/common/team';
 import { prismaClient } from '@repo/db/client';
-import { LastAdminError, changeTeamRole, leaveTeam, lockTeam, teamRole } from '@repo/db/team-access';
+import { TeamError, changeTeamRole, lockTeam, lockTeamAsAdmin, teamRole } from '@repo/db/team-access';
 import { NO_NAME, holdAccount } from '@repo/db/user-sync';
 import { removeFromCall } from './calls.js';
 import { createCandidatesRouter } from './candidates.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
+import { takeOutOfTeam } from './leave-team.js';
 import { middleware } from './middleware.js';
 import { syncRemindersLater } from './reminders.js';
 import { usersWithEmail } from './verified-emails.js';
@@ -23,6 +24,18 @@ const MAX_OPEN_INVITES = 50;
 /** Between two emails of one team to the same address, against double clicks */
 const INVITE_AGAIN_MS = 10 * 60_000;
 const NOT_FOUND = 'Team not found';
+const ONLY_ADMIN = 'Only an admin of the team can do this';
+const REFUSED: Record<TeamError['reason'], [status: number, message: string]> = {
+    'not-admin': [403, ONLY_ADMIN],
+    'last-admin': [409, 'A team needs an admin. Make someone else an admin first.'],
+    'alone': [409, 'Nobody else is in this team any more, so leaving would delete it. Press Leave again if you want that.'],
+    'not-alone': [409, 'Someone joined the team meanwhile, so it was not deleted.'],
+    'no-heir': [409, 'Somebody has to take over the rounds of this person. Add another person to the team first.']
+};
+const refused = (e: unknown): never => {
+    if (e instanceof TeamError) throw new HttpError(...REFUSED[e.reason]);
+    throw e;
+};
 const EmailInviteSchema = z.object({
     ...TeamRoleSchema.shape, ...SendInvitationSchema.shape, email: z.string().trim().toLowerCase().email().max(254)
 });
@@ -36,7 +49,7 @@ export async function enterTeam(req: Request, needsAdmin = false): Promise<InTea
     const teamId = rowId(req.params.teamId as string, NOT_FOUND);
     const role = await teamRole(prismaClient, userId, teamId);
     if (!role) throw new HttpError(404, NOT_FOUND);
-    if (needsAdmin && role !== 'ADMIN') throw new HttpError(403, 'Only an admin of the team can do this');
+    if (needsAdmin && role !== 'ADMIN') throw new HttpError(403, ONLY_ADMIN);
     return { userId, teamId, role };
 }
 
@@ -64,6 +77,18 @@ async function loadTeam({ teamId, role }: InTeam): Promise<TeamPage> {
     };
 }
 
+/** After `holdAccount(…, true)`, so that two requests at once do not both find room for one more. */
+async function checkTeamCount(tx: Pick<typeof prismaClient, 'teamMember'>, userId: string) {
+    if (await tx.teamMember.count({ where: { userId } }) >= MAX_TEAMS) throw new HttpError(409, `You can be in ${MAX_TEAMS} teams. Leave one first.`);
+}
+
+/** Nobody can use these any more, so there is no reason to remember whom they were for. */
+const old = () => ({ usedAt: null, expiresAt: { lte: new Date() } });
+/** The daily job calls this, for teams that invite nobody else. */
+export async function forgetOldTeamInvites(): Promise<void> {
+    await prismaClient.teamInvite.deleteMany({ where: old() });
+}
+
 async function acceptInvite(userId: string, token: string): Promise<{ teamId: number; joined: boolean }> {
     // Unknown, taken back, expired and used links all look the same from outside
     const invalid = new HttpError(410, 'This invite link is not valid. It may have expired or been used.');
@@ -71,10 +96,11 @@ async function acceptInvite(userId: string, token: string): Promise<{ teamId: nu
     if (!invite) throw invalid;
     const { id, teamId, role } = invite;
     return prismaClient.$transaction(async tx => {
-        await holdAccount(tx, userId);
+        await holdAccount(tx, userId, true);
         await lockTeam(tx, teamId);
         // Whoever is inside keeps their role, and the link stays good for someone else
         if (await teamRole(tx, userId, teamId)) return { teamId, joined: false };
+        await checkTeamCount(tx, userId);
         if (await tx.teamMember.count({ where: { teamId } }) >= MAX_MEMBERS) throw new HttpError(409, `A team can have ${MAX_MEMBERS} people`);
         const { count } = await tx.teamInvite.updateMany({ where: { id, usedAt: null, expiresAt: { gt: new Date() } }, data: { usedAt: new Date(), email: null } });
         if (count !== 1) throw invalid;
@@ -89,10 +115,8 @@ async function createInvite({ teamId, userId }: InTeam, role: TeamRole, to: { em
     const token = randomBytes(32).toString('base64url');
     const invite = await prismaClient.$transaction(async tx => {
         // Whoever is taken out of the team at this moment must not keep a new link
-        await lockTeam(tx, teamId);
-        if (await teamRole(tx, userId, teamId) !== 'ADMIN') throw new HttpError(403, 'Only an admin of the team can do this');
-        // Nobody can use these any more, so there is no reason to remember whom they were for
-        await tx.teamInvite.deleteMany({ where: { teamId, usedAt: null, expiresAt: { lte: new Date() } } });
+        await lockTeamAsAdmin(tx, teamId, userId);
+        await tx.teamInvite.deleteMany({ where: { teamId, ...old() } });
         if (to) {
             if (to.userIds.length && await tx.teamMember.count({ where: { teamId, userId: { in: to.userIds } } })) {
                 throw new HttpError(409, 'Someone with this email address is in the team already');
@@ -101,14 +125,16 @@ async function createInvite({ teamId, userId }: InTeam, role: TeamRole, to: { em
                 throw new HttpError(409, 'This address got an invitation a few minutes ago. Wait 10 minutes before you send it again.');
             }
         }
-        if (await tx.teamInvite.count({ where: { teamId, usedAt: null, expiresAt: { gt: new Date() } } }) >= MAX_OPEN_INVITES) {
+        // One to the same address takes the place of the old one. In SQL, "not this address" would leave out links without one.
+        const others = email ? { OR: [{ email: null }, { email: { not: email } }] } : {};
+        if (await tx.teamInvite.count({ where: { teamId, usedAt: null, expiresAt: { gt: new Date() }, ...others } }) >= MAX_OPEN_INVITES) {
             throw new HttpError(409, `There are ${MAX_OPEN_INVITES} invitations that nobody used yet. Take some back first.`);
         }
         return tx.teamInvite.create({
             data: { teamId, role, email, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + TEAM_INVITE_HOURS * 3_600_000), createdById: userId },
             select: { id: true, role: true, expiresAt: true }
         });
-    });
+    }).catch(refused);
     return { ...invite, token };
 }
 
@@ -164,10 +190,6 @@ export function createTeamsRouter(): Router {
         standardHeaders: 'draft-7',
         legacyHeaders: false
     });
-    const lastAdmin = (e: unknown): never => {
-        if (e instanceof LastAdminError) throw new HttpError(409, 'A team needs an admin. Make someone else an admin first.');
-        throw e;
-    };
 
     router.get('/', handle(async (req): Promise<{ teams: Team[] }> => {
         const rows = await prismaClient.teamMember.findMany({
@@ -180,8 +202,8 @@ export function createTeamsRouter(): Router {
         const userId = userIdOf(req);
         const { name } = parse(TeamNameSchema, req.body);
         const team = await prismaClient.$transaction(async tx => {
-            await holdAccount(tx, userId);
-            if (await tx.teamMember.count({ where: { userId } }) >= MAX_TEAMS) throw new HttpError(409, `You can be in ${MAX_TEAMS} teams`);
+            await holdAccount(tx, userId, true);
+            await checkTeamCount(tx, userId);
             return tx.team.create({ data: { name, members: { create: { userId, role: 'ADMIN' } } }, select: teamFields });
         });
         res.status(201);
@@ -195,7 +217,11 @@ export function createTeamsRouter(): Router {
 
     router.patch('/:teamId', handle(async req => {
         const inside = await enterTeam(req, true);
-        await prismaClient.team.updateMany({ where: { id: inside.teamId }, data: parse(TeamNameSchema, req.body) });
+        const data = parse(TeamNameSchema, req.body);
+        await prismaClient.$transaction(async tx => {
+            await lockTeamAsAdmin(tx, inside.teamId, inside.userId);
+            await tx.team.updateMany({ where: { id: inside.teamId }, data });
+        }).catch(refused);
         return loadTeam(inside);
     }));
 
@@ -213,8 +239,11 @@ export function createTeamsRouter(): Router {
     }));
 
     router.delete('/:teamId/invites/:inviteId', handle(async req => {
-        const { teamId } = await enterTeam(req, true);
-        const { count } = await prismaClient.teamInvite.deleteMany({ where: { id: req.params.inviteId as string, teamId, usedAt: null } });
+        const { teamId, userId } = await enterTeam(req, true);
+        const { count } = await prismaClient.$transaction(async tx => {
+            await lockTeamAsAdmin(tx, teamId, userId);
+            return tx.teamInvite.deleteMany({ where: { id: req.params.inviteId as string, teamId, usedAt: null } });
+        }).catch(refused);
         if (count === 0) throw new HttpError(404, 'No unused invite with this id');
         return { success: true };
     }));
@@ -222,16 +251,16 @@ export function createTeamsRouter(): Router {
     router.put('/:teamId/members/:userId', handle(async req => {
         const inside = await enterTeam(req, true);
         const { role } = parse(TeamRoleSchema, req.body);
-        const found = await prismaClient.$transaction(tx => changeTeamRole(tx, inside.teamId, req.params.userId as string, role)).catch(lastAdmin);
+        const found = await prismaClient.$transaction(tx => changeTeamRole(tx, inside.teamId, req.params.userId as string, role, inside.userId)).catch(refused);
         if (!found) throw new HttpError(404, 'This person is not in the team any more');
         return loadTeam({ ...inside, role: (await teamRole(prismaClient, inside.userId, inside.teamId)) ?? 'MEMBER' });
     }));
 
-    /** Everyone may leave. Only an admin may take out somebody else. */
+    /** Everyone may leave. Only an admin may take out somebody else. `deleteTeam=true` when they are alone and know what that means. */
     router.delete('/:teamId/members/:userId', handle(async req => {
         const who = req.params.userId as string;
-        const { teamId } = await enterTeam(req, who !== userIdOf(req));
-        const left = await prismaClient.$transaction(tx => leaveTeam(tx, teamId, who), { timeout: 20_000, maxWait: 10_000 }).catch(lastAdmin);
+        const { teamId, userId } = await enterTeam(req, who !== userIdOf(req));
+        const left = await takeOutOfTeam(teamId, who, { by: userId, deleteTeam: req.query.deleteTeam === 'true' }).catch(refused);
         if (!left) throw new HttpError(404, 'This person is not in the team any more');
         // Open boards close by themselves: after something happens there, the drawing server looks within a minute who may stay
         for (const roomId of left.roomIds) void removeFromCall(roomId, who);

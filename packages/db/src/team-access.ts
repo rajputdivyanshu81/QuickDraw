@@ -3,9 +3,20 @@ import type { Prisma, TeamRole } from '@prisma/client';
 /** A transaction, because leaving a team changes many tables that must agree. */
 type Db = Prisma.TransactionClient;
 
-export class LastAdminError extends Error {
-    constructor() {
-        super('A team needs an admin');
+/**
+ * Why somebody could not be changed or taken out. `alone` and `not-alone`: leaving would, or would not, delete the
+ * team, and the person was told something else. `no-heir`: nobody can take over their rounds.
+ */
+export class TeamError extends Error {
+    constructor(readonly reason: 'last-admin' | 'not-admin' | 'alone' | 'not-alone' | 'no-heir') {
+        super(`Team: ${reason}`);
+    }
+}
+
+/** Ask the login service whose addresses these are, and call `leaveTeam` again. */
+export class UnknownAddressError extends Error {
+    constructor(readonly emails: string[]) {
+        super('Whose addresses are these?');
     }
 }
 
@@ -20,12 +31,18 @@ export async function lockTeam(db: Pick<Db, '$queryRaw'>, teamId: number): Promi
     await db.$queryRaw`SELECT "id" FROM "Team" WHERE "id" = ${teamId} FOR UPDATE`;
 }
 
-/** An admin becomes a member, or the other way round. false when that person is not in the team. */
-export async function changeTeamRole(db: Db, teamId: number, userId: string, role: TeamRole): Promise<boolean> {
+/** For what only an admin may do. They can stop being one between their request and the lock. */
+export async function lockTeamAsAdmin(db: Pick<Db, '$queryRaw' | 'teamMember'>, teamId: number, adminId: string): Promise<void> {
     await lockTeam(db, teamId);
+    if (await teamRole(db, adminId, teamId) !== 'ADMIN') throw new TeamError('not-admin');
+}
+
+/** An admin becomes a member, or the other way round. false when that person is not in the team. */
+export async function changeTeamRole(db: Db, teamId: number, userId: string, role: TeamRole, by: string): Promise<boolean> {
+    await lockTeamAsAdmin(db, teamId, by);
     const now = await teamRole(db, userId, teamId);
     if (!now) return false;
-    if (now === 'ADMIN' && role === 'MEMBER' && await db.teamMember.count({ where: { teamId, role: 'ADMIN' } }) === 1) throw new LastAdminError();
+    if (now === 'ADMIN' && role === 'MEMBER' && await db.teamMember.count({ where: { teamId, role: 'ADMIN' } }) === 1) throw new TeamError('last-admin');
     await db.teamMember.update({ where: { teamId_userId: { teamId, userId } }, data: { role } });
     return true;
 }
@@ -39,25 +56,39 @@ export interface Left {
     reminderIds: number[];
 }
 
+export interface Leaving {
+    /** Who asks for it: the person, or an admin */
+    by: string;
+    /** They know that they are alone, and that the team goes with them. */
+    deleteTeam?: boolean;
+    /**
+     * Nothing can stop this one. The member who is in the team longest becomes admin when nobody else is one, and
+     * rounds that nobody can take over leave the team with them.
+     */
+    accountDeleted?: boolean;
+    /** Who has confirmed the address of a candidate. An address that is missing here gives an UnknownAddressError. */
+    usersByEmail: ReadonlyMap<string, readonly string[]>;
+}
+
 /**
  * Takes someone out of a team. The rounds, scores and questions stay with the team, so whatever was theirs goes to
  * an admin first. null when they are not in the team.
- *
- * `mustLeave` is for a deleted account: the member who is in the team longest becomes admin when nobody else is one.
  */
-export async function leaveTeam(db: Db, teamId: number, userId: string, mustLeave = false): Promise<Left | null> {
+export async function leaveTeam(db: Db, teamId: number, userId: string, { by, deleteTeam, accountDeleted, usersByEmail }: Leaving): Promise<Left | null> {
     await lockTeam(db, teamId);
     const members = await db.teamMember.findMany({
         where: { teamId }, orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }], select: { userId: true, role: true }
     });
+    if (by !== userId && !members.some(m => m.userId === by && m.role === 'ADMIN')) throw new TeamError('not-admin');
     if (!members.some(m => m.userId === userId)) return null;
     const others = members.filter(m => m.userId !== userId);
+    if (!accountDeleted && !!deleteTeam !== !others.length) throw new TeamError(others.length ? 'not-alone' : 'alone');
     if (!others.length) {
         await db.team.delete({ where: { id: teamId }, select: { id: true } });
         return { teamDeleted: true, roomIds: [], reminderIds: [] };
     }
     if (!others.some(m => m.role === 'ADMIN')) {
-        if (!mustLeave) throw new LastAdminError();
+        if (!accountDeleted) throw new TeamError('last-admin');
         others[0]!.role = 'ADMIN';
         await db.teamMember.update({ where: { teamId_userId: { teamId, userId: others[0]!.userId } }, data: { role: 'ADMIN' } });
     }
@@ -65,14 +96,38 @@ export async function leaveTeam(db: Db, teamId: number, userId: string, mustLeav
 
     const rooms = await db.room.findMany({
         where: { interview: { teamId }, OR: [{ adminId: userId }, { members: { some: { userId, role: { in: ['OWNER', 'INTERVIEWER'] } } } }] },
-        select: { id: true, adminId: true, members: { select: { userId: true, role: true } }, interview: { select: { id: true, reminderBatch: true } } }
+        select: {
+            id: true, adminId: true, members: { select: { userId: true, role: true } },
+            interview: {
+                select: {
+                    id: true, reminderBatch: true, candidateEmail: true,
+                    candidate: {
+                        select: {
+                            email: true,
+                            interviews: { select: { room: { select: { members: { where: { role: 'CANDIDATE' }, select: { userId: true } } } } } }
+                        }
+                    }
+                }
+            }
+        }
     });
+    const addressesOf = ({ interview }: typeof rooms[number]) =>
+        [interview?.candidateEmail, interview?.candidate?.email].filter(email => !!email).map(email => email!.toLowerCase());
+    const unknown = rooms.filter(r => r.adminId === userId).flatMap(addressesOf).filter(email => !usersByEmail.has(email));
+    if (unknown.length) throw new UnknownAddressError([...new Set(unknown)]);
     const roomIds: number[] = [], reminderIds: number[] = [];
     for (const room of rooms) {
         if (room.adminId === userId) {
-            // Never to the candidate of this round, who would then read what was written about them
-            const heir = heirs.find(id => !room.members.some(m => m.userId === id && m.role === 'CANDIDATE'));
+            // Never to the candidate, who would then read what was written about them. They may only be booked by email, or
+            // have been in another round.
+            const candidates = new Set([
+                ...room.members.filter(m => m.role === 'CANDIDATE').map(m => m.userId),
+                ...(room.interview?.candidate?.interviews ?? []).flatMap(i => i.room.members.map(m => m.userId)),
+                ...addressesOf(room).flatMap(email => usersByEmail.get(email)!)
+            ]);
+            const heir = heirs.find(id => !candidates.has(id));
             if (!heir) {
+                if (!accountDeleted) throw new TeamError('no-heir');
                 await db.interview.update({ where: { roomId: room.id }, data: { teamId: null, candidateId: null }, select: { id: true } });
                 continue;
             }

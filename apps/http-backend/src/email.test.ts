@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 const db = vi.hoisted(() => {
     const model = () => Object.fromEntries(['findUnique', 'findFirst', 'findMany', 'create', 'update', 'updateMany', 'deleteMany', 'upsert'].map(m => [m, vi.fn()])) as Record<string, any>;
-    return { user: model(), room: model(), interview: model(), roomInvite: model(), roomMember: model(), emailUse: model(), $transaction: vi.fn() };
+    return { user: model(), room: model(), interview: model(), roomInvite: model(), roomMember: model(), emailUse: model(), teamInvite: model(), $transaction: vi.fn() };
 });
 const getUser = vi.hoisted(() => vi.fn());
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
@@ -336,6 +336,11 @@ describe('reminders', () => {
         expect(wrong.map(r => r.status)).toContain(429);
         expect((await run()).status).toBe(200);
     });
+
+    it('also deletes team invitations that ran out, with the address in them', async () => {
+        await run();
+        expect(db.teamInvite!.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { usedAt: null, expiresAt: { lte: expect.any(Date) } } });
+    });
 });
 
 describe('a change of plan', () => {
@@ -481,7 +486,8 @@ describe('when the owner deletes their account', () => {
 
     it('cancels a planned interview, tells an emailed candidate and takes back the reminders', async () => {
         await call('owner', 'POST', '/interviews/2/invitation', { timeZone: 'UTC' });
-        await soon(() => expect(waitingAtBrevo().length).toBeGreaterThan(0));
+        // All of them, because the rest would arrive after the cancellation and be taken back a moment later
+        await soon(() => expect(waitingAtBrevo()).toHaveLength(4));
         expect(await cancelIt()).toEqual([]);
         expect(now().at(-1)).toMatchObject({ to: 'c@test.dev', subject: 'Cancelled: Backend round' });
         expect([waitingAtBrevo(), row.reminderBatch, row.oldReminders]).toEqual([[], null, []]);

@@ -7,8 +7,8 @@ import { formatDate, problemTitle } from "./interview-labels";
 import { RUBRIC, levelName } from "./rubric";
 import { sanitizeNotes } from "./sanitize-notes";
 
-/** Draws shapes as a picture. null when there is nothing to see. */
-export type Paint = (shapes: Shape[]) => Promise<string | null>;
+/** Draws shapes as a picture, or none when there is nothing to see. `missing` counts pasted pictures that could not be read. */
+export type Paint = (shapes: Shape[]) => Promise<{ picture: string | null; missing: number }>;
 
 type Json = Record<string, any>;
 interface OpenRoom { view: Json; shapes: unknown[] }
@@ -26,6 +26,15 @@ const facts = (all: [string, unknown][]) => {
 };
 const entry = (title: unknown, about: unknown, html: string, id = "") =>
     `<article${id && ` id="${id}"`}><h3>${esc(title)}</h3>${about ? `<p class="about">${esc(about)}</p>` : ""}${html}</article>\n`;
+
+const pushTo = <T,>(map: Map<number, T[]>, key: number, item: T) => {
+    const known = map.get(key);
+    if (known) known.push(item);
+    else map.set(key, [item]);
+};
+/** A pasted picture is a very long text that nobody can read. */
+const withoutLong = (_: string, value: unknown) =>
+    typeof value === "string" && value.startsWith("data:") && value.length > 200 ? `${value.slice(0, 60)}… (${value.length} letters)` : value;
 
 const dsaTitle = (id: string) => DSA_PROBLEMS.find((p) => p.id === id)?.title ?? id;
 const language = (name: string) => (isCodeLanguage(name) ? CODE_LANGUAGE_INFO[name].label : name);
@@ -127,16 +136,30 @@ export function createDataFile(paint: Paint) {
     let open: OpenRoom | null = null;
 
     const boardOf = async (raw: unknown[]) => {
-        // The oldest shapes have no id
-        const shapes = raw.flatMap((shape, i) => parseShape(shape, `row-${i}`) ?? []);
-        if (!shapes.length) return raw.length ? `<p class="note">The drawing could not be read.</p>` : "";
-        try {
-            const picture = await paint(shapes);
-            return picture ? `<img class="board" alt="The board" src="${esc(picture)}">` : "";
-        } catch {
-            const texts = shapes.flatMap((s) => [("text" in s && s.text) || ("name" in s && s.name) || ("label" in s && s.label) || ""]).filter(Boolean);
-            return `<p class="note">This board could not be made into a picture.${texts.length ? " Its words:" : ""}</p>${texts.length ? list(texts) : ""}`;
+        const shapes: Shape[] = [], unread: unknown[] = [];
+        for (const [i, saved] of raw.entries()) {
+            // The oldest shapes have no id
+            const shape = parseShape(saved, `row-${i}`);
+            if (shape) shapes.push(shape);
+            else if (saved) unread.push(saved);
         }
+        let html = "";
+        if (shapes.length) {
+            const { picture, missing } = await paint(shapes).catch(() => ({ picture: null, missing: 0 }));
+            if (picture) html += `<img class="board" alt="The board" src="${esc(picture)}">`;
+            else {
+                const texts = shapes.flatMap((s) => [("text" in s && s.text) || ("name" in s && s.name) || ("label" in s && s.label) || ""]).filter(Boolean);
+                html += `<p class="note">This board could not be made into a picture.${texts.length ? " Its words:" : ""}</p>${texts.length ? list(texts) : ""}`;
+            }
+            if (missing) html += `<p class="note">${missing === 1 ? "One pasted picture" : `${missing} pasted pictures`} could not be read, so the drawing is not complete.</p>`;
+            const linked = [...new Set(shapes.flatMap((s) => (s.type === "image" && !s.data.startsWith("data:image/") ? [s.data] : [])))];
+            if (linked.length) {
+                const links = linked.map((at) => `<li>${/^https?:\/\//i.test(at) ? `<a href="${esc(at)}" rel="noreferrer">${esc(at)}</a>` : esc(at)}</li>`);
+                html += `<p class="note">These pictures are on other websites, so they are not in this file:</p><ul>${links.join("")}</ul>`;
+            }
+        }
+        if (unread.length) html += `<p class="note">These parts of the drawing could not be shown:</p>${code(unread.map((part) => JSON.stringify(part, withoutLong)).join("\n"))}`;
+        return html;
     };
 
     /** The rest of a large board comes later, so a room is written when the next thing starts. */
@@ -189,12 +212,12 @@ export function createDataFile(paint: Paint) {
             } else if (name === "messages") {
                 for (const row of rows) {
                     if (row.roomName) names.set(row.room, row.roomName);
-                    messages.set(row.room, [...messages.get(row.room) ?? [], row]);
+                    pushTo(messages, row.room, row);
                 }
             } else if (name === "drawingsOnOtherBoards") {
                 for (const { room, roomName, shape } of rows) {
                     if (roomName) names.set(room, roomName);
-                    elsewhere.set(room, [...elsewhere.get(room) ?? [], shape]);
+                    pushTo(elsewhere, room, shape);
                 }
             } else if (name === "profile") {
                 profile = rows[0];

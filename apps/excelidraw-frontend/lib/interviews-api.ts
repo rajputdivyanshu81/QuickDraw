@@ -448,8 +448,8 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         changeTeamRole: (teamId: number, userId: string, role: TeamRole) =>
             call<TeamPage>("PUT", `/teams/${teamId}/members/${encodeURIComponent(userId)}`, { role }),
         /** Someone else as an admin, or yourself to leave. */
-        leaveTeam: (teamId: number, userId: string) =>
-            call<{ teamDeleted: boolean }>("DELETE", `/teams/${teamId}/members/${encodeURIComponent(userId)}`, undefined, 40_000),
+        leaveTeam: (teamId: number, userId: string, deleteTeam = false) =>
+            call<{ teamDeleted: boolean }>("DELETE", `/teams/${teamId}/members/${encodeURIComponent(userId)}${deleteTeam ? "?deleteTeam=true" : ""}`, undefined, 40_000),
 
         candidates: (teamId: number) => call<{ candidates: TeamCandidate[] }>("GET", `/teams/${teamId}/candidates`),
         createCandidate: (teamId: number, details: CandidateDetails) =>

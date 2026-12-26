@@ -111,6 +111,8 @@ export async function prepareRound(tx: Prisma.TransactionClient, userId: string,
 
 /** Nobody interviews themselves, or prepares a round about themselves. */
 export async function checkInterviewers(userId: string, { teamId, candidateId, interviewerIds }: TeamRound): Promise<void> {
+    // First, so that somebody from outside learns nothing about the candidates
+    if (!await teamRole(prismaClient, userId, teamId)) throw new HttpError(404, 'Team not found');
     for (const id of new Set([userId, ...interviewerIds])) {
         const isOther = await prismaClient.candidate.count({ where: { AND: [{ id: candidateId, teamId }, await notAbout(id)] } });
         if (isOther) continue;

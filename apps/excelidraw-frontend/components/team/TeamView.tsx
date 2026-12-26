@@ -139,12 +139,12 @@ function People({ page: { team, members }, setPage, reload, onChanged }: {
     const api = useInterviewsApi();
     const router = useRouter();
     const { userId } = useAuth();
-    const [confirming, setConfirming] = useState<string | null>(null);
+    /** `isAlone` is what they were told. The page can learn something new while they read. */
+    const [confirming, setConfirming] = useState<{ userId: string; isAlone: boolean } | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<unknown>(null);
     const [message, setMessage] = useState("");
     const isAdmin = team.role === "ADMIN";
-    const isAlone = members.length === 1;
 
     const run = async (work: () => Promise<string>) => {
         setBusy(true);
@@ -166,8 +166,8 @@ function People({ page: { team, members }, setPage, reload, onChanged }: {
         setPage(await api.changeTeamRole(team.id, userId, next));
         return `${name} is now ${next === "ADMIN" ? "an admin" : "a member"}.`;
     });
-    const remove = ({ userId: who, name }: TeamPerson) => run(async () => {
-        await api.leaveTeam(team.id, who);
+    const remove = ({ userId: who, name }: TeamPerson, isAlone: boolean) => run(async () => {
+        await api.leaveTeam(team.id, who, isAlone);
         if (who !== userId) {
             await Promise.all([reload(), onChanged()]);
             return `${name} is not in the team any more. A room they have open closes when something happens there.`;
@@ -186,16 +186,16 @@ function People({ page: { team, members }, setPage, reload, onChanged }: {
                     return (
                         <li key={person.userId} className="tm-person">
                             <span><strong>{person.name}{isMe && " (you)"}</strong><small>{TEAM_ROLE_LABELS[person.role]}</small></span>
-                            {confirming === person.userId ? (
+                            {confirming?.userId === person.userId ? (
                                 <div className="iv-confirm">
                                     <p>
                                         {!isMe ? `Remove ${person.name}? They lose the candidates, questions and rooms of this team. Its rounds, and the scores they gave, stay.`
-                                            : isAlone ? "You are alone in this team. If you leave, the team and its candidates are deleted. Your rounds and questions stay yours."
+                                            : confirming.isAlone ? "You are alone in this team. If you leave, the team and its candidates are deleted. Your rounds and questions stay yours."
                                                 : "Leave this team? You lose its candidates, questions and rooms. The rounds, and the scores you gave, stay with the team."}
                                     </p>
                                     <div className="iv-row">
-                                        <button type="button" className="iv-link" autoFocus disabled={busy} onClick={() => remove(person)}>
-                                            {busy ? "One moment…" : !isMe ? "Yes, remove" : isAlone ? "Yes, delete the team" : "Yes, leave"}
+                                        <button type="button" className="iv-link" autoFocus disabled={busy} onClick={() => remove(person, confirming.isAlone)}>
+                                            {busy ? "One moment…" : !isMe ? "Yes, remove" : confirming.isAlone ? "Yes, delete the team" : "Yes, leave"}
                                         </button>
                                         <button type="button" className="iv-link" disabled={busy} onClick={() => setConfirming(null)}>{isMe ? "Stay" : "Keep"}</button>
                                     </div>
@@ -207,7 +207,7 @@ function People({ page: { team, members }, setPage, reload, onChanged }: {
                                             {person.role === "ADMIN" ? "Make a member" : "Make an admin"}
                                         </button>
                                     )}
-                                    <button type="button" className="iv-link" disabled={busy} aria-label={isMe ? "Leave this team" : `Remove ${person.name}`} onClick={() => { setError(null); setConfirming(person.userId); }}>
+                                    <button type="button" className="iv-link" disabled={busy} aria-label={isMe ? "Leave this team" : `Remove ${person.name}`} onClick={() => { setError(null); setConfirming({ userId: person.userId, isAlone: members.length === 1 }); }}>
                                         {isMe ? "Leave" : "Remove"}
                                     </button>
                                 </span>

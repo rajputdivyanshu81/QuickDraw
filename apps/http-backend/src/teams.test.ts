@@ -9,7 +9,7 @@ const db = vi.hoisted(() => ({
     teamInvite: { findUnique: vi.fn(), create: vi.fn(), count: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     candidate: { findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     interview: { count: vi.fn() },
-    interviewQuestion: { findUnique: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
+    interviewQuestion: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     room: { findMany: vi.fn(), create: vi.fn() },
     roomMember: { deleteMany: vi.fn() },
     roomInvite: { deleteMany: vi.fn() },
@@ -19,7 +19,8 @@ const db = vi.hoisted(() => ({
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 const emailsOf = vi.hoisted(() => vi.fn());
 const usersWith = vi.hoisted(() => vi.fn());
-vi.mock('./verified-emails.js', () => ({ verifiedEmails: emailsOf, usersWithEmail: usersWith }));
+const usersWithAll = vi.hoisted(() => vi.fn());
+vi.mock('./verified-emails.js', () => ({ verifiedEmails: emailsOf, usersWithEmail: usersWith, usersWithEmails: usersWithAll }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }, createClerkClient: () => ({}) }));
 
 const mail = vi.hoisted(() => ({ isEmailReady: vi.fn(), countDailyEmail: vi.fn(), returnDailyEmail: vi.fn(), sendEmail: vi.fn() }));
@@ -55,7 +56,8 @@ beforeEach(() => {
     db.teamMember.findUnique.mockImplementation(async ({ where: { teamId_userId: { teamId, userId } } }: any) => teamId === 1 && members[userId] ? { role: members[userId] } : null);
     db.teamMember.findMany.mockImplementation(async () => Object.entries(members).map(([userId, role]) => ({ userId, role })));
     db.teamMember.count.mockImplementation(async ({ where }: any) =>
-        Object.entries(members).filter(([id, role]) => (!where.role || where.role === role) && (!where.userId?.in || where.userId.in.includes(id))).length);
+        // Without a team it is about how many teams somebody has
+        !where.teamId ? 0 : Object.entries(members).filter(([id, role]) => (!where.role || where.role === role) && (!where.userId?.in || where.userId.in.includes(id))).length);
     db.team.findUnique.mockImplementation(async () => ({
         id: 1, name: 'Acme', _count: { members: 3 }, members: Object.entries(members).map(([userId, role]) => ({ userId, role, user: { name: userId } })),
         invites: [{ id: 'i1', role: 'MEMBER', expiresAt: new Date(0), usedAt: null, email: 'dan@x.test' }]
@@ -125,6 +127,66 @@ it('keeps one admin, and lets a member leave', async () => {
     expect(await call('bob', 'DELETE', '/teams/1/members/bob')).toEqual({ status: 200, body: { teamDeleted: false } });
 });
 
+/** What the lock on their own account said */
+const locks = () => db.$queryRaw.mock.calls.map(([sql]: any) => sql.join('?')).filter((sql: string) => sql.includes('"User"'));
+it.each([
+    ['make', '/teams', { name: 'One more' }], ['join', '/teams/invites/accept', { token: TOKEN }]
+])('lets nobody %s a team beyond the limit, also with two requests at once', async (_, path, body) => {
+    db.teamInvite.findUnique.mockResolvedValue({ id: 'i1', teamId: 1, role: 'MEMBER' });
+    db.teamMember.count.mockImplementation(async ({ where }: any) => where.teamId ? 3 : 20);
+    expect(await call('dan', 'POST', path, body)).toEqual({ status: 409, body: { message: 'You can be in 20 teams. Leave one first.' } });
+    // The link still works for someone else
+    for (const write of [db.team.create, db.teamInvite.updateMany, db.teamMember.create]) expect(write).not.toHaveBeenCalled();
+    expect(locks()[0]).toContain('FOR NO KEY UPDATE');
+});
+
+it('deletes a team only for someone who knows that they are alone', async () => {
+    members = { ann: 'ADMIN' };
+    const refused = await call('ann', 'DELETE', '/teams/1/members/ann');
+    expect(refused).toEqual({ status: 409, body: { message: expect.stringMatching(/would delete it/) } });
+    expect(db.team.delete).not.toHaveBeenCalled();
+    expect((await call('ann', 'DELETE', '/teams/1/members/ann?deleteTeam=true')).body).toEqual({ teamDeleted: true });
+    members = { ann: 'ADMIN', cat: 'ADMIN' };
+    expect((await call('ann', 'DELETE', '/teams/1/members/ann?deleteTeam=true')).body.message).toMatch(/Someone joined/);
+});
+
+it('asks the login service who a candidate is before a round goes to somebody else', async () => {
+    members = { ann: 'ADMIN', bob: 'ADMIN', cat: 'MEMBER' };
+    const roundOf = (candidateEmail: string) => [{ id: 9, adminId: 'ann', members: [], interview: { id: 90, reminderBatch: null, candidateEmail, candidate: null } }];
+    // Someone changes the address while we ask
+    db.room.findMany.mockResolvedValueOnce(roundOf('old@x.test')).mockResolvedValue(roundOf('bob@x.test'));
+    usersWithAll.mockImplementation(async (emails: string[]) => new Map(emails.map(e => [e, e === 'bob@x.test' ? ['bob'] : []])));
+    const update = vi.fn();
+    Object.assign(db.room, { update });
+    Object.assign(db.roomMember, { upsert: vi.fn() });
+    expect((await call('ann', 'DELETE', '/teams/1/members/ann')).status).toBe(200);
+    expect(usersWithAll.mock.calls).toEqual([[['old@x.test']], [['bob@x.test']]]);
+    expect(update.mock.calls[0]![0].data).toEqual({ adminId: 'cat' });
+    // Without an answer nobody leaves
+    usersWithAll.mockResolvedValue(null);
+    db.teamMember.delete.mockClear();
+    expect((await call('ann', 'DELETE', '/teams/1/members/ann')).status).toBe(502);
+    expect(db.teamMember.delete).not.toHaveBeenCalled();
+});
+
+it.each([
+    ['PATCH', '/teams/1', { name: 'x' }], ['DELETE', '/teams/1/invites/i1'], ['PUT', '/teams/1/members/bob', { role: 'ADMIN' }], ['DELETE', '/teams/1/members/cat'], ['POST', '/teams/1/invites', { role: 'MEMBER' }]
+])('someone who stops being an admin during %s %s changes nothing', async (method, path, body?: unknown) => {
+    // Their role changes while they wait for the team
+    db.$queryRaw.mockImplementation(async (sql: any) => { if (sql.join('').includes('"Team"')) members.ann = 'MEMBER'; return []; });
+    expect((await call('ann', method, path, body)).status).toBe(403);
+    for (const write of [db.team.updateMany, db.teamInvite.create, db.teamInvite.deleteMany, db.teamMember.update, db.teamMember.delete]) expect(write).not.toHaveBeenCalled();
+});
+
+it('lists every question, and lets a team have 200', async () => {
+    db.interviewQuestion.findMany.mockResolvedValue([]);
+    await call('ann', 'GET', '/questions');
+    expect(db.interviewQuestion.findMany.mock.calls[0]![0]).not.toHaveProperty('take');
+    db.interviewQuestion.count.mockResolvedValue(200);
+    expect((await call('ann', 'PUT', '/questions/3/team', { teamId: 1 })).status).toBe(409);
+    expect(db.interviewQuestion.count.mock.calls[0]![0].where).toEqual({ teamId: 1, id: { not: 3 } });
+});
+
 it('shows scores to someone who interviewed only after their own, and to other members never', async () => {
     const look = async (who: string) => (await call(who, 'GET', '/teams/1/candidates/5')).body;
     const bob = await look('bob');
@@ -176,7 +238,9 @@ const plan = (user: string, team: object) => call(user, 'POST', '/interviews', {
     schedule: { title: 'Round 1', startsAt: null, candidateEmail: 'other@x.test', candidateNotes: null }
 });
 it('plans a round only with people of the team, and never with the candidate as the interviewer', async () => {
-    expect((await plan('eve', {})).status).toBe(404);
+    // Whether there is such a candidate, and who it is, is not for people from outside
+    expect(await plan('eve', {})).toEqual({ status: 404, body: { message: 'Team not found' } });
+    expect(db.candidate.count).not.toHaveBeenCalled();
     expect((await plan('ann', { interviewerIds: ['eve'] })).status).toBe(409);
     db.candidate.count.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
     expect((await plan('ann', { interviewerIds: ['bob'] })).status).toBe(409);
@@ -225,6 +289,16 @@ it('does not email someone who is in the team, or twice in ten minutes, and does
     expect((await call('ann', 'POST', '/teams/1/invites/email', INVITE)).body.message).toMatch(/10 minutes/);
     expect(mail.sendEmail).not.toHaveBeenCalled();
     expect(mail.returnDailyEmail).toHaveBeenCalledTimes(2);
+});
+
+it('sends an invitation again also when 50 are open, but no 51st one', async () => {
+    canInvite();
+    // 50 are open: links without an address, and one to dan
+    db.teamInvite.count.mockImplementation(async ({ where }: any) => where.createdAt ? 0 : where.OR ? 49 : 50);
+    expect((await call('ann', 'POST', '/teams/1/invites/email', INVITE)).status).toBe(201);
+    const { OR } = db.teamInvite.count.mock.calls.map(([q]) => q.where).find(w => w.OR)!;
+    expect(OR).toEqual([{ email: null }, { email: { not: 'dan@x.test' } }]);
+    expect((await call('ann', 'POST', '/teams/1/invites', { role: 'MEMBER' })).status).toBe(409);
 });
 
 it.each([

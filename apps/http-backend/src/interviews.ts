@@ -744,7 +744,11 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
             // The old address may have been mistyped
             if (isNew) {
                 // The same person with a corrected address, so their page changes too
-                if (old.candidateId) await tx.candidate.update({ where: { id: old.candidateId }, data: { email: fields.candidateEmail }, select: { id: true } });
+                if (old.candidateId && old.teamId) {
+                    // An interviewer can be from outside. Without waiting for changes in the team, because those wait for this interview.
+                    if (!await teamRole(tx, viewer.userId, old.teamId)) throw new HttpError(403, 'Only people of the team can change the address of its candidate');
+                    await tx.candidate.updateMany({ where: { id: old.candidateId, teamId: old.teamId }, data: { email: fields.candidateEmail } });
+                }
                 await stopEmailedLinks(tx, viewer.roomId);
                 // `emailed` is about the address that is saved now. Who used an older link is not the person who has it.
                 await tx.roomInvite.updateMany({ where: { roomId: viewer.roomId, emailed: true }, data: { emailed: false } });
@@ -826,6 +830,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.delete('/:roomId/members/:userId', handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
         const userId = req.params.userId as string;
+        // Whoever took over a round of their team can also be one of its interviewers
+        if (userId === viewer.userId) throw new HttpError(404, 'You cannot remove this person');
         const { id, candidateEmail } = viewer.interview;
         // Someone booked by email would be back in the list at once. Not knowing whose address it is counts as theirs.
         const emails = candidateEmail && await verifiedEmails(userId);

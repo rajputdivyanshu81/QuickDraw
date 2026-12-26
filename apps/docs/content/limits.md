@@ -57,6 +57,7 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Invite link | One person, one use. Expires after 1, 3 or 7 days, or the day after a planned interview if that is later. |
 | Private notes | 50,000 characters for each interviewer |
 | Own questions | 200 |
+| Questions in a team | 200 |
 | Teams for one person | 20 |
 | People in a team | 200 |
 | Candidates in a team | 2,000 |

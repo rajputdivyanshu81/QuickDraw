@@ -52,7 +52,7 @@ it("makes a page with pictures, code and words that a person can read", async ()
         "drawings:0": { data: { drawingsOnOtherBoards: [{ room: 77, shape: rect("c") }] }, next: null },
     };
     const seen: number[] = [], painted: string[][] = [];
-    const paint = async (shapes: { id: string }[]) => { painted.push(shapes.map((s) => s.id)); return "data:image/png;base64,AAAA"; };
+    const paint = async (shapes: { id: string }[]) => { painted.push(shapes.map((s) => s.id)); return { picture: "data:image/png;base64,AAAA", missing: 0 }; };
     const page = await read(await collectData(async (from) => parts[from ?? "start"], (n) => seen.push(n), paint));
 
     expect(flat(page.querySelector("header"))).toMatch(/Asha.*asha@x\.test.*asha@home\.test/);
@@ -83,6 +83,25 @@ it("runs and loads nothing that somebody wrote", async () => {
     expect(page.querySelectorAll("script, [onerror], [contenteditable], a[href^=javascript]")).toHaveLength(0);
     expect(page.querySelector("meta[http-equiv]")!.getAttribute("content")).toContain("default-src 'none'");
     expect(flat(chapter(page, "Boards"))).toContain("could not be made into a picture");
+});
+
+it("leaves out nothing of a drawing without saying so", async () => {
+    const image = (id: string, data: string) => ({ ...rect(id), type: "image", data });
+    const load = async () => ({
+        next: null, data: {
+            rooms: [
+                room({ name: "Mixed", shapes: [rect("a"), image("b", "https://pictures.test/a.png?x=1&y=2"), image("c", "javascript:alert(1)"), { type: "later", text: "<b>new</b>", data: `data:image/png;base64,${"A".repeat(900)}` }] }),
+                room({ room: 2, name: "Nothing to see", shapes: [rect("d")] }),
+            ]
+        },
+    });
+    const paint = async (shapes: unknown[]) => shapes.length > 1 ? { picture: "data:image/png;base64,AAAA", missing: 2 } : { picture: null, missing: 0 };
+    const [mixed, unseen] = chapter(await read(await collectData(load as never, () => {}, paint)), "Boards").querySelectorAll("article");
+    expect(mixed!.querySelector("img")).toBeTruthy();
+    expect(flat(mixed!)).toMatch(/2 pasted pictures could not be read.*on other websites.*pictures\.test.*javascript:alert\(1\).*could not be shown.*"type":"later","text":"<b>new<\/b>".*letters\)/);
+    expect([...mixed!.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://pictures.test/a.png?x=1&y=2"]);
+    expect(mixed!.querySelector("pre")!.textContent!.length).toBeLessThan(300);
+    expect(flat(unseen!)).toContain("could not be made into a picture");
 });
 
 it("makes no file when a part is missing", async () => {

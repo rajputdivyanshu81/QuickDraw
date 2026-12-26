@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth, useUser } from "@clerk/nextjs";
@@ -22,12 +22,17 @@ export function AcceptTeamInvite() {
     const [error, setError] = useState<unknown>(null);
     /** They were in the team already, so the link still works for someone else. */
     const [ownTeam, setOwnTeam] = useState<number | null>(null);
+    /** The link on the page now. An answer about an older one must not change anything. */
+    const current = useRef<string | null>(null);
 
     useEffect(() => {
         const take = () => {
             setError(null);
             setOwnTeam(null);
-            setInvite(takeInviteToken(window.location, window.history, storage, TEAM_KEY));
+            setBusy(false);
+            const taken = takeInviteToken(window.location, window.history, storage, TEAM_KEY);
+            current.current = taken.status === "ready" ? taken.token : null;
+            setInvite(taken);
         };
         // Opening a second link in this tab changes only the part after #
         const takeNew = () => { if (window.location.hash) take(); };
@@ -41,10 +46,12 @@ export function AcceptTeamInvite() {
         setError(null);
         try {
             const { teamId, joined } = await api.acceptTeamInvite(token);
+            if (current.current !== token) return;
             forgetInviteToken(storage, TEAM_KEY);
             if (joined) return router.replace(teamPath(teamId));
             setOwnTeam(teamId);
         } catch (e) {
+            if (current.current !== token) return;
             setError(e);
             if (e instanceof InterviewApiError && e.status === 410) forgetInviteToken(storage, TEAM_KEY);
         }
