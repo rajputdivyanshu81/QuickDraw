@@ -32,7 +32,7 @@ it("makes a page with pictures, code and words that a person can read", async ()
     const parts: Record<string, any> = {
         start: {
             data: {
-                profile: [{ name: "Asha", email: "asha@x.test" }],
+                profile: [{ name: "Asha", email: "asha@x.test", otherEmails: ["asha@home.test"] }],
                 questions: [{ content: { title: "Tea machine", difficulty: "Easy", description: "Make tea", requirements: ["Hot"], followUps: [{ prompt: "Milk?", lookFor: "Asks" }] }, createdAt: "2026-01-02T10:00:00Z", updatedAt: "2026-01-02T10:00:00Z" }],
                 submissions: [{ problemId: "two-sum", language: "python", code: "if a < b: pass", passed: 3, total: 4, accepted: false, createdAt: "2026-01-02T10:00:00Z" }],
                 practiceDays: ["2026-01-02"], payments: [], later: [{ made: "later" }],
@@ -43,33 +43,34 @@ it("makes a page with pictures, code and words that a person can read", async ()
         "rooms:1": {
             data: {
                 rooms: [
-                    room({ room: 2, name: "Nothing here", documentHtml: "<p>&nbsp;</p>" }), room({ room: 3, name: "Damaged", code: "bm90IGEgZG9jdW1lbnQ=" }),
+                    room({ room: 2, name: null, documentHtml: "<p>&nbsp;</p>" }), room({ room: 3, name: "Damaged", code: "bm90IGEgZG9jdW1lbnQ=" }),
                     room({ room: 4, kind: "interview", name: "x", interview: { title: "Round one", startsAt: null, notes: ["Quiet"], candidateNotes: null, reviews: [{ author: "HUMAN", scores: { requirements: 4 }, summary: "Good", createdAt: "2026-01-02T10:00:00Z" }] } }),
                 ]
             }, next: "messages:0"
         },
-        "messages:0": { data: { messages: [{ room: 1, message: "hello", createdAt: "2026-01-02T10:00:00Z" }, { room: 77, message: "hi", createdAt: "2026-01-02T10:00:00Z" }] }, next: "drawings:0" },
+        "messages:0": { data: { messages: [{ room: 1, message: "hello", createdAt: "2026-01-02T10:00:00Z" }, { room: 77, roomName: "Bobs board", message: "hi", createdAt: "2026-01-02T10:00:00Z" }, { room: 78, message: "bye", createdAt: "2026-01-02T10:00:00Z" }] }, next: "drawings:0" },
         "drawings:0": { data: { drawingsOnOtherBoards: [{ room: 77, shape: rect("c") }] }, next: null },
     };
     const seen: number[] = [], painted: string[][] = [];
     const paint = async (shapes: { id: string }[]) => { painted.push(shapes.map((s) => s.id)); return "data:image/png;base64,AAAA"; };
     const page = await read(await collectData(async (from) => parts[from ?? "start"], (n) => seen.push(n), paint));
 
-    expect(flat(page.querySelector("header"))).toContain("Asha");
+    expect(flat(page.querySelector("header"))).toMatch(/Asha.*asha@x\.test.*asha@home\.test/);
+    expect(page.body.textContent).not.toMatch(/null|undefined/);
     expect(painted).toEqual([["a", "b"], ["c"]]);
     const boards = chapter(page, "Boards");
     expect(boards.querySelectorAll("article")).toHaveLength(2);
     expect(boards.querySelector("img")!.getAttribute("src")).toMatch(/^data:image/);
     expect(flat(boards)).toMatch(/Plan.*My note.*main\.py.*print\('mine'\).*Damaged.*The code could not be read/);
-    expect(flat(chapter(page, "Empty boards"))).toContain("Nothing here");
+    expect(flat(chapter(page, "Empty boards"))).toContain("Untitled board, made");
     expect(flat(chapter(page, "Interviews you held"))).toMatch(/Round one.*Quiet.*Requirements: 4 of 4, Strong.*Good/);
-    expect(flat(chapter(page, "Chat messages you wrote"))).toMatch(/Plan.*hello.*number 77.*hi/);
+    expect(flat(chapter(page, "Chat messages you wrote"))).toMatch(/Plan.*hello.*Bobs board.*hi.*someone else \(number 78\).*bye/);
     expect(flat(chapter(page, "Answers you submitted"))).toMatch(/Two Sum.*Python.*not accepted, 3 of 4.*if a < b: pass/i);
     expect(flat(chapter(page, "Your own questions"))).toMatch(/Tea machine.*Make tea.*Hot.*Milk\? \(Look for: Asks\)/);
     // Something this version does not know is still in the file
     expect(flat(chapter(page, "Other data"))).toContain('"made": "later"');
     expect([...page.querySelectorAll("nav a")].every((a) => page.querySelector(a.getAttribute("href")!))).toBe(true);
-    expect(seen).toEqual([5, 6, 7, 10, 12, 13]);
+    expect(seen).toEqual([5, 6, 7, 10, 13, 14]);
 });
 
 it("runs and loads nothing that somebody wrote", async () => {

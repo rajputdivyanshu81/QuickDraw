@@ -18,7 +18,8 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 const emailsOf = vi.hoisted(() => vi.fn());
-vi.mock('./verified-emails.js', () => ({ verifiedEmails: emailsOf }));
+const usersWith = vi.hoisted(() => vi.fn());
+vi.mock('./verified-emails.js', () => ({ verifiedEmails: emailsOf, usersWithEmail: usersWith }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }, createClerkClient: () => ({}) }));
 
 const mail = vi.hoisted(() => ({ isEmailReady: vi.fn(), countDailyEmail: vi.fn(), returnDailyEmail: vi.fn(), sendEmail: vi.fn() }));
@@ -193,8 +194,7 @@ it('shares a question only for its writer, and only with their own team', async 
 
 /** Nobody has this address yet, and nothing was sent to it. */
 const canInvite = () => {
-    const inTeam = db.teamMember.count.getMockImplementation()!;
-    db.teamMember.count.mockImplementation(async (query: any) => query.where.user ? 0 : inTeam(query));
+    usersWith.mockResolvedValue(['dan']);
     db.teamInvite.count.mockResolvedValue(0);
     db.teamInvite.create.mockImplementation(async ({ data }: any) => ({ id: 'i2', role: data.role, expiresAt: data.expiresAt }));
 };
@@ -217,8 +217,9 @@ it('emails a link to the address, and gives its token to nobody else', async () 
 });
 
 it('does not email someone who is in the team, or twice in ten minutes, and does not count that', async () => {
-    db.teamMember.count.mockResolvedValue(1);
-    expect((await call('ann', 'POST', '/teams/1/invites/email', INVITE)).status).toBe(409);
+    usersWith.mockResolvedValue(['bob']);
+    expect((await call('ann', 'POST', '/teams/1/invites/email', INVITE)).body.message).toMatch(/in the team already/);
+    expect(usersWith).toHaveBeenCalledWith('dan@x.test');
     canInvite();
     db.teamInvite.count.mockImplementation(async ({ where }: any) => where.email ? 1 : 0);
     expect((await call('ann', 'POST', '/teams/1/invites/email', INVITE)).body.message).toMatch(/10 minutes/);

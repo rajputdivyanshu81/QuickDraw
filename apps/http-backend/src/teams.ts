@@ -15,6 +15,7 @@ import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEma
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { syncRemindersLater } from './reminders.js';
+import { usersWithEmail } from './verified-emails.js';
 
 const MAX_TEAMS = 20;
 const MAX_MEMBERS = 200;
@@ -83,7 +84,8 @@ async function acceptInvite(userId: string, token: string): Promise<{ teamId: nu
 }
 
 /** The token is in the answer only. The database keeps a hash. */
-async function createInvite({ teamId, userId }: InTeam, role: TeamRole, email: string | null) {
+async function createInvite({ teamId, userId }: InTeam, role: TeamRole, to: { email: string; userIds: string[] } | null) {
+    const email = to?.email ?? null;
     const token = randomBytes(32).toString('base64url');
     const invite = await prismaClient.$transaction(async tx => {
         // Whoever is taken out of the team at this moment must not keep a new link
@@ -91,8 +93,8 @@ async function createInvite({ teamId, userId }: InTeam, role: TeamRole, email: s
         if (await teamRole(tx, userId, teamId) !== 'ADMIN') throw new HttpError(403, 'Only an admin of the team can do this');
         // Nobody can use these any more, so there is no reason to remember whom they were for
         await tx.teamInvite.deleteMany({ where: { teamId, usedAt: null, expiresAt: { lte: new Date() } } });
-        if (email) {
-            if (await tx.teamMember.count({ where: { teamId, user: { email: { equals: email, mode: 'insensitive' } } } })) {
+        if (to) {
+            if (to.userIds.length && await tx.teamMember.count({ where: { teamId, userId: { in: to.userIds } } })) {
                 throw new HttpError(409, 'Someone with this email address is in the team already');
             }
             if (await tx.teamInvite.count({ where: { teamId, email, usedAt: null, createdAt: { gt: new Date(Date.now() - INVITE_AGAIN_MS) } } })) {
@@ -115,13 +117,15 @@ async function emailInvite(inside: InTeam, body: unknown): Promise<TeamPage> {
     const { teamId, userId } = inside;
     const { email, role, timeZone } = parse(EmailInviteSchema, body);
     if (!isEmailReady()) throw new HttpError(501, 'This server cannot send email. Make a link and send it yourself.');
+    // Our own copy of an address can be made up. Without an answer they may get an email they do not need, and nothing worse.
+    const userIds = await usersWithEmail(email) ?? [];
     // Counted first, so that many requests at once cannot get past the limit
     if (!await countDailyEmail(userId)) {
         throw new HttpError(429, `You have sent ${DAILY_EMAILS} emails today, which is the limit. Make a link and send it yourself, or try again tomorrow.`);
     }
     let inviteId: string | undefined;
     try {
-        const invite = await createInvite(inside, role, email);
+        const invite = await createInvite(inside, role, { email, userIds });
         inviteId = invite.id;
         const [team, sender] = await Promise.all([
             prismaClient.team.findUnique({ where: { id: teamId }, select: { name: true } }),

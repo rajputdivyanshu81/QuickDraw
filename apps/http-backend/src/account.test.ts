@@ -331,7 +331,23 @@ describe('the copy of the data', () => {
         expect(candidate.select).not.toHaveProperty('notes');
         expect(candidate.select).not.toHaveProperty('setup');
         expect(db.interviewNote.findMany.mock.calls[0]![0].where.authorId).toBe(me);
-        expect(db.user.findUnique.mock.calls.at(-1)![0].select).toEqual({ name: true, email: true });
+        // The address in our own table can be made up, so it is the confirmed one of the login
+        expect(db.user.findUnique.mock.calls.at(-1)![0].select).toEqual({ name: true });
+        expect(body.data.profile[0]).toMatchObject({ email: 'asha@x.test', otherEmails: [] });
+    });
+
+    it('makes no copy without the real address', async () => {
+        steps.getUser.mockRejectedValue(new Error('offline'));
+        expect((await call('/account/data')).status).toBe(502);
+    });
+
+    it('names a room of someone else only while they are in it', async () => {
+        const row = (id: number, roomId: number) => ({ id, roomId, message: 'hi', createdAt: new Date() });
+        db.roomMessage.findMany.mockResolvedValue([row(1, 9), row(2, 10)]);
+        db.room.findMany.mockResolvedValue([{ id: 9, slug: 'x', title: null, interview: { title: 'Round one' } }]);
+        const { body } = await call('/account/data?from=messages:0');
+        expect(body.data.messages.map((m: any) => m.roomName)).toEqual(['Round one', undefined]);
+        expect(db.room.findMany.mock.calls[0]![0].where).toEqual({ id: { in: [9, 10] }, OR: [{ adminId: me }, { members: { some: { userId: me } } }] });
     });
 
     it('goes through rooms, messages and drawings, and ends', async () => {

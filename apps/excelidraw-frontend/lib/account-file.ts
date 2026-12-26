@@ -84,6 +84,8 @@ const SIMPLE: Record<string, { title: string; row?: (row: any) => string; all?: 
 const ROOMS: Record<string, string> = {
     board: "Boards", interview: "Interviews you held", "practice round": "Practice rounds", "practice problem": "Code of practice problems",
 };
+/** Nobody has to name a board or an interview. */
+const nameOfRoom = ({ kind, name, interview }: Json) => interview?.title || name || (kind === "interview" ? "Interview" : kind === "practice problem" ? "Practice" : "Untitled board");
 const ORDER = [
     ...Object.values(ROOMS), "Empty boards", "Drawings on boards of others", "Chat messages you wrote",
     ...Object.values(SIMPLE).map(({ title }) => title), "Other data",
@@ -115,6 +117,8 @@ export function createDataFile(paint: Paint) {
         chapters.set(title, chapter);
     };
     const names = new Map<number, string>();
+    /** Rooms of others have a name only while this person is in them. */
+    const nameOf = (room: number) => names.get(room) ?? `A board of someone else (number ${room})`;
     const messages = new Map<number, Json[]>();
     const elsewhere = new Map<number, unknown[]>();
     const empty: string[] = [];
@@ -162,11 +166,11 @@ export function createDataFile(paint: Paint) {
         ].join("");
         const problemName = track && problemTitle({ track, problemId: problem, question: null });
         // A practice round has no name of its own
-        const title = interview?.title || (kind === "practice round" && problemName) || name;
+        const title = interview?.title || (kind === "practice round" && problemName) || nameOfRoom(view);
         if (!html) return void empty.push(`${title}, made ${when(createdAt)}`);
         const chapter = ROOMS[kind] ?? ROOMS.board!;
         add(chapter, entry(title, [problemName !== title && problemName, `made ${when(createdAt)}`].filter(Boolean).join(", "), html, `room-${Number(room)}`));
-        if (chapter === ROOMS.board) toc.push(`<li><a href="#room-${Number(room)}">${esc(title)}</a></li>`);
+        if (chapter === ROOMS.board) toc.push(`<li><a href="#room-${Number(room)}">${esc(title)}</a>, ${esc(when(createdAt))}</li>`);
     };
 
     return {
@@ -179,13 +183,19 @@ export function createDataFile(paint: Paint) {
             if (name === "rooms") {
                 for (const { shapes, ...view } of rows) {
                     await closeRoom();
-                    names.set(view.room, view.interview?.title || view.name);
+                    names.set(view.room, nameOfRoom(view));
                     open = { view, shapes: [...shapes ?? []] };
                 }
             } else if (name === "messages") {
-                for (const row of rows) messages.set(row.room, [...messages.get(row.room) ?? [], row]);
+                for (const row of rows) {
+                    if (row.roomName) names.set(row.room, row.roomName);
+                    messages.set(row.room, [...messages.get(row.room) ?? [], row]);
+                }
             } else if (name === "drawingsOnOtherBoards") {
-                for (const { room, shape } of rows) elsewhere.set(room, [...elsewhere.get(room) ?? [], shape]);
+                for (const { room, roomName, shape } of rows) {
+                    if (roomName) names.set(room, roomName);
+                    elsewhere.set(room, [...elsewhere.get(room) ?? [], shape]);
+                }
             } else if (name === "profile") {
                 profile = rows[0];
             } else if (rows.length) {
@@ -197,17 +207,17 @@ export function createDataFile(paint: Paint) {
         async finish(): Promise<Blob> {
             await closeRoom();
             if (empty.length) add("Empty boards", list(empty), empty.length);
-            for (const [room, shapes] of elsewhere) add("Drawings on boards of others", entry(`Board number ${room}`, "Only what you drew", await boardOf(shapes)));
+            for (const [room, shapes] of elsewhere) add("Drawings on boards of others", entry(nameOf(room), "Only what you drew", await boardOf(shapes)));
             for (const [room, rows] of messages) {
                 const said = rows.map((m) => `<li><small>${esc(when(m.createdAt))}</small><br><span class="words">${esc(m.message)}</span></li>`).join("");
-                add("Chat messages you wrote", entry(names.get(room) ?? `Board number ${room}, of someone else`, "", `<ul>${said}</ul>`), rows.length);
+                add("Chat messages you wrote", entry(nameOf(room), "", `<ul>${said}</ul>`), rows.length);
             }
             const found = ORDER.flatMap((title) => chapters.has(title) ? [{ title, id: `part-${ORDER.indexOf(title)}`, ...chapters.get(title)! }] : []);
             const pieces = [
                 `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}">`,
                 `<meta name="viewport" content="width=device-width,initial-scale=1"><title>My QuickDraw data</title><style>${STYLE}</style></head><body>\n`,
                 `<header><h1>My QuickDraw data</h1><p class="about">Made ${esc(formatDate(new Date().toISOString()))}. This file works without the internet. To keep it as a PDF, print it and choose “Save as PDF”.</p>`,
-                facts([["Name", profile?.name], ["Email", profile?.email]]),
+                facts([["Name", profile?.name], ["Email", profile?.email], ["Other emails", profile?.otherEmails?.join(", ")]]),
                 found.length ? `<nav><h4>In this file</h4><ul>${found.map(({ title, id, count }) => `<li><a href="#${id}">${esc(title)}</a> (${count})</li>`).join("")}</ul></nav>` : "<p>There is nothing else in your account.</p>",
                 "</header>\n",
             ];

@@ -1,6 +1,9 @@
 import type { AccountDataPart } from '@repo/common/account';
 import { Prisma, prismaClient } from '@repo/db/client';
+import { NO_NAME } from '@repo/db/user-sync';
+import { HttpError } from './http.js';
 import { boardName, isPracticeRoom } from './room-name.js';
+import { verifiedEmails } from './verified-emails.js';
 
 /** A part ends after this many characters, so that no answer needs much memory. Pictures on boards are large. */
 const PART_CHARS = 8_000_000;
@@ -91,10 +94,26 @@ async function ownRoom(userId: string, id: number) {
     };
 }
 
+/** What rooms of others are called, for the rooms that this person is still in. */
+async function namesFor(userId: string, roomIds: number[]): Promise<(roomId: number) => { roomName: string } | undefined> {
+    const rooms = await prismaClient.room.findMany({
+        where: { id: { in: [...new Set(roomIds)] }, OR: [{ adminId: userId }, { members: { some: { userId } } }] },
+        select: { id: true, slug: true, title: true, interview: { select: { title: true } } }
+    });
+    const names = new Map(rooms.map(room => [room.id, room.interview?.title ?? boardName(room)]));
+    return id => {
+        const roomName = names.get(id);
+        return roomName ? { roomName } : undefined;
+    };
+}
+
 async function basics(userId: string): Promise<Record<string, unknown[]>> {
+    // The address in our database is made up when the login token has none
+    const emails = await verifiedEmails(userId);
+    if (!emails) throw new HttpError(502, 'The login service did not answer, so your email address is missing. Try again in a moment.');
     const [teams, profile, questions, practice, submissions, days, candidate, scorecards, payments] = await Promise.all([
         prismaClient.teamMember.findMany({ where: { userId }, select: { role: true, createdAt: true, team: { select: { name: true } } } }),
-        prismaClient.user.findUnique({ where: { id: userId }, select: { name: true, email: true } }),
+        prismaClient.user.findUnique({ where: { id: userId }, select: { name: true } }),
         prismaClient.interviewQuestion.findMany({ where: { ownerId: userId }, select: { content: true, createdAt: true, updatedAt: true } }),
         prismaClient.dsaProgress.findMany({ where: { userId }, select: { problemId: true, triedAt: true, solvedAt: true, language: true } }),
         prismaClient.dsaSubmission.findMany({
@@ -121,7 +140,7 @@ async function basics(userId: string): Promise<Record<string, unknown[]>> {
         select: { body: true, updatedAt: true, interview: { select: { title: true } } }
     });
     return {
-        profile: profile ? [profile] : [],
+        profile: [{ name: profile && profile.name !== NO_NAME ? profile.name : null, email: emails[0] ?? null, otherEmails: emails.slice(1) }],
         teams: teams.map(({ role, createdAt, team }) => ({ name: team.name, role, joinedAt: createdAt })),
         questions,
         practice,
@@ -171,14 +190,16 @@ async function partOf(userId: string, from?: string): Promise<Omit<AccountDataPa
     const page = { orderBy: { id: 'asc' as const }, take: ROWS };
     if (section === 'messages') {
         const rows = await prismaClient.roomMessage.findMany({ ...page, where: { userId, id: { gt: after } }, select: { id: true, roomId: true, message: true, createdAt: true } });
+        const nameOf = await namesFor(userId, rows.map(row => row.roomId));
         return {
-            data: { messages: rows.map(({ roomId, message, createdAt }) => ({ room: roomId, message, createdAt })) },
+            data: { messages: rows.map(({ roomId, message, createdAt }) => ({ room: roomId, ...nameOf(roomId), message, createdAt })) },
             next: rows.length === ROWS ? `messages:${rows[ROWS - 1]!.id}` : 'drawings:0'
         };
     }
     const { rows, next } = await drawings(Prisma.sql`c."userId" = ${userId} AND r."adminId" <> ${userId}`, after);
+    const nameOf = await namesFor(userId, rows.map(row => row.roomId));
     return {
-        data: { drawingsOnOtherBoards: rows.map(({ roomId, message }) => ({ room: roomId, shape: shapeOf(message) })) },
+        data: { drawingsOnOtherBoards: rows.map(({ roomId, message }) => ({ room: roomId, ...nameOf(roomId), shape: shapeOf(message) })) },
         next: next === null ? null : `drawings:${next}`
     };
 }
