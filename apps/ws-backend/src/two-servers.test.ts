@@ -206,6 +206,14 @@ describe('one room on two servers', () => {
         await until(() => expect(b.last('pointer')).toMatchObject({ userId: 'owner', x: 2 }));
         expect(mine.last('pointer')).toBeUndefined();
     });
+
+    it('the laser reaches the other windows of the same person, also when nobody else is there', async () => {
+        const a = await join(0, 'owner'), here = await join(0, 'owner'), there = await join(1, 'owner');
+        await pause();
+        a.send({ type: 'laser_pointer', roomId: '1', x: 3, y: 4 });
+        for (const window of [here, there]) await until(() => expect(window.last('laser_pointer')).toMatchObject({ userId: 'owner', x: 3, y: 4 }));
+        expect(a.last('laser_pointer')).toBeUndefined();
+    });
 });
 
 it('a big picture that is erased at once does not come back', async () => {
