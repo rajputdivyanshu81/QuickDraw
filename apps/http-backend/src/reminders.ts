@@ -197,7 +197,8 @@ async function scheduleAgain(): Promise<number> {
     let failed = 0;
     for (let i = 0; i < rows.length; i += AT_ONCE) {
         await Promise.all(rows.slice(i, i + AT_ONCE).map(({ id, startsAt, reminderBatch }) =>
-            scheduleAll(id, reminderBatch!, startsAt!, REMINDERS.filter(({ before }) => startsAt!.getTime() - before > now + MINUTE)).catch(e => {
+            // Not those that were left out because the invitation had just come
+            scheduleAll(id, reminderBatch!, startsAt!, remindersLeft(startsAt, now)).catch(e => {
                 failed++;
                 console.error('Could not schedule the reminders of an interview:', e instanceof Error ? e.name : 'unknown');
             })));

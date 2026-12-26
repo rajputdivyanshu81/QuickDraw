@@ -278,6 +278,14 @@ describe.skipIf(!DATABASE)('background work', () => {
             expect((await row()).reminderBatch).toBe('aws-claimed-and-then-stopped');
         });
 
+        it('a reminder that was left out, because the invitation had just come, stays out', async () => {
+            await db.interview.update({ where: { id }, data: { startsAt: new Date(Date.now() + 24 * HOUR + 10 * MINUTE) } });
+            expect((await invited(1)).map(m => m.before)).toEqual([60]);
+            pass(5 * MINUTE);
+            expect(await reminders.runReminders()).toMatchObject({ failed: 0 });
+            expect((await messages()).map(m => m.before)).toEqual([60]);
+        });
+
         it('says every day that nobody is reminded, when emails go through SES and the Scheduler is not set up', async () => {
             Object.assign(process.env, { REMINDER_QUEUE_ARN: '', BREVO_API_KEY: '' });
             expect(await reminders.runReminders()).toMatchObject({ failed: 1 });
@@ -432,6 +440,23 @@ describe.skipIf(!DATABASE)('background work', () => {
             expect([await waitingIds(), await db.roomInvite.count(), await uses(), (await row()).invitedAt]).toEqual([[], 0, [0], null]);
         });
 
+        it('the link stays good when any of the tries may have arrived, not only the last one', async () => {
+            status.ses = () => 0;
+            await invite();
+            const [task] = await waitingIds();
+            expect(await tasks.sendQueuedEmail(task!)).toBe(true);
+            status.ses = () => 429;
+            for (const minutes of [1 / 6, 1, 5, 20]) {
+                pass(minutes * MINUTE + 1);
+                expect(await tasks.sendQueuedEmail(task!)).toBe(true);
+            }
+            pass(60 * MINUTE + 1);
+            expect(await tasks.sendQueuedEmail(task!)).toBe(false);
+            expect([await waitingIds(), await db.roomInvite.count(), await uses(), (await row()).invitedAt]).toEqual([[], 1, [1], null]);
+            const token = /#([\w-]{43})/.exec(invitations()[0]!.text)![1]!;
+            expect((await call('POST', '/interviews/invites/accept', { token }, 'c')).status).toBe(200);
+        });
+
         it('an address that SES refuses is given up at once, and a blocked one is refused before it waits', async () => {
             await invite();
             status.ses = () => 400;
@@ -517,6 +542,22 @@ describe.skipIf(!DATABASE)('background work', () => {
             const [first, second] = sent.map(m => /team#([\w-]{43})/.exec(m.text)![1]!);
             expect((await call('POST', '/teams/invites/accept', { token: first }, 'new')).status).toBe(410);
             expect((await call('POST', '/teams/invites/accept', { token: second }, 'new')).status).toBe(200);
+        });
+
+        it('an older team invitation that goes out late does not stop the newer one', async () => {
+            const { team } = (await call('POST', '/teams', { name: 'Payments' })).body;
+            const ask = (role: string) => call('POST', `/teams/${team.id}/invites/email`, { email: 'new@test.dev', role, timeZone: 'UTC' });
+            // By mistake
+            await ask('ADMIN');
+            const [older] = await waitingIds();
+            pass(11 * MINUTE);
+            await ask('MEMBER');
+            const newer = (await waitingIds()).find(i => i !== older)!;
+            await tasks.sendQueuedEmail(older!);
+            expect(await db.teamInvite.count()).toBe(2);
+            await tasks.sendQueuedEmail(newer);
+            expect(await db.teamInvite.findMany({ select: { role: true } })).toEqual([{ role: 'MEMBER' }]);
+            expect(sent).toHaveLength(2);
         });
 
         it('whoever deletes their account hears whether the candidate was told', async () => {

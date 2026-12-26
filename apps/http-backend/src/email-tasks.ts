@@ -27,7 +27,11 @@ interface Link { url: string; expiresAt: string; videoCall: boolean; timeZone: s
 interface Text { subject: string; text: string }
 
 /** What the email is about, so that nothing old is sent when the plan changed while it waited. */
-export type EmailTask = { to: string } & (
+export type EmailTask = {
+    to: string;
+    /** An earlier try got no answer, so it may have arrived. */
+    maybeSent?: boolean;
+} & (
     /** The text is made when it is sent. `invitedAt` is the claim of this invitation, and `before` what to put back when it fails. */
     | { kind: 'invitation'; interviewId: number; inviteId: string; invitedAt: string; before: string | null; userId: string; link: Link }
     | { kind: 'news'; interviewId: number; startsAt: string | null; cancelled: boolean } & Text
@@ -104,9 +108,14 @@ async function contentOf(task: EmailTask): Promise<Text | null> {
     return invite && invitationEmail(row, { ...task.link, expiresAt: invite.expiresAt.toISOString() });
 }
 
-/** Links of a team to the same address stop once a new one went out, so that a failure does not leave them without any. */
-export const stopOlderInvites = (db: Pick<typeof prismaClient, 'teamInvite'>, { teamId, inviteId, to }: { teamId: number; inviteId: string; to: string }) =>
-    db.teamInvite.deleteMany({ where: { teamId, email: to, usedAt: null, id: { not: inviteId } } });
+/**
+ * Links of a team to the same address stop once a new one went out, so that a failure does not leave them without any.
+ * Never a newer one: the older email may have waited longer.
+ */
+export async function stopOlderInvites(db: Pick<typeof prismaClient, 'teamInvite'>, { teamId, inviteId, to }: { teamId: number; inviteId: string; to: string }): Promise<void> {
+    const invite = await db.teamInvite.findUnique({ where: { id: inviteId }, select: { createdAt: true } });
+    if (invite) await db.teamInvite.deleteMany({ where: { teamId, email: to, usedAt: null, createdAt: { lt: invite.createdAt } } });
+}
 
 /** Puts back what was saved because we thought it would be sent, so that the page does not say that somebody is invited. */
 async function giveUp(id: string, task: EmailTask | null, maybeSent: boolean): Promise<void> {
@@ -149,12 +158,13 @@ export async function sendQueuedEmail(id: string): Promise<boolean> {
         if (content) await sendEmail({ to: task.to, subject: content.subject, text: content.text });
     } catch (e) {
         console.error('Could not send an email of the queue:', e instanceof Error ? e.message : e);
-        const pause = PAUSES_MS[row.tries - 1];
+        const pause = PAUSES_MS[row.tries - 1], maybeSent = !!task?.maybeSent || (e instanceof EmailError && e.maybeSent);
         if (pause === undefined || (e instanceof EmailError && e.never)) {
-            await giveUp(id, task, e instanceof EmailError && e.maybeSent);
+            await giveUp(id, task, maybeSent);
             return false;
         }
-        await prismaClient.emailTask.updateMany({ where: { id }, data: { notBefore: new Date(Date.now() + pause), queuedAt: null } });
+        const remember = task && maybeSent && { body: seal(id, { ...task, maybeSent }) };
+        await prismaClient.emailTask.updateMany({ where: { id }, data: { notBefore: new Date(Date.now() + pause), queuedAt: null, ...remember } });
         return true;
     }
     const sent = task, went = !!content;
