@@ -32,7 +32,7 @@ export class PointerLayer {
     /** Other people in the room, or 0 when there is no connection. */
     private others = 0;
     private hidden = false;
-    private mine: { x: number; y: number } | null = null;
+    private mine: { x: number; y: number; type: "pointer" | "laser_pointer" } | null = null;
     private lastSent = 0;
     private sendTimer?: ReturnType<typeof setTimeout>;
     private frame = 0;
@@ -51,10 +51,10 @@ export class PointerLayer {
         if (socket.readyState === WebSocket.OPEN) this.ask();
     }
 
-    /** My pointer moved, in pixels from the corner of the board. */
-    move(x: number, y: number) {
+    /** My pointer or my laser moved, in pixels from the corner of the board. */
+    move(x: number, y: number, type: "pointer" | "laser_pointer" = "pointer") {
         if (!this.others) return;
-        this.mine = { x, y };
+        this.mine = { x, y, type };
         // The last position is sent too, so others see where I stopped
         this.sendTimer ??= setTimeout(this.sendMine, Math.max(0, this.lastSent + POINTER_SEND_MS - Date.now()));
     }
@@ -112,7 +112,7 @@ export class PointerLayer {
         if (!this.mine || !this.others) return;
         this.lastSent = Date.now();
         const { x, y, scale } = this.camera;
-        this.send({ type: "pointer", x: (this.mine.x - x) / scale, y: (this.mine.y - y) / scale });
+        this.send({ type: this.mine.type, x: (this.mine.x - x) / scale, y: (this.mine.y - y) / scale });
     };
 
     private receive = (event: MessageEvent) => {

@@ -933,8 +933,8 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
     };
 
     const handleMouseMove = (e: MouseEvent) => {
-        // The laser shows where they are already
-        if (selectedTool !== "laser") pointers?.move(e.offsetX, e.offsetY);
+        // The laser takes the place of the pointer
+        pointers?.move(e.offsetX, e.offsetY, selectedTool === "laser" ? "laser_pointer" : "pointer");
 
         if (clicked && panning) {
             const deltaX = e.clientX - lastMouseX;
@@ -1128,13 +1128,6 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
                 });
             }
             redraw();
-
-            socket.send(JSON.stringify({
-                type: "laser_pointer",
-                roomId,
-                x: worldPos.x,
-                y: worldPos.y
-            }));
         }
 
         lastMouseX = e.clientX;
