@@ -8,15 +8,19 @@ type Db = Prisma.TransactionClient;
  * team, and the person was told something else. `no-heir`: nobody can take over their rounds.
  */
 export class TeamError extends Error {
-    constructor(readonly reason: 'last-admin' | 'not-admin' | 'alone' | 'not-alone' | 'no-heir') {
+    readonly reason: 'last-admin' | 'not-admin' | 'alone' | 'not-alone' | 'no-heir';
+    constructor(reason: TeamError['reason']) {
         super(`Team: ${reason}`);
+        this.reason = reason;
     }
 }
 
 /** Ask the login service whose addresses these are, and call `leaveTeam` again. */
 export class UnknownAddressError extends Error {
-    constructor(readonly emails: string[]) {
+    readonly emails: string[];
+    constructor(emails: string[]) {
         super('Whose addresses are these?');
+        this.emails = emails;
     }
 }
 
