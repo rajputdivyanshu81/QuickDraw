@@ -6,6 +6,7 @@
     "./client": "./src/index.ts",
     "./access": "./src/access.ts",
     "./share-key": "./src/share-key.ts",
+    "./team-access": "./src/team-access.ts",
     "./login": "./src/login.ts",
     "./user-sync": "./src/user-sync.ts",
     "./interview-access": "./src/interview-access.ts"

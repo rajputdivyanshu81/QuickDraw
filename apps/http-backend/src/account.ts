@@ -9,6 +9,7 @@ import { deleteLogin, personOf, type Person } from './account-login.js';
 import { checkRoomRecordings, deleteRoomRecordings, removeFromCall } from './calls.js';
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { cancelForDeletion, stillPlanned } from './interviews.js';
+import { takeOutOfTeam } from './leave-team.js';
 import { middlewareForDeletion } from './middleware.js';
 import { stopReminders, syncReminders, syncRemindersLater } from './reminders.js';
 import { practiceRooms } from './room-name.js';
@@ -23,12 +24,17 @@ const ROOMS_PER_LOOK = 40;
 const NOBODY = 'Deleted account';
 /** At the start of the made-up address while the login is not deleted yet. */
 const PENDING = 'pending-';
+const NO_CANDIDATE = 'Deleted candidate';
 
 const isDeleted = async (id: string) =>
     (await prismaClient.user.findUnique({ where: { id }, select: { password: true } }))?.password === DELETED_ACCOUNT;
 
 /** Interviews of others where this person is the candidate. */
 const asCandidate = (userId: string) => ({ adminId: { not: userId }, members: { some: { userId, role: 'CANDIDATE' as const } } });
+/** Rounds of a team with other people in it. They stay there, and somebody else takes them over. */
+const teamRounds = (userId: string) => ({ interview: { team: { members: { some: { userId: { not: userId } } } } } });
+/** What goes with the account. */
+const ownRooms = (userId: string) => ({ adminId: userId, NOT: teamRounds(userId) });
 /** Calls that have a file, or may still get one. The video service deletes every file after two weeks. */
 const recorded = () => ({
     recordedAt: { not: null },
@@ -37,12 +43,17 @@ const recorded = () => ({
 
 async function summary(userId: string): Promise<AccountSummary> {
     if (await isDeleted(userId)) return { started: true };
-    const own = { adminId: userId };
-    const [boards, problems, submissions, questions, messages, interviews, planned, practiceRounds, candidateIn, recordings] = await Promise.all([
-        prismaClient.room.count({ where: { ...own, interview: null, NOT: practiceRooms } }),
+    const own = ownRooms(userId);
+    /** Nobody else is in it, so it goes too */
+    const alone = { members: { every: { userId }, some: {} } };
+    const [teams, ownTeams, candidates, boards, problems, submissions, questions, messages, interviews, planned, practiceRounds, candidateIn, recordings] = await Promise.all([
+        prismaClient.teamMember.count({ where: { userId, team: { members: { some: { userId: { not: userId } } } } } }),
+        prismaClient.team.count({ where: alone }),
+        prismaClient.candidate.count({ where: { team: alone } }),
+        prismaClient.room.count({ where: { adminId: userId, interview: null, NOT: practiceRooms } }),
         prismaClient.dsaProgress.count({ where: { userId } }),
         prismaClient.dsaSubmission.count({ where: { userId } }),
-        prismaClient.interviewQuestion.count({ where: { ownerId: userId } }),
+        prismaClient.interviewQuestion.count({ where: { ownerId: userId, NOT: { team: { members: { some: { userId: { not: userId } } } } } } }),
         prismaClient.roomMessage.count({ where: { userId } }),
         prismaClient.interview.count({ where: { room: { ...own, visibility: 'PRIVATE' } } }),
         prismaClient.interview.count({ where: { ...stillPlanned(), room: { ...own, visibility: 'PRIVATE' } } }),
@@ -50,7 +61,7 @@ async function summary(userId: string): Promise<AccountSummary> {
         prismaClient.interview.count({ where: { room: asCandidate(userId) } }),
         prismaClient.callRecording.count({ where: { call: { room: { OR: [own, asCandidate(userId)] } } } })
     ]);
-    return { started: false, counts: { boards, problems, submissions, questions, messages, interviews, planned, practiceRounds, candidateIn, recordings } };
+    return { started: false, counts: { teams, ownTeams, candidates, boards, problems, submissions, questions, messages, interviews, planned, practiceRounds, candidateIn, recordings } };
 }
 
 /**
@@ -59,7 +70,7 @@ async function summary(userId: string): Promise<AccountSummary> {
  */
 async function deleteRecordings(userId: string, until: number): Promise<boolean> {
     const calls = await prismaClient.roomCall.findMany({
-        where: { ...recorded(), room: { OR: [{ adminId: userId }, asCandidate(userId)] } }, select: { roomId: true }, distinct: ['roomId']
+        where: { ...recorded(), room: { OR: [ownRooms(userId), asCandidate(userId)] } }, select: { roomId: true }, distinct: ['roomId']
     });
     if (calls.length && !isVideoReady()) throw new HttpError(502, 'The video service is not set up, so your call recordings cannot be deleted now.');
     const orNotReady = (e: unknown) => {
@@ -76,6 +87,34 @@ async function deleteRecordings(userId: string, until: number): Promise<boolean>
         await deleteRoomRecordings(roomId).catch(orNotReady);
     }
     return true;
+}
+
+/** Before their rooms go, so that the rounds, scores and questions of a team are not among them. */
+async function leaveTeams(userId: string): Promise<void> {
+    const teams = await prismaClient.teamMember.findMany({ where: { userId }, select: { teamId: true } });
+    for (const { teamId } of teams) {
+        const left = await takeOutOfTeam(teamId, userId, { by: userId, accountDeleted: true });
+        for (const roomId of left?.roomIds ?? []) await removeFromCall(roomId, userId);
+        // What fails here is tried again by the daily run
+        for (const id of left?.reminderIds ?? []) await syncReminders(id).catch(e => console.error('Could not update the reminders of an interview:', e instanceof Error ? e.message : e));
+    }
+}
+
+/** Teams that had this person as a candidate keep the rounds and the decision, and no longer know who it was. */
+async function leaveCandidatePages(userId: string, person: Person): Promise<void> {
+    // And teams that invited them by email forget the address
+    await prismaClient.teamInvite.deleteMany({ where: { email: { in: person.emails } } });
+    const isTheirs = { OR: [{ email: { in: person.emails } }, { interviews: { some: { room: { members: { some: { userId, role: 'CANDIDATE' as const } } } } } }] };
+    const pages = await prismaClient.candidate.findMany({ where: isTheirs, select: { id: true } });
+    for (const { id } of pages) {
+        await prismaClient.$transaction(async tx => {
+            await tx.$queryRaw`SELECT "id" FROM "Candidate" WHERE "id" = ${id} FOR UPDATE`;
+            // The team may have given the page to somebody else since we looked
+            const page = await tx.candidate.findFirst({ where: { id, ...isTheirs }, select: { name: true, email: true, notes: true } });
+            if (!page) return;
+            await tx.candidate.updateMany({ where: { id }, data: { name: NO_CANDIDATE, email: null, notes: withoutPerson(page, person) } });
+        });
+    }
 }
 
 /** false when the time ran out before everything was gone. */
@@ -102,14 +141,32 @@ async function deleteOwnRooms(userId: string, until: number, notTold: Set<string
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** What we write in place of a name */
+const SOMEONE = 'the candidate';
 /** Takes a name or an address out of a text that others wrote. */
 export function without(text: string | null, { emails, names }: Person): string | null {
     const replace = (from: string, known: string[], before: string, after: string) =>
-        known.length ? from.replace(new RegExp(`(?<!${before})(?:${known.map(escaped).join('|')})(?!${after})`, 'giu'), 'the candidate') : from;
+        known.length ? from.replace(new RegExp(`(?<!${before})(?:${known.map(escaped).join('|')})(?!${after})`, 'giu'), SOMEONE) : from;
     if (!text) return text;
     // jo.ann@x.test and ann@x.test.au are the addresses of others, but a full stop can follow
     const withoutEmails = replace(text, emails, '[\\p{L}\\p{N}._%+-]', '[\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}]');
     return replace(withoutEmails, names, '[\\p{L}\\p{N}]', '[\\p{L}\\p{N}]');
+}
+
+/** The notes on the page of a candidate, without that person. "Asha" alone is this candidate too, and not any word. */
+export function withoutPerson(page: { name: string; email: string | null; notes: string }, person: Person): string {
+    // A page that was cleared before has no name to look for
+    const name = page.name === NO_CANDIDATE ? '' : page.name;
+    const notes = without(page.notes, {
+        emails: [...person.emails, ...(page.email ? [page.email] : [])], names: [...person.names, ...(name.includes(' ') ? [name] : [])]
+    }) ?? '';
+    // Our own words must stay, and one letter says nothing. Longer ones first, so that Ann does not cut Ann-Marie.
+    const words = [name, ...person.words ?? []].flatMap(part => part.split(/[^\p{L}\p{M}\p{N}'’-]+/u))
+        .filter(word => [...word].length > 1 && !SOMEONE.split(' ').includes(word.toLowerCase()))
+        .flatMap(word => [word, word[0]!.toUpperCase() + word.slice(1)])
+        .sort((a, b) => b.length - a.length);
+    // Not in every spelling: "will" is a word, and Will is a name
+    return words.length ? notes.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...new Set(words)].map(escaped).join('|')})(?![\\p{L}\\p{N}])`, 'gu'), SOMEONE) : notes;
 }
 
 /** The interview stays with its scores and the work. Whoever ran it no longer sees who it was. */
@@ -199,11 +256,14 @@ async function deleteAccount(userId: string): Promise<DeleteAccountResult> {
 
     const person = await personOf(userId);
     if (!await deleteRecordings(userId, until)) return working();
+    await leaveTeams(userId);
     if (!await deleteOwnRooms(userId, until, notTold)) return working();
+    await leaveCandidatePages(userId, person);
     await leaveInterviewsAsCandidate(userId, person);
     await deleteRest(userId);
     forgetUser(userId);
     // What another window, or a request that was already on its way, saved until then
+    await leaveTeams(userId);
     if (!await deleteOwnRooms(userId, Date.now() + WORK_MS, notTold)) return working();
     await deleteRest(userId);
     await forgetPerson(userId, NOBODY);

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AiReviewSchema } from '@repo/common/interview';
 
 const db = vi.hoisted(() => {
-    const names = ['user', 'room', 'interview', 'interviewReview', 'interviewNote', 'roomInvite', 'roomMember', 'interviewQuestion', 'codeDocument'];
+    const names = ['user', 'room', 'interview', 'interviewReview', 'interviewNote', 'roomInvite', 'roomMember', 'interviewQuestion', 'codeDocument', 'candidate', 'teamMember'];
     const methods = ['findUnique', 'findFirst', 'findMany', 'create', 'update', 'updateMany', 'upsert', 'deleteMany', 'count'];
     const models: any = Object.fromEntries(
         names.map(n => [n, Object.fromEntries(methods.map(m => [m, vi.fn()]))])
@@ -53,6 +53,8 @@ let rooms: any[], members: any[], interviews: any[], reviews: any[], invites: an
 function matches(row: any, where: any = {}): boolean {
     return Object.entries(where).every(([key, want]: [string, any]) => {
         if (key === 'OR') return want.some((w: any) => matches(row, w));
+        // `team: { members: { some } }`: these rows have no team
+        if (key === 'team') return !!row.team;
         if (!(want instanceof Object)) return row[key] === want;
         const has = row[key];
         return Object.entries(want).every(([op, value]: [string, any]) => {
@@ -127,12 +129,12 @@ beforeEach(() => {
         invite('elsewhere', 'e', 'CANDIDATE', { roomId: OTHER })
     ];
 
-    questions = [{ id: 1, ownerId: 'owner', content: own, updatedAt: new Date(0) }, { id: 2, ownerId: 'owner', content: { title: 'Half' }, updatedAt: new Date(0) }];
+    questions = [{ id: 1, ownerId: 'owner', teamId: null, content: own, updatedAt: new Date(0) }, { id: 2, ownerId: 'owner', teamId: null, content: { title: 'Half' }, updatedAt: new Date(0) }];
     db.interviewQuestion.findFirst.mockImplementation(async ({ where }: any) => questions.find(q => matches(q, where)) ?? null);
     db.interviewQuestion.findMany.mockImplementation(async ({ where }: any) => questions.filter(q => matches(q, where)));
     db.interviewQuestion.count.mockImplementation(async ({ where }: any) => questions.filter(q => matches(q, where)).length);
     db.interviewQuestion.create.mockImplementation(async ({ data }: any) => {
-        const row = { id: 9, updatedAt: new Date(0), ...data }; questions.push(row); return row;
+        const row = { id: 9, teamId: null, updatedAt: new Date(0), ...data }; questions.push(row); return row;
     });
     db.interviewQuestion.updateMany.mockImplementation(updateMany(() => questions));
     db.interviewQuestion.deleteMany.mockImplementation(async ({ where }: any) => {
@@ -394,7 +396,7 @@ describe('creating', () => {
         const { data } = db.room.create.mock.calls[0]![0];
         expect(data).toMatchObject({
             adminId: 'u', visibility, problemId: 'parking-lot',
-            members: { create: { userId: 'u', role: 'OWNER' } }, interview: { create: { aiEnabled: false } }
+            members: { create: [{ userId: 'u', role: 'OWNER' }] }, interview: { create: { aiEnabled: false } }
         });
         expect(data.slug).toMatch(/^lld-[0-9a-f-]{36}$/);
         // Practice is closed until it is shared
@@ -784,6 +786,22 @@ describe('removing a person', () => {
         expect((await call('owner', 'DELETE', '/2/members/int')).status).toBe(200);
         expect((await call('int', 'GET', '/2')).status).toBe(403);
     });
+
+    it('someone who took over a round and interviews in it stays its interviewer', async () => {
+        // They would see the scores of the others before giving their own
+        rooms.find(r => r.id === COMPANY)!.adminId = 'int';
+        expect((await call('int', 'DELETE', '/2/members/int')).status).toBe(404);
+        expect(members.some(m => m.userId === 'int')).toBe(true);
+        expect((await call('int', 'DELETE', '/2/members/cand')).status).toBe(200);
+    });
+});
+
+it.each([['in the team', 'MEMBER', 200], ['from outside', null, 403]])('an interviewer %s changes the address of its candidate', async (_, role, status) => {
+    Object.assign(interviews.find(i => i.roomId === COMPANY)!, { teamId: 7, candidateId: 5 });
+    db.teamMember.findUnique.mockResolvedValue(role && { role });
+    const plan = { title: 'Round', startsAt: null, candidateNotes: null, roundMinutes: 60 };
+    expect((await call('int', 'PUT', '/2/schedule', { ...plan, candidateEmail: 'new@x.test' })).status).toBe(status);
+    expect(db.candidate.updateMany.mock.calls).toEqual(role ? [[{ where: { id: 5, teamId: 7 }, data: { email: 'new@x.test' } }]] : []);
 });
 
 describe('invites', () => {

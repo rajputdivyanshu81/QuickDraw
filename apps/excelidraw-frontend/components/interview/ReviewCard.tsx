@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import { formatDate } from "@/lib/interview-labels";
-import type { Review } from "@/lib/interviews-api";
+import type { AiReview, HumanReview, Review } from "@/lib/interviews-api";
 import { RUBRIC, levelName } from "@/lib/rubric";
 import { ErrorNote } from "./ErrorNote";
 
@@ -21,33 +21,39 @@ export function ReviewCard({ review, isMine = false, isPractice = false, sharing
             <h3>{isAi ? "AI feedback" : isPractice ? "Your own score" : `${review.authorName ?? "Interviewer"}${isMine ? " (you)" : ""}`}</h3>
             <small>{formatDate(review.createdAt)}</small>
             {isAi && <p className="iv-hint">Written by AI. It can be wrong, so check it against the board and code. Quotes are from the candidate's work.</p>}
-            <dl className="iv-scores">
-                {review.author === "AI"
-                    ? RUBRIC.map(({ key, label }) => {
-                        const rating = review.scores[key];
-                        // Missing means the AI may not score it. null means there was nothing to read.
-                        if (rating === undefined) return null;
-                        return (
-                            <div key={key}>
-                                <dt>{label}</dt>
-                                <dd>{rating ? <Score value={rating.score} /> : "No code to assess"}</dd>
-                                {rating && (
-                                    <dd className="iv-evidence">
-                                        <blockquote>{rating.citation}</blockquote>
-                                        <p>{rating.comment}</p>
-                                    </dd>
-                                )}
-                            </div>
-                        );
-                    })
-                    : RUBRIC.map(({ key, label }) => {
-                        const score = review.scores[key];
-                        return score && <div key={key}><dt>{label}</dt><dd><Score value={score} /></dd></div>;
-                    })}
-            </dl>
+            <Scores review={review} />
             <p className="iv-text">{review.summary}</p>
             {sharing && <Sharing reviewId={review.id} shared={review.shared === true} {...sharing} />}
         </article>
+    );
+}
+
+export function Scores({ review }: { review: Pick<HumanReview, "author" | "scores"> | Pick<AiReview, "author" | "scores"> }) {
+    return (
+        <dl className="iv-scores">
+            {review.author === "AI"
+                ? RUBRIC.map(({ key, label }) => {
+                    const rating = review.scores[key];
+                    // Missing means the AI may not score it. null means there was nothing to read.
+                    if (rating === undefined) return null;
+                    return (
+                        <div key={key}>
+                            <dt>{label}</dt>
+                            <dd>{rating ? <Score value={rating.score} /> : "No code to assess"}</dd>
+                            {rating && (
+                                <dd className="iv-evidence">
+                                    <blockquote>{rating.citation}</blockquote>
+                                    <p>{rating.comment}</p>
+                                </dd>
+                            )}
+                        </div>
+                    );
+                })
+                : RUBRIC.map(({ key, label }) => {
+                    const score = review.scores[key];
+                    return score && <div key={key}><dt>{label}</dt><dd><Score value={score} /></dd></div>;
+                })}
+        </dl>
     );
 }
 

@@ -339,3 +339,29 @@
   .iv-work canvas, .iv-entry { break-inside: avoid; }
   .iv h2, .iv h3, .iv figcaption { break-after: avoid; }
 }
+
+/* Teams and candidates */
+.tm-switch { max-width: 320px; margin-bottom: 32px; }
+.tm-narrow { max-width: 460px; }
+.tm-form { max-width: 760px; }
+.tm-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 24px 14px; }
+.iv-list .tm-person { flex-wrap: wrap; }
+.tm-person .iv-confirm { flex-basis: 100%; margin: 0; }
+.tm-filters { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 14px; margin-top: 32px; }
+.tm-status { flex-shrink: 0; padding: 3px 10px; border: 1px solid var(--iv-edge); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.tm-status.is-offer { border-color: var(--iv-accent); background: var(--iv-accent); color: var(--iv-on-accent); }
+.tm-status.is-rejected { color: var(--iv-muted); }
+.tm-status.is-on_hold { border-style: dashed; }
+.tm-decision { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 14px; }
+.tm-decision .iv-hint { margin: 0; }
+.tm-review { margin-top: 12px; border: 1px solid var(--iv-line); }
+.tm-review summary { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; font-weight: 600; cursor: pointer; }
+.tm-review summary::before { content: "+"; width: 12px; color: var(--iv-muted); }
+.tm-review[open] summary::before { content: "−"; }
+.tm-review summary span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tm-review summary b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tm-review > :not(summary) { margin: 0; padding: 0 14px 12px; }
+@media (max-width: 560px) { .tm-filters { grid-template-columns: minmax(0, 1fr); } }
+.tm-share { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; color: var(--iv-muted); font-size: 14px; }
+.iv .tm-share select { max-width: 220px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--iv-edge); background: var(--iv-field); color: var(--iv-text); font: inherit; }
+.iv .tm-choice { margin-top: 16px; }

@@ -8,6 +8,7 @@ import { useInterviewsApi, useLoad } from "@/hooks/useInterviews";
 import { ROLE_LABELS, formatDate, hasQuestion, interviewRoomPath, interviewTitle, problemTitle } from "@/lib/interview-labels";
 import { canControl, type InterviewDetails, type Report } from "@/lib/interviews-api";
 import { fullWhen } from "@/lib/schedule";
+import { candidatePath, planNextPath } from "@/lib/teams";
 import { AiSwitch } from "./AiSwitch";
 import { CancelInterview } from "./CancelInterview";
 import { EditInterview } from "./EditInterview";
@@ -77,11 +78,15 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                     )}
                 </div>
                 <div className="iv-row iv-actions">
+                    {inCharge && interview.teamId && interview.candidateId && (
+                        <Link href={candidatePath(interview.teamId, interview.candidateId)} className="iv-link">Candidate page</Link>
+                    )}
                     {!interview.roomClosed && <Link href={interviewRoomPath(roomId)} className="qd-btn">Open the room</Link>}
                     {canPlan && !interview.cancelledAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => setOpen("edit")}>Edit</button>}
                     {canPlan && !interview.cancelledAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => setOpen("cancel")}>Cancel interview</button>}
                     {inCharge && isCompany && <Link href={`/interviews/${roomId}/console`} target="_blank" className="qd-btn qd-btn-quiet">Open my private window</Link>}
-                    {inCharge && hasQuestion(interview) && <Again roomId={roomId} isCompany={isCompany} />}
+                    {inCharge && interview.teamId && <Link href={planNextPath(interview.teamId, interview)} className="qd-btn qd-btn-quiet">Plan it for another candidate</Link>}
+                    {inCharge && !interview.teamId && hasQuestion(interview) && <Again roomId={roomId} isCompany={isCompany} />}
                     {inCharge && interview.startedAt && <button type="button" className="qd-btn qd-btn-quiet" onClick={() => window.print()}>Print or save as PDF</button>}
                 </div>
             </div>

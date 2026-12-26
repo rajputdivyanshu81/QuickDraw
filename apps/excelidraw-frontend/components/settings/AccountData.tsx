@@ -18,8 +18,8 @@ export function AccountData() {
         setLoaded(0);
         try {
             const file = await collectData(api.accountData, setLoaded);
-            saveFile(file, `quickdraw-data-${new Date().toISOString().slice(0, 10)}.json`);
-            setStatus("Your file is ready. Look in your downloads.");
+            saveFile(file, `quickdraw-data-${new Date().toISOString().slice(0, 10)}.html`);
+            setStatus("Your file is ready. Open it from your downloads, in any browser.");
         } catch (e) {
             setError(e);
         } finally {
@@ -31,8 +31,8 @@ export function AccountData() {
         <section className="iv-section" aria-labelledby="your-data-title">
             <h2 id="your-data-title">Your data</h2>
             <p className="iv-lead">
-                One file (JSON) with your boards, code, practice, submissions, interviews, questions and messages. Call recordings are not in it. Download those
-                on the Recordings page.
+                One page that you can read, search and print, also without the internet. It has your boards as pictures, and your code, practice, submissions,
+                interviews, questions and messages. Call recordings are not in it. Download those on the Recordings page.
             </p>
             <div className="iv-row iv-again">
                 <button type="button" className="qd-btn qd-btn-quiet" disabled={loaded !== null} onClick={download}>

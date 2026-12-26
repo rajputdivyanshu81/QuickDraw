@@ -85,6 +85,16 @@ A few minutes after you stop, the video is under **My interviews**, then **Recor
 
 If you use Meet or Zoom instead, choose **Open the room without video**.
 
+### Interview as a team
+
+1. Open **Team** under **Interviews** and make a team. Enter the email address of each person, and QuickDraw sends them an invite link. You can also copy a link and send it yourself. A link works once, for a week.
+2. Open **Candidates** and add a candidate. Only your team sees the page, the notes and the status.
+3. Press **Plan a round** and choose who interviews with you. They find it under **My interviews**.
+4. Afterwards everyone fills in their scorecard. The people you chose see the scores of others only after giving their own. You planned the round, so you see them at any time.
+5. An admin chooses **Offer**, **Rejected** or **On hold** on the page of the candidate. QuickDraw does not tell the candidate.
+
+To share a question, choose your team in **Who can use it** on **My questions**. If someone leaves the team, the rounds, scores and shared questions stay.
+
 ### Emails to the candidate
 
 After you press **Send invitation**, the candidate and the person who booked the interview get a reminder one day and one hour before the start. If you change the time or cancel, the candidate gets an email about it. Tell them about other changes yourself.
@@ -133,8 +143,8 @@ The assistant can read class diagrams, sequence diagrams and arrows that join tw
 
 In **Settings** you can:
 
-- **Download my data**: one JSON file with your boards, code, practice, questions, interviews and messages. Call recordings are not in it.
-- **Delete my account**: you first see what will be deleted, and then type a word. Your boards, practice and the interviews you made go, with their recordings. Planned interviews are cancelled first. What you drew on boards of others, and interviews where you were the candidate, stay without your name. You cannot undo it.
+- **Download my data**: one page (HTML) that opens in any browser, with your boards as pictures and your code, practice, questions, interviews and messages. You can print it or save it as a PDF. Call recordings are not in it.
+- **Delete my account**: you first see what will be deleted, and then type a word. Your boards, practice and the interviews you made go, with their recordings. Rounds, scores and questions of a team stay with it, unless you are alone in it. Planned interviews are cancelled first. What you drew on boards of others, and interviews where you were the candidate, stay without your name. You cannot undo it.
 
 If something fails halfway, press the button again. It goes on where it stopped.
 

@@ -7,12 +7,14 @@ import { useInterviewsApi, useNow, useUpcoming } from "@/hooks/useInterviews";
 import { interviewTitle } from "@/lib/interview-labels";
 import { canControl, type Interview, type LiveInterview } from "@/lib/interviews-api";
 import { defaultWhen, readSchedule, whenLabel } from "@/lib/schedule";
+import { idFrom } from "@/lib/teams";
+import { RoundPicker, useRoundPicker } from "@/components/team/RoundPicker";
 import { AI_EXPLANATION, Switch } from "./AiSwitch";
 import { ErrorNote } from "./ErrorNote";
 import { UpcomingList, isWaiting } from "./InterviewRow";
 import { INVITE_HOURS, InviteLink, readyInvite, type ReadyInvite } from "./InviteLink";
 import { InviteManager } from "./InviteManager";
-import { QuestionPicker, ownQuestion, useQuestionPicker } from "./QuestionPicker";
+import { QuestionPicker, builtInQuestion, ownQuestion, useQuestionPicker } from "./QuestionPicker";
 import { EMPTY_FORM, ScheduleFields } from "./ScheduleFields";
 import { SendInvitation, canSend } from "./SendInvitation";
 
@@ -50,7 +52,10 @@ export function ScheduleInterview() {
 function BookForm({ onBooked }: { onBooked: (interview: LiveInterview) => void }) {
     const api = useInterviewsApi();
     // From "Use in an interview" on My questions
-    const picker = useQuestionPicker(ownQuestion(useSearchParams().get("question")));
+    const params = useSearchParams();
+    const picker = useQuestionPicker(ownQuestion(params.get("question")) ?? builtInQuestion(params.get("track"), params.get("problem")));
+    // From "Plan a round" on the page of a candidate
+    const who = useRoundPicker(idFrom(params.get("team")), idFrom(params.get("candidate")));
     const [form, setForm] = useState(EMPTY_FORM);
     const [aiEnabled, setAiEnabled] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -63,12 +68,13 @@ function BookForm({ onBooked }: { onBooked: (interview: LiveInterview) => void }
     const book = async (e: FormEvent) => {
         e.preventDefault();
         setError(null);
-        const read = readSchedule(form, Date.now());
+        // A wrong address may be left in the field that a team hides
+        const read = readSchedule(who.teamId ? { ...form, email: "" } : form, Date.now());
         setProblem("problem" in read ? read.problem : null);
-        if ("problem" in read || !picker.isReady) return;
+        if ("problem" in read || !picker.isReady || !who.isReady) return;
         setBusy(true);
         try {
-            const { interview } = await api.create({ mode: "company", schedule: read.schedule, roundMinutes: form.minutes, aiEnabled, ...picker.choice });
+            const { interview } = await api.create({ mode: "company", schedule: read.schedule, team: who.round, roundMinutes: form.minutes, aiEnabled, ...picker.choice });
             onBooked(interview);
         } catch (e) {
             setError(e);
@@ -80,7 +86,8 @@ function BookForm({ onBooked }: { onBooked: (interview: LiveInterview) => void }
         <section aria-labelledby="iv-book-title">
             <h2 id="iv-book-title">New interview</h2>
             <form className="iv-form" onSubmit={book}>
-                <ScheduleFields form={form} onChange={(change) => setForm((current) => ({ ...current, ...change }))} />
+                <RoundPicker picker={who} />
+                <ScheduleFields hasCandidate={!!who.teamId} form={form} onChange={(change) => setForm((current) => ({ ...current, ...change }))} />
                 <QuestionPicker picker={picker} none={{ name: "Choose later", about: "You choose it in the room, before you start." }} returnTo="/interviews/schedule" />
                 <Switch
                     label="AI interviewer"
@@ -90,7 +97,7 @@ function BookForm({ onBooked }: { onBooked: (interview: LiveInterview) => void }
                 />
                 {problem && <p role="alert" className="iv-alert">{problem}</p>}
                 {error !== null && <ErrorNote error={error} returnTo="/interviews/schedule" />}
-                <button type="submit" className="qd-btn" disabled={busy || !picker.isReady}>{busy ? "Booking…" : "Book interview"}</button>
+                <button type="submit" className="qd-btn" disabled={busy || !picker.isReady || !who.isReady}>{busy ? "Booking…" : "Book interview"}</button>
             </form>
         </section>
     );

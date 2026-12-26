@@ -1,18 +1,7 @@
 import type { AccountDataPart } from "@repo/common/account";
 import { WS_URL } from "@/config";
-import { readSavedCode } from "./code-files";
+import type { Paint } from "./account-file";
 import { InterviewApiError } from "./interviews-api";
-
-/** The server sends the code of a room as a Yjs update. In the file it becomes readable text. */
-function withReadableCode(item: unknown): unknown {
-    const { code, ...rest } = item as { code?: string | null };
-    if (!code) return rest;
-    try {
-        return { ...rest, code: readSavedCode(code) };
-    } catch {
-        return item; // better as it was saved than not at all
-    }
-}
 
 const WAIT_MS = 30_000;
 /** The server allows a number of parts in ten minutes. Someone with more than that waits, and does not start again. */
@@ -27,9 +16,12 @@ async function patiently<T>(work: () => Promise<T>): Promise<T> {
     }
 }
 
-/** Loads every part and makes one JSON file. In pieces, because all of it can be too long for one text. */
-export async function collectData(load: (from?: string) => Promise<AccountDataPart>, onItems: (count: number) => void): Promise<Blob> {
-    const sections = new Map<string, string[]>();
+/** Only loaded for a download, because the pages do not need it. */
+const paintBoard: Paint = async (shapes) => (await import("@/draw")).boardPicture(shapes);
+
+/** Loads every part and makes one web page that anyone can read. */
+export async function collectData(load: (from?: string) => Promise<AccountDataPart>, onItems: (count: number) => void, paint = paintBoard): Promise<Blob> {
+    const file = (await import("./account-file")).createDataFile(paint);
     let count = 0;
     let first: string | undefined;
     let from: string | null | undefined;
@@ -39,23 +31,13 @@ export async function collectData(load: (from?: string) => Promise<AccountDataPa
         first ??= owner;
         if (owner !== first) throw new Error("You switched to another account. Start the download again.");
         for (const [name, items] of Object.entries(data)) {
-            const texts = sections.get(name) ?? [];
-            for (const item of items) texts.push(JSON.stringify(name === "rooms" ? withReadableCode(item) : item));
-            sections.set(name, texts);
+            await file.add(name, items);
             count += items.length;
         }
         onItems(count);
         from = next;
     } while (from);
-
-    const pieces: string[] = [`{\n"madeAt": ${JSON.stringify(new Date().toISOString())}`];
-    for (const [name, texts] of sections) {
-        pieces.push(`,\n${JSON.stringify(name)}: [`);
-        texts.forEach((text, i) => pieces.push(i ? ",\n" : "\n", text));
-        pieces.push("\n]");
-    }
-    pieces.push("\n}\n");
-    return new Blob(pieces, { type: "application/json" });
+    return file.finish();
 }
 
 export function saveFile(blob: Blob, name: string) {

@@ -10,6 +10,11 @@ export const AccountDataSchema = z.object({
 });
 
 export interface AccountCounts {
+    /** With other people in them. Their rounds and questions stay there, so the numbers below leave those out. */
+    teams: number;
+    /** Where they are alone, and the candidates in those. These go with the account. */
+    ownTeams: number;
+    candidates: number;
     boards: number;
     /** DSA problems they opened or solved. */
     problems: number;

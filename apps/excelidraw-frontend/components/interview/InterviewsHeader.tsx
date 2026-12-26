@@ -22,6 +22,8 @@ const PARTS: (Page & { pages?: Page[] })[] = [
         href: "/interviews", name: "Interviews", pages: [
             { href: "/interviews", name: "My interviews" },
             { href: "/interviews/schedule", name: "Schedule" },
+            { href: "/interviews/candidates", name: "Candidates" },
+            { href: "/interviews/team", name: "Team" },
             { href: "/interviews/questions", name: "My questions" },
             { href: "/interviews/recordings", name: "Recordings" },
         ]

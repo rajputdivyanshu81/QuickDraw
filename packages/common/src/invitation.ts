@@ -73,6 +73,33 @@ export function invitationText({ url, interview, expiresAt, videoCall = true, ti
     ].join('\n');
 }
 
+/** The email for someone who is asked to join a team. The names come from people, so each stays on one line. */
+export function teamInvitation({ url, team, from, isAdmin, expiresAt, timeZone }: {
+    url: string;
+    team: string;
+    /** null when we do not know their name */
+    from: string | null;
+    isAdmin: boolean;
+    expiresAt: string;
+    timeZone?: string;
+}): { subject: string; text: string } {
+    const name = team.replace(/\s+/g, ' ');
+    return {
+        subject: `Join the team ${name} on QuickDraw`,
+        text: [
+            `${from ? `${from.replace(/\s+/g, ' ')} invites you` : 'You are invited'} to join the team "${name}" on QuickDraw${isAdmin ? ' as an admin' : ''}.`,
+            '',
+            'A team interviews together. It shares its candidates and questions, and keeps every round of a candidate on one page.',
+            '',
+            `Join here: ${url}`,
+            'Sign in or sign up when you open it, with the account you want to use. The link works once, for one person.',
+            `It stops working on ${fullWhen(expiresAt, timeZone)}. Once you have joined, find the team at ${new URL(url).origin}/interviews/team.`,
+            '',
+            'QuickDraw sent this because an admin of the team entered this email address. If you do not expect it, ignore it. Replies do not reach them.'
+        ].join('\n')
+    };
+}
+
 const MINUTE = 60_000;
 /** How long before the start people are reminded. */
 export const REMINDERS = [

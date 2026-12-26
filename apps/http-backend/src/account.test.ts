@@ -6,11 +6,11 @@ import { HttpError } from './http.js';
 /** What was done, in order. */
 const order = vi.hoisted(() => [] as string[]);
 const table = vi.hoisted(() => () => ({
-    count: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), upsert: vi.fn()
+    count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(), update: vi.fn(), upsert: vi.fn()
 }));
 const db = vi.hoisted(() => {
     const names = ['user', 'room', 'roomMessage', 'roomMember', 'roomInvite', 'roomCall', 'callRecording', 'interview', 'interviewQuestion', 'interviewNote',
-        'interviewReview', 'dsaProgress', 'dsaSubmission', 'dsaDay', 'emailUse', 'chat', 'payment'] as const;
+        'interviewReview', 'dsaProgress', 'dsaSubmission', 'dsaDay', 'emailUse', 'chat', 'payment', 'team', 'teamMember', 'teamInvite', 'candidate'] as const;
     return { ...Object.fromEntries(names.map(n => [n, table()])) as Record<typeof names[number], ReturnType<typeof table>>, $transaction: vi.fn(), $queryRaw: vi.fn() };
 });
 const steps = vi.hoisted(() => ({
@@ -30,7 +30,7 @@ vi.mock('./rooms.js', pick('deleteRows'));
 vi.mock('./reminders.js', pick('stopReminders', 'syncReminders', 'syncRemindersLater'));
 vi.mock('./video.js', pick('forgetPerson', 'isVideoReady'));
 
-const { finishDeletions, without } = await import('./account.ts');
+const { finishDeletions, without, withoutPerson } = await import('./account.ts');
 let server: Server, base: string, who = 0, me: string;
 beforeAll(async () => {
     process.env.CLERK_SECRET_KEY = 'x';
@@ -60,6 +60,8 @@ beforeEach(() => {
     db.interview.findMany.mockResolvedValue([asCandidate()]);
     db.interview.findUnique.mockResolvedValue({ title: 'Backend, Asha Rao', candidateNotes: 'Mail asha@x.test' });
     db.interview.updateMany.mockResolvedValue({ count: 1 });
+    db.teamMember.findMany.mockResolvedValue([]);
+    db.candidate.findMany.mockResolvedValue([]);
     db.$queryRaw.mockImplementation(async () => { order.push('lock'); });
     db.$transaction.mockImplementation(async (work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
     steps.isVideoReady.mockReturnValue(true);
@@ -102,6 +104,7 @@ describe('deleting', () => {
         expect(db.interviewQuestion.deleteMany).toHaveBeenCalledWith({ where: { ownerId: me } });
         expect(db.interviewNote.deleteMany).toHaveBeenCalledWith({ where: { authorId: me } });
         for (const [query] of db.room.findMany.mock.calls) expect(query.where).toEqual({ adminId: me });
+        expect(db.teamMember.findMany).toHaveBeenCalledWith({ where: { userId: me }, select: { teamId: true } });
         expect(db.user.update.mock.calls[0]![0].where).toEqual({ id: me });
         expect(db.chat.deleteMany).not.toHaveBeenCalled(); // drawings on boards of others stay
     });
@@ -114,6 +117,17 @@ describe('deleting', () => {
         const { data } = db.user.update.mock.calls[0]![0];
         expect(data).toMatchObject({ name: 'Deleted account', photo: null });
         expect(data.email).toMatch(/^pending-[\w-]{36}@deleted\.invalid$/);
+    });
+
+    it('clears the page a team has about them, and not one that is about somebody else by now', async () => {
+        db.candidate.findMany.mockResolvedValue([{ id: 5 }, { id: 6 }]);
+        db.candidate.findFirst.mockResolvedValueOnce({ name: 'Asha R.', email: 'work@x.test', notes: 'Asha was good. Write to work@x.test' }).mockResolvedValue(null);
+        await remove();
+        const [first] = db.candidate.findFirst.mock.calls[0]!;
+        expect(first.where).toEqual({ id: 5, ...db.candidate.findMany.mock.calls[0]![0].where });
+        expect(db.candidate.updateMany).toHaveBeenCalledExactlyOnceWith({
+            where: { id: 5 }, data: { name: 'Deleted candidate', email: null, notes: 'the candidate was good. Write to the candidate' }
+        });
     });
 
     it('takes name and address out of interviews where they were the candidate', async () => {
@@ -294,10 +308,11 @@ it('lets a deleted account do nothing but finish the deletion', async () => {
 
 it('counts only what belongs to this person', async () => {
     for (const name of ['room', 'dsaProgress', 'dsaSubmission', 'interviewQuestion', 'roomMessage', 'interview', 'callRecording'] as const) db[name].count.mockResolvedValue(3);
+    for (const name of ['team', 'teamMember', 'candidate'] as const) db[name].count.mockResolvedValue(3);
     const { body } = await call('/account');
     expect(body).toMatchObject({ started: false, counts: { boards: 3, planned: 3, candidateIn: 3, recordings: 3 } });
-    expect(Object.keys(body.counts)).toHaveLength(10);
-    for (const name of ['room', 'dsaProgress', 'interview', 'callRecording'] as const) for (const [query] of db[name].count.mock.calls) expect(JSON.stringify(query)).toContain(`"${me}"`);
+    expect(Object.keys(body.counts)).toHaveLength(13);
+    for (const name of ['room', 'dsaProgress', 'interview', 'callRecording', 'team', 'candidate'] as const) for (const [query] of db[name].count.mock.calls) expect(JSON.stringify(query)).toContain(`"${me}"`);
 });
 
 it.each([
@@ -309,6 +324,17 @@ it.each([
     [null, null]
 ])('takes the person out of %j', (text, result) => {
     expect(without(text, { emails: ['asha@x.test'], names: ['Asha Rao'] })).toBe(result);
+});
+
+it('takes parts of the name out of the page about someone, and gives the same when it is done twice', () => {
+    const person = { emails: ['asha@x.test'], names: ['Asha Rao'], words: ['Asha', 'Rao'] };
+    const page = { name: 'asha will', email: null, notes: 'Asha Rao: ASHA RAO. Asha will do it, Will said. The candidate and the Raoul team like Rao.' };
+    const once = withoutPerson(page, person);
+    expect(once).toBe('the candidate: the candidate. the candidate do it, the candidate said. The candidate and the Raoul team like the candidate.');
+    expect(withoutPerson({ name: 'Deleted candidate', email: null, notes: once }, person)).toBe(once);
+    // One letter, and words that we write ourselves, are not names
+    expect(withoutPerson({ name: 'A Candidate', email: null, notes: 'A Candidate, the A team' }, { emails: [], names: [] })).toBe('the candidate, the A team');
+    expect(withoutPerson({ name: 'C++ (Dan)', email: null, notes: 'Knows C++ and Dan' }, { emails: [], names: [] })).toBe('Knows C++ and the candidate');
 });
 
 it('leaves a text alone when nothing is known about the person', () => {
@@ -327,7 +353,23 @@ describe('the copy of the data', () => {
         expect(candidate.select).not.toHaveProperty('notes');
         expect(candidate.select).not.toHaveProperty('setup');
         expect(db.interviewNote.findMany.mock.calls[0]![0].where.authorId).toBe(me);
-        expect(db.user.findUnique.mock.calls.at(-1)![0].select).toEqual({ name: true, email: true });
+        // The address in our own table can be made up, so it is the confirmed one of the login
+        expect(db.user.findUnique.mock.calls.at(-1)![0].select).toEqual({ name: true });
+        expect(body.data.profile[0]).toMatchObject({ email: 'asha@x.test', otherEmails: [] });
+    });
+
+    it('makes no copy without the real address', async () => {
+        steps.getUser.mockRejectedValue(new Error('offline'));
+        expect((await call('/account/data')).status).toBe(502);
+    });
+
+    it('names a room of someone else only while they are in it', async () => {
+        const row = (id: number, roomId: number) => ({ id, roomId, message: 'hi', createdAt: new Date() });
+        db.roomMessage.findMany.mockResolvedValue([row(1, 9), row(2, 10)]);
+        db.room.findMany.mockResolvedValue([{ id: 9, slug: 'x', title: null, interview: { title: 'Round one' } }]);
+        const { body } = await call('/account/data?from=messages:0');
+        expect(body.data.messages.map((m: any) => m.roomName)).toEqual(['Round one', undefined]);
+        expect(db.room.findMany.mock.calls[0]![0].where).toEqual({ id: { in: [9, 10] }, OR: [{ adminId: me }, { members: { some: { userId: me } } }] });
     });
 
     it('goes through rooms, messages and drawings, and ends', async () => {

@@ -3,24 +3,28 @@ import { Router } from 'express';
 import type { Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import {
-    AcceptInviteSchema, AiRatingSchema, AiScoresSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
+    AcceptInviteSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
     CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
-    RevealHintSchema, ScorecardSchema, ScoresSchema, SendInvitationSchema, ShareReviewSchema, ShowProblemSchema, type Schedule, type Setup
+    RevealHintSchema, ScorecardSchema, SendInvitationSchema, ShareReviewSchema, ShowProblemSchema, type Schedule, type Setup
 } from '@repo/common/interview';
+import type { TeamRound } from '@repo/common/team';
 import { calledIn, fullWhen, invitationSubject, invitationText } from '@repo/common/invitation';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { newShareKey } from '@repo/db/share-key';
+import { lockTeam, teamRole } from '@repo/db/team-access';
 import { holdAccount } from '@repo/db/user-sync';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { endRoomCall, removeFromCall } from './calls.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
+import { checkInterviewers, prepareRound } from './candidates.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { cluesFor, problemOf, readCluesUsed, readSetup } from './problem.js';
 import { loadReadyQuestion } from './questions.js';
 import { FOOTER, stopReminders, syncReminders, syncRemindersLater } from './reminders.js';
+import { averageScore, pickScores } from './scores.js';
 import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
 
@@ -44,7 +48,7 @@ const interviewFields = {
     id: true, roomId: true, stage: true, stageEndsAt: true, startedAt: true, endedAt: true,
     aiEnabled: true, revealedHints: true, createdAt: true, pausedSeconds: true, setup: true, cluesUsed: true,
     title: true, startsAt: true, candidateEmail: true, candidateNotes: true, cancelledAt: true,
-    invitedAt: true, timeZone: true, reminderBatch: true,
+    invitedAt: true, timeZone: true, reminderBatch: true, teamId: true, candidateId: true,
     room: { select: { track: true, problemId: true, visibility: true } }
 } as const;
 
@@ -143,6 +147,9 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
         ...(canControlInterview(role) && {
             candidateEmail: interview.candidateEmail,
             invitedAt: interview.invitedAt,
+            // Never for the candidate, who could learn from it that there is a page about them
+            teamId: interview.teamId,
+            candidateId: interview.candidateId,
             // Whether this server can send email at all
             canEmail: mode === 'company' && isEmailReady()
         })
@@ -170,10 +177,15 @@ function listView(row: InterviewRow & {
 
 /**
  * True while an interviewer has not scored yet. Reading what the others think first would
- * colour their own opinion. The owner sees everything.
+ * colour their own opinion. The owner sees everything, except in a round of a team that they got from someone who
+ * left: there they can still be one of the interviewers.
  */
 async function mustScoreFirst({ role, mode, userId, interview }: Viewer): Promise<boolean> {
-    if (role !== 'INTERVIEWER' || mode !== 'company') return false;
+    if (mode !== 'company' || (role !== 'INTERVIEWER' && !(role === 'OWNER' && interview.teamId))) return false;
+    if (role === 'OWNER') {
+        const place = await prismaClient.roomMember.findUnique({ where: { roomId_userId: { roomId: interview.roomId, userId } }, select: { role: true } });
+        if (place?.role !== 'INTERVIEWER') return false;
+    }
     const own = await prismaClient.interviewReview.findFirst({
         where: { interviewId: interview.id, author: 'HUMAN', authorId: userId }, select: { id: true }
     });
@@ -204,28 +216,6 @@ async function loadReviews(viewer: Viewer, scoreFirst: boolean) {
         if (viewer.role === 'CANDIDATE') return review;
         return { ...review, shared: row.shared, authorId: row.authorId, authorName: row.user?.name ?? null };
     });
-}
-
-function averageScore(scores: unknown): number | null {
-    const values = Object.values(pickScores('HUMAN', scores)) as number[];
-    return values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : null;
-}
-
-/** `scores` is free-form JSON in the database, so copy out only known rubric items. */
-function pickScores(author: 'HUMAN' | 'AI', scores: unknown): Record<string, unknown> {
-    const source = (scores ?? {}) as Record<string, unknown>;
-    const { shape } = author === 'AI' ? AiScoresSchema : ScoresSchema;
-    return Object.fromEntries(
-        Object.keys(shape).flatMap((key): [string, unknown][] => {
-            const value = source[key];
-            if (author === 'AI') {
-                // null means there was no code to assess
-                const rating = AiRatingSchema.nullable().safeParse(value);
-                return rating.success ? [[key, rating.data]] : [];
-            }
-            return typeof value === 'number' ? [[key, value]] : [];
-        })
-    );
 }
 
 async function loadNotes(viewer: Viewer, scoreFirst: boolean) {
@@ -369,15 +359,22 @@ interface NewInterview {
     aiEnabled: boolean;
     setup: Setup;
     schedule?: Schedule;
+    team?: TeamRound;
+    /** For the next candidate of the same team */
+    teamId?: number | null;
 }
 
 const scheduleData = ({ title, startsAt, candidateEmail, candidateNotes }: Schedule) =>
     ({ title, startsAt: startsAt === null ? null : new Date(startsAt), candidateEmail, candidateNotes });
 
-async function createInterview(userId: string, { mode, track, problemId, aiEnabled, setup, schedule }: NewInterview) {
+async function createInterview(userId: string, { mode, track, problemId, aiEnabled, setup, schedule, team, teamId }: NewInterview) {
+    if (team) await checkInterviewers(userId, team);
     // One nested write, so the room, owner and interview are saved together or not at all.
     const room = await prismaClient.$transaction(async tx => {
         await holdAccount(tx, userId);
+        const round = team && await prepareRound(tx, userId, team);
+        if (teamId) await lockTeam(tx, teamId);
+        const keepsTeam = teamId && await teamRole(tx, userId, teamId) ? teamId : null;
         return tx.room.create({
             data: {
                 // Not "interview-...": the voice route strips that prefix from room names.
@@ -388,8 +385,14 @@ async function createInterview(userId: string, { mode, track, problemId, aiEnabl
                 visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
                 // Practice is for one person, until they share it
                 ...(mode === 'solo' && { shareKey: newShareKey(), linkAccess: 'NONE' as const }),
-                members: { create: { userId, role: 'OWNER' } },
-                interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
+                members: { create: [{ userId, role: 'OWNER' }, ...(round?.interviewers ?? []).map(id => ({ userId: id, role: 'INTERVIEWER' as const }))] },
+                interview: {
+                    create: {
+                        aiEnabled, setup, ...(schedule && scheduleData(schedule)), teamId: team?.teamId ?? keepsTeam,
+                        // The address of the candidate is the one on their page
+                        ...(round && { candidateId: team.candidateId, candidateEmail: round.candidateEmail })
+                    }
+                }
             },
             select: { id: true, interview: { select: interviewFields } }
         });
@@ -593,7 +596,7 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const userId = userIdOf(req);
         const question = input.questionId === undefined ? undefined : await loadReadyQuestion(userId, input.questionId);
         const created = await createInterview(userId, {
-            mode: input.mode, track: input.track, aiEnabled: input.aiEnabled, schedule: input.schedule,
+            mode: input.mode, track: input.track, aiEnabled: input.aiEnabled, schedule: input.schedule, team: input.team,
             problemId: question ? OWN_QUESTION_ID : input.problemId,
             setup: { roundMinutes: input.roundMinutes, ...(question && { question }) }
         });
@@ -607,7 +610,7 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const { track, problemId } = interview.room;
         if (!track || !problemId) throw new HttpError(409, 'This room has no problem to use again');
         const created = await createInterview(userIdOf(req), {
-            mode, track, problemId, aiEnabled: interview.aiEnabled, setup: readSetup(interview.setup)
+            mode, track, problemId, aiEnabled: interview.aiEnabled, setup: readSetup(interview.setup), teamId: interview.teamId
         });
         res.status(201);
         return created;
@@ -740,6 +743,12 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const saved = await changePlan(viewer, change, current => ({ ...current, roundMinutes }), async tx => {
             // The old address may have been mistyped
             if (isNew) {
+                // The same person with a corrected address, so their page changes too
+                if (old.candidateId && old.teamId) {
+                    // An interviewer can be from outside. Without waiting for changes in the team, because those wait for this interview.
+                    if (!await teamRole(tx, viewer.userId, old.teamId)) throw new HttpError(403, 'Only people of the team can change the address of its candidate');
+                    await tx.candidate.updateMany({ where: { id: old.candidateId, teamId: old.teamId }, data: { email: fields.candidateEmail } });
+                }
                 await stopEmailedLinks(tx, viewer.roomId);
                 // `emailed` is about the address that is saved now. Who used an older link is not the person who has it.
                 await tx.roomInvite.updateMany({ where: { roomId: viewer.roomId, emailed: true }, data: { emailed: false } });
@@ -751,7 +760,10 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
                 where: { roomId: viewer.roomId, usedAt: null, expiresAt: { gt: new Date(), lt: needed } },
                 data: { expiresAt: needed }
             });
-        }, isNew || moved || fields.title !== old.title);
+        }, isNew || moved || fields.title !== old.title).catch(e => {
+            if (errorCode(e) === 'P2002') throw new HttpError(409, 'Your team already has a candidate with this email address. Plan a round with that one instead.');
+            throw e;
+        });
         const told = moved && !isNew && !old.cancelledAt ? await tellCandidate(viewer, { ...old, ...fields }, 'moved') : undefined;
         if (told === 'limit') await forgetInvitation(old.id);
         syncRemindersLater(old.id);
@@ -818,6 +830,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.delete('/:roomId/members/:userId', handle(async req => {
         const viewer = await enterAsCompanyInterviewer(req);
         const userId = req.params.userId as string;
+        // Whoever took over a round of their team can also be one of its interviewers
+        if (userId === viewer.userId) throw new HttpError(404, 'You cannot remove this person');
         const { id, candidateEmail } = viewer.interview;
         // Someone booked by email would be back in the list at once. Not knowing whose address it is counts as theirs.
         const emails = candidateEmail && await verifiedEmails(userId);
