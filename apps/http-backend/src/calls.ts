@@ -215,9 +215,8 @@ async function deleteRecording(row: { id: number; callId: string; sessionId: str
     });
 }
 
-/** Before a room is deleted: ends its call and deletes the files. If this fails, the room must stay, so that it can be tried again. */
-export async function deleteRoomRecordings(roomId: number): Promise<void> {
-    if (!isVideoReady()) return;
+/** Everything the calls of a room left behind. Refused while a file is still being made. */
+async function finishedFiles(roomId: number) {
     const calls = await prismaClient.roomCall.findMany({
         where: { roomId }, select: { id: true, openRoomId: true, recordingsStarted: true, recordedAt: true }
     });
@@ -236,10 +235,26 @@ export async function deleteRoomRecordings(roomId: number): Promise<void> {
         }
         files.push(...rows);
     }
+    return { calls, files };
+}
+
+/** Throws when deleteRoomRecordings would refuse now. Deletes nothing. */
+export async function checkRoomRecordings(roomId: number): Promise<void> {
+    if (isVideoReady()) await finishedFiles(roomId);
+}
+
+/** Before a room is deleted: ends its call and deletes the files. If this fails, the room must stay, so that it can be tried again. */
+export async function deleteRoomRecordings(roomId: number): Promise<void> {
+    if (!isVideoReady()) return;
+    const { calls, files } = await finishedFiles(roomId);
     const open = calls.find(call => call.openRoomId !== null);
     if (open) {
         await closeRow(open.id, roomId);
-        await endCall(open.id);
+        await endCall(open.id).catch(async e => {
+            // Open again, or the next try would not know that there is a call to end. A newer call takes its place.
+            await prismaClient.roomCall.updateMany({ where: { id: open.id }, data: { openRoomId: roomId } }).catch(() => {});
+            throw e;
+        });
     }
     for (const file of files) await deleteRecording(file);
 }

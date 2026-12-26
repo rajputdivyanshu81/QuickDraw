@@ -146,7 +146,7 @@ export function AiKeyForm() {
             <p role="status" className="iv-status">{status}</p>
 
             <section aria-labelledby="ai-privacy-title">
-                <h2 id="ai-privacy-title">Where your key goes</h2>
+                <h3 id="ai-privacy-title">Where your key goes</h3>
                 <p className="iv-hint">It is stored only in this browser. When you use an AI feature, it passes through QuickDraw to the provider, and QuickDraw does not save it.</p>
                 <p className="iv-hint">The provider bills you for what you use. Checking a key sends one very short message.</p>
                 <p className="iv-hint">Anyone who uses this browser profile could use your key. On a shared computer, remove it when you finish.</p>

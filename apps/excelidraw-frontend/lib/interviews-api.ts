@@ -1,6 +1,7 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
 import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
+import { DELETE_WORD, type AccountDataPart, type AccountSummary, type DeleteAccountResult } from "@repo/common/account";
 import type { Board, BoardList } from "@repo/common/board";
 import type { DsaProgress, DsaProgressList, DsaSubmission, SaveDsaProgress } from "@repo/common/dsa";
 import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/common/call";
@@ -352,6 +353,12 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
             }, AI_TIMEOUT_MS),
         setAi: (roomId: number | string, enabled: boolean) =>
             request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+
+        /** What this person has, to show before it is deleted */
+        account: () => call<AccountSummary>("GET", "/account"),
+        accountData: (from?: string) => call<AccountDataPart>("GET", `/account/data${from ? `?from=${from}` : ""}`, undefined, 60_000),
+        /** Call it again while it answers `working`, or after an error. It goes on where it stopped. */
+        deleteAccount: () => call<DeleteAccountResult>("POST", "/account/delete", { confirm: DELETE_WORD }, 120_000),
 
         // The boards someone made themselves
         boards: () => call<BoardList>("GET", "/rooms"),

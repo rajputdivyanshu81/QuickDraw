@@ -4,6 +4,7 @@ import { createInterviewsRouter } from './interviews.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
+import { AccountDeletedError, holdAccount } from "@repo/db/user-sync";
 import { newShareKey } from '@repo/db/share-key';
 import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
@@ -12,6 +13,7 @@ import dotenv from "dotenv";
 import { AccessToken } from 'livekit-server-sdk';
 import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
+import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
 import { createRemindersRouter } from './reminders.js';
@@ -60,18 +62,25 @@ app.post("/room", middleware, async (req: Request, res: Response) => {
     const userId = req.userId;
 
     try {
-        const room = await prismaClient.room.create({
-            data: {
-                slug: parsedData.data.name,
-                adminId: userId,
-                shareKey: newShareKey()
-            }
+        const room = await prismaClient.$transaction(async tx => {
+            await holdAccount(tx, userId);
+            return tx.room.create({
+                data: {
+                    slug: parsedData.data.name,
+                    adminId: userId,
+                    shareKey: newShareKey()
+                }
+            });
         })
 
         res.json({
             roomId: room.id
         })
     } catch (e) {
+        if (e instanceof AccountDeletedError) {
+            res.status(410).json({ message: "This account was deleted" });
+            return;
+        }
         res.status(411).json({
             message: "Room already exists with this name"
         })
@@ -224,8 +233,9 @@ app.put("/document/:roomId", middleware, async (req: Request, res: Response) => 
 app.use("/questions", createQuestionsRouter());
 app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
 
+app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
-app.use("/reminders", createRemindersRouter());
+app.use("/reminders", createRemindersRouter(finishDeletions));
 app.use("/dsa", createDsaRouter());
 app.use(createCallsRouter());
 app.use(createAiRouter());

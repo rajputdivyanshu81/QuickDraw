@@ -11,7 +11,7 @@ const db = vi.hoisted(() => {
     const models: any = Object.fromEntries(
         names.map(n => [n, Object.fromEntries(methods.map(m => [m, vi.fn()]))])
     );
-    return { ...models, $transaction: vi.fn() };
+    return { ...models, $transaction: vi.fn(), $queryRaw: vi.fn() };
 });
 const deleteRoom = vi.hoisted(() => vi.fn());
 const getUser = vi.hoisted(() => vi.fn());
@@ -377,6 +377,13 @@ describe('what each role sees', () => {
 });
 
 describe('creating', () => {
+    it('makes nothing for an account that was deleted at that moment', async () => {
+        db.$queryRaw.mockResolvedValue([{ password: 'deleted-account' }]);
+        expect((await call('owner', 'POST', '', { mode: 'company', track: 'LLD', problemId: 'parking-lot' })).status).toBe(410);
+        expect(db.room.create).not.toHaveBeenCalled();
+        db.$queryRaw.mockReset();
+    });
+
     const input = { track: 'LLD', problemId: 'parking-lot' };
 
     it.each([['company', 'PRIVATE'], ['solo', 'LINK']])('%s makes a %s room in one write, AI off', async (mode, visibility) => {

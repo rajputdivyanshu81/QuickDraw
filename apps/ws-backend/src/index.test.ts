@@ -5,13 +5,16 @@ import { MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES } from '@repo/common/limits';
 
 const db = vi.hoisted(() => {
     process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
-    return {
-        user: { upsert: vi.fn() },
+    const db = {
+        user: { upsert: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
         room: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
         chat: { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
         roomMessage: { create: vi.fn() },
-        interview: { findUnique: vi.fn(), update: vi.fn() }
+        interview: { findUnique: vi.fn(), update: vi.fn() },
+        $queryRaw: vi.fn(),
+        $transaction: (work: (tx: unknown) => unknown): unknown => work(db)
     };
+    return db;
 });
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 /** Set to make the check of a login wait. */
@@ -25,7 +28,7 @@ vi.mock('@clerk/backend', () => ({
 }));
 
 const timers = vi.spyOn(globalThis, 'setInterval');
-const { server, wss, recheckBusyRooms } = await import('./index');
+const { server, wss, recheckBusyRooms, closeDeletedAccounts } = await import('./index');
 /** Pings everyone, and ends connections that did not answer the last time. */
 const heartbeat = timers.mock.calls.find(([, ms]) => ms === 30_000)![0] as () => void;
 timers.mockRestore();
@@ -63,7 +66,7 @@ beforeEach(() => {
 afterEach(async () => { clients.length = 0; open.splice(0).forEach(w => w.terminate()); await pause(); });
 afterAll(() => { wss.close(); });
 
-interface Client { got: any[]; /** What this window was told it may do. */ access: any[]; /** The answers to `room_people`, which come with every join. */ others: number[]; ws: WebSocket; send(m: unknown): void }
+interface Client { got: any[]; /** What this window was told it may do. */ access: any[]; /** The answers to `room_people`, which come with every join. */ others: number[]; ws: WebSocket; closedWith?: number; send(m: unknown): void }
 const clients: Client[] = [];
 const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval: 10 });
 
@@ -80,7 +83,8 @@ async function connect(user: string): Promise<Client> {
         else got.push(message);
     });
     await new Promise((ok, bad) => { ws.on('open', ok); ws.on('error', bad); });
-    const client = { got, access, others, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+    const client: Client = { got, access, others, ws, send: (m: unknown) => ws.send(JSON.stringify(m)) };
+    ws.on('close', code => { client.closedWith = code; });
     clients.push(client);
     return client;
 }
@@ -331,6 +335,74 @@ describe('a deleted board', () => {
         const a = await connect('owner');
         await join(a, '1');
         expect(db.room.updateMany).toHaveBeenCalledWith({ where: { id: 1 }, data: { lastOpenedAt: expect.any(Date) } });
+    });
+});
+
+describe('an account that was deleted', () => {
+    const gone = new Set<string>();
+    beforeEach(() => {
+        gone.clear();
+        db.user.upsert.mockImplementation(async ({ where }: any) => { if (gone.has(where.id)) throw Object.assign(new Error('unique'), { code: 'P2002' }); });
+        db.user.findUnique.mockImplementation(async ({ where }: any) => ({ password: gone.has(where.id) ? 'deleted-account' : '' }));
+        db.$queryRaw.mockImplementation(async (_: unknown, id: string) => [{ password: gone.has(id) ? 'deleted-account' : '' }]);
+        db.user.findMany.mockImplementation(async ({ where }: any) => where.id.in.filter((id: string) => gone.has(id)).map((id: string) => ({ id })));
+        db.room.findMany.mockImplementation(async ({ where }: any) => rooms.filter(r => where.id.in.includes(r.id)).map(({ id }) => ({ id })));
+    });
+    // A later test connects as the same person, and the regular look must find nobody deleted then
+    afterEach(() => {
+        gone.clear();
+        db.user.upsert.mockReset(); db.user.findUnique.mockReset(); db.user.findMany.mockReset(); db.$queryRaw.mockReset();
+        db.user.findMany.mockResolvedValue([]);
+    });
+    const closed = async (c: Client) => { await until(() => expect(c.closedWith).toBeDefined()); return c.closedWith; };
+
+    it('is refused, and then its windows and its boards are closed for everyone', async () => {
+        rooms.push({ id: 4, slug: 'other', adminId: 'friend', visibility: 'LINK', shareKey: null, members: [] });
+        const a = await connect('owner'), b = await connect('friend');
+        await join(a, '1'); await join(a, '4'); await join(b, 'open'); await join(b, '4');
+        rooms = rooms.filter(r => r.adminId !== 'owner');
+        gone.add('owner');
+        await expect(connect('owner')).rejects.toThrow('401');
+        expect(await closed(a)).toBe(1008);
+        expect(a.got).toContainEqual({ type: 'room_denied', roomId: '1', reason: 'account' });
+        await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: 'open', reason: 'deleted' }));
+        // The board of the other person goes on
+        b.send(draw('4'));
+        await until(() => expect(db.chat.create).toHaveBeenCalledWith({ data: expect.objectContaining({ roomId: 4, userId: 'friend' }) }));
+        expect(b.got).not.toContainEqual(expect.objectContaining({ type: 'room_denied', roomId: '4' }));
+    });
+
+    it('cannot make a new room from a window that is still open', async () => {
+        const a = await connect('owner');
+        await join(a, '1');
+        gone.add('owner');
+        a.send({ type: 'join_room', roomId: 'brand-new' });
+        await until(() => expect(a.got).toContainEqual(expect.objectContaining({ type: 'room_error', roomId: 'brand-new' })));
+        expect(db.room.create).not.toHaveBeenCalled();
+    });
+
+    it('closes its boards at the next look when the database did not answer', async () => {
+        const a = await connect('owner'), b = await connect('friend');
+        await join(a, '1'); await join(b, 'open');
+        rooms = rooms.filter(r => r.adminId !== 'owner');
+        gone.add('owner');
+        db.room.findMany.mockRejectedValueOnce(new Error('down'));
+        await expect(closeDeletedAccounts()).rejects.toThrow('down');
+        expect(await closed(a)).toBe(1008);
+        expect(b.got).not.toContainEqual(expect.objectContaining({ type: 'room_denied' }));
+        await closeDeletedAccounts(); // the owner is not connected any more
+        await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: 'open', reason: 'deleted' }));
+    });
+
+    it('is found by the regular look too, which leaves everyone else alone', async () => {
+        const a = await connect('owner'), b = await connect('friend');
+        await join(a, '1'); await join(b, '1');
+        await closeDeletedAccounts();
+        expect([a.ws.readyState, b.ws.readyState]).toEqual([WebSocket.OPEN, WebSocket.OPEN]);
+        gone.add('owner');
+        await closeDeletedAccounts();
+        expect(await closed(a)).toBe(1008);
+        expect(b.ws.readyState).toBe(WebSocket.OPEN);
     });
 });
 

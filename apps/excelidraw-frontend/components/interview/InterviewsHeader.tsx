@@ -26,7 +26,7 @@ const PARTS: (Page & { pages?: Page[] })[] = [
             { href: "/interviews/recordings", name: "Recordings" },
         ]
     },
-    { href: "/settings", name: "AI settings" },
+    { href: "/settings", name: "Settings" },
 ];
 
 /** The page of one interview has no name in the menu, but it is in that part. */

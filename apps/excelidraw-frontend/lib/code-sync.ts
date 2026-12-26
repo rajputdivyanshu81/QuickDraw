@@ -22,11 +22,17 @@ function toBase64(bytes: Uint8Array): string {
 }
 const fromBase64 = (text: string) => Uint8Array.from(atob(text), char => char.charCodeAt(0));
 
-const keptKey = (roomId: string) => `quickdraw:unsent-code:${roomId}`;
+const keptKey = (roomId: string, userId: string) => `quickdraw:unsent-code:${userId}:${roomId}`;
+/** From before the key had the person in it. Only their own practice page reads it, so the room says whose it is. */
+const olderKey = (roomId: string) => `quickdraw:unsent-code:${roomId}`;
+function forgetKept(roomId: string, userId: string) {
+    localStorage.removeItem(keptKey(roomId, userId));
+    localStorage.removeItem(olderKey(roomId));
+}
 /** Edits of this browser that may not be on the server, or null. */
-function readKept(roomId: string): Uint8Array | null {
+function readKept(roomId: string, userId: string): Uint8Array | null {
     try {
-        const kept = localStorage.getItem(keptKey(roomId));
+        const kept = localStorage.getItem(keptKey(roomId, userId)) ?? localStorage.getItem(olderKey(roomId));
         return kept ? fromBase64(kept) : null;
     } catch {
         return null;
@@ -49,6 +55,7 @@ export class CodeSync {
     private confirmed?: Uint8Array;
     /** Something was changed here, so there may be edits that did not arrive. */
     private edited = false;
+    private accountGone = false;
     private socket: WebSocket | null = null;
     private pending: Uint8Array[] = [];
     private updateTimer?: ReturnType<typeof setTimeout>;
@@ -61,9 +68,10 @@ export class CodeSync {
         private readonly onStatus: () => void = () => {},
         /**
          * Keeps edits that could not be sent in this browser, for the next time the room is opened. For rooms of one
-         * person. Yjs joins them with newer code, so they never replace it, and the same edit twice counts once.
+         * person, whose id it needs. Yjs joins them with newer code, so they never replace it, and the same edit twice
+         * counts once.
          */
-        private readonly keepsUnsent = false
+        private readonly keepsFor: string | null = null
     ) {
         this.setUserName(userName);
         this.doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -125,12 +133,12 @@ export class CodeSync {
     }
 
     private keep() {
-        if (!this.keepsUnsent || !this.edited || !this.confirmed || this.stopped) return;
+        if (!this.keepsFor || !this.edited || !this.confirmed || this.stopped || this.accountGone) return;
         const unsent = Y.encodeStateAsUpdate(this.doc, this.confirmed);
         try {
             // Another window may have kept its own edits
-            const kept = readKept(this.roomId);
-            localStorage.setItem(keptKey(this.roomId), toBase64(kept ? Y.mergeUpdates([kept, unsent]) : unsent));
+            const kept = readKept(this.roomId, this.keepsFor);
+            localStorage.setItem(keptKey(this.roomId, this.keepsFor), toBase64(kept ? Y.mergeUpdates([kept, unsent]) : unsent));
         } catch (error) {
             console.error('Could not keep the unsent code:', error);
         }
@@ -194,15 +202,22 @@ export class CodeSync {
     };
 
     private handleMessage = (event: MessageEvent) => {
-        if (typeof event.data !== 'string' || !event.data.includes('"code_')) return; // cheap skip for drawing traffic
+        if (typeof event.data !== 'string' || !/"code_|"room_denied"/.test(event.data)) return; // cheap skip for drawing traffic
         try {
             const message = JSON.parse(event.data);
             if (String(message.roomId) !== this.roomId || this.stopped) return;
             switch (message.type) {
+                case 'room_denied':
+                    // Their account was deleted in another window, which also cleared this browser
+                    if (message.reason === 'account' && this.keepsFor) {
+                        this.accountGone = true;
+                        forgetKept(this.roomId, this.keepsFor);
+                    }
+                    return;
                 case 'code_sync': {
                     Y.applyUpdate(this.doc, fromBase64(message.update), this);
                     this.confirmed = fromBase64(message.stateVector);
-                    const kept = this.keepsUnsent ? readKept(this.roomId) : null;
+                    const kept = this.keepsFor ? readKept(this.roomId, this.keepsFor) : null;
                     if (kept) {
                         this.edited = true;
                         try { Y.applyUpdate(this.doc, kept, this); } catch (error) { console.error('Could not read the unsent code:', error); }
@@ -213,7 +228,7 @@ export class CodeSync {
                     this.pending = [];
                     const missing = Y.encodeStateAsUpdate(this.doc, fromBase64(message.stateVector));
                     if (missing.length > 2) this.send({ type: 'code_update', update: toBase64(missing) });
-                    if (kept) localStorage.removeItem(keptKey(this.roomId));
+                    if (kept) forgetKept(this.roomId, this.keepsFor!);
                     this.loaded = true;
                     this.setStatus('live');
                     // Others were told we left, so they ignore our state unless its clock moves on

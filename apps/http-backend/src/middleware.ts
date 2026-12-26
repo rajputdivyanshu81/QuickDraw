@@ -2,7 +2,7 @@ import { NextFunction, Request, Response } from 'express';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { prismaClient } from '@repo/db/client';
 import { loginLeewayMs } from '@repo/db/login';
-import { syncUser } from '@repo/db/user-sync';
+import { AccountDeletedError, syncUser } from '@repo/db/user-sync';
 
 interface CustomRequest extends Request {
     userId?: string;
@@ -10,7 +10,7 @@ interface CustomRequest extends Request {
 
 const nameOf = (id: string) => createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY }).users.getUser(id);
 
-export async function middleware(req: CustomRequest, res: Response, next: NextFunction) {
+async function checkLogin(req: CustomRequest, res: Response, next: NextFunction, deletedToo: boolean) {
     const token = req.headers["authorization"] ?? "";
     let jwt: string = "";
 
@@ -59,6 +59,15 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
     try {
         await syncUser(prismaClient, user, nameOf);
     } catch (e) {
+        if (e instanceof AccountDeletedError) {
+            if (!deletedToo) {
+                res.status(410).json({ message: "This account was deleted. If you can still sign in, open Settings to finish the deletion." });
+                return;
+            }
+            req.userId = user.id;
+            next();
+            return;
+        }
         console.error("Could not save the signed-in user:", e);
         res.status(503).json({ message: "QuickDraw is starting up. Try again in a moment." });
         return;
@@ -66,3 +75,7 @@ export async function middleware(req: CustomRequest, res: Response, next: NextFu
     req.userId = user.id;
     next();
 }
+
+export const middleware = (req: CustomRequest, res: Response, next: NextFunction) => checkLogin(req, res, next, false);
+/** Lets someone in whose data is deleted, but whose login is not yet, so that they can finish it. */
+export const middlewareForDeletion = (req: CustomRequest, res: Response, next: NextFunction) => checkLogin(req, res, next, true);

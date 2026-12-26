@@ -89,6 +89,7 @@ afterAll(() => { server.close(); brevo.close(); });
 
 beforeEach(() => {
     vi.resetAllMocks();
+    db.user.findMany.mockResolvedValue([]); // accounts whose deletion is not finished
     for (const m of ['log', 'error', 'warn'] as const) vi.spyOn(console, m).mockImplementation(() => {});
     Object.assign(process.env, { BREVO_API_KEY: 'made-up', EMAIL_FROM: 'from@test.dev', REMINDER_SECRET: 'long-secret' });
     [sent, deletes, others, invites, uses, refuse, during] = [[], [], [], [], [], () => 200, null];
@@ -322,6 +323,7 @@ describe('reminders', () => {
 
     it('the address for the daily run needs the secret, and refuses everyone without one', async () => {
         expect((await call('wrong', 'POST', '/reminders/run')).status).toBe(403);
+        expect(db.user.findMany).not.toHaveBeenCalled();
         expect((await call('', 'POST', '/reminders/run')).status).toBe(403);
         process.env.REMINDER_SECRET = '';
         expect((await call('', 'POST', '/reminders/run')).status).toBe(403);
@@ -465,5 +467,66 @@ describe('a change of plan', () => {
         await soon(() => expect(waitingAtBrevo()).toEqual([]));
         expect([row.invitedAt, invites]).toEqual([null, []]);
         expect((await cancel(true)).body.told).toBeUndefined();
+    });
+});
+
+describe('when the owner deletes their account', () => {
+    /** Who was not told. It must be known even when the call fails. */
+    let notTold: string[];
+    const cancelIt = async () => {
+        notTold = [];
+        await (await import('./interviews.ts')).cancelForDeletion('owner', 2, email => { notTold.push(email); });
+        return notTold;
+    };
+
+    it('cancels a planned interview, tells an emailed candidate and takes back the reminders', async () => {
+        await call('owner', 'POST', '/interviews/2/invitation', { timeZone: 'UTC' });
+        await soon(() => expect(waitingAtBrevo().length).toBeGreaterThan(0));
+        expect(await cancelIt()).toEqual([]);
+        expect(now().at(-1)).toMatchObject({ to: 'c@test.dev', subject: 'Cancelled: Backend round' });
+        expect([waitingAtBrevo(), row.reminderBatch, row.oldReminders]).toEqual([[], null, []]);
+        expect(row.cancelledAt).toBeTruthy();
+        // A second try does not write to them again
+        const mails = sent.length;
+        expect(await cancelIt()).toEqual([]);
+        expect(sent).toHaveLength(mails);
+    });
+
+    it('names a candidate who was not told: no email from us, the daily limit, or an email that failed', async () => {
+        expect(await cancelIt()).toEqual(['c@test.dev']);
+        expect(sent).toEqual([]);
+
+        Object.assign(row, { cancelledAt: null, invitedAt: new Date() });
+        uses = [{ userId: 'owner', day: new Date(new Date().toISOString().slice(0, 10)), count: 20 }];
+        expect(await cancelIt()).toEqual(['c@test.dev']);
+        expect(sent).toEqual([]);
+
+        Object.assign(row, { cancelledAt: null });
+        uses = [];
+        refuse = method => (method === 'POST' ? 400 : 200);
+        expect(await cancelIt()).toEqual(['c@test.dev']);
+    });
+
+    it.each([['started', { startedAt: new Date() }], ['cancelled', { cancelledAt: new Date() }], ['in the past', { startsAt: inHours(-1) }]])('writes to nobody when it is %s', async (_, data) => {
+        Object.assign(row, { invitedAt: new Date(), ...data });
+        expect(await cancelIt()).toEqual([]);
+        expect(sent).toEqual([]);
+    });
+
+    it('stops when Brevo keeps the reminders, because nobody could take them back later', async () => {
+        Object.assign(row, { invitedAt: new Date(), reminderBatch: 'batch-1' });
+        refuse = method => (method === 'DELETE' ? 500 : 200);
+        await expect(cancelIt()).rejects.toMatchObject({ status: 502 });
+        expect(notTold).toEqual([]); // they got the email
+        refuse = () => 200;
+        expect(await cancelIt()).toEqual([]);
+        expect(row.oldReminders).toEqual([]);
+    });
+
+    it('names the candidate even when Brevo is down for everything', async () => {
+        Object.assign(row, { invitedAt: new Date(), reminderBatch: 'batch-1' });
+        refuse = () => 500;
+        await expect(cancelIt()).rejects.toMatchObject({ status: 502 });
+        expect(notTold).toEqual(['c@test.dev']);
     });
 });

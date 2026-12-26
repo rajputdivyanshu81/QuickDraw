@@ -8,7 +8,7 @@ All AI features are optional. They work only with a key that you bring from an A
 ## Add your key
 
 1. Get a key from [Anthropic](https://platform.claude.com/settings/keys) (Claude), [OpenAI](https://platform.openai.com/api-keys), [xAI](https://console.x.ai) (Grok) or [Groq](https://console.groq.com/keys).
-2. Open [AI settings](https://quick-draw-ai.vercel.app/settings) in QuickDraw.
+2. Open [Settings](https://quick-draw-ai.vercel.app/settings) in QuickDraw. **AI settings** are at the top.
 3. Choose the provider, paste the key and choose a model. **Another model** lets you type a name that is not in the list.
 4. Press **Check and save**. This sends one very short message to see if the key works.
 

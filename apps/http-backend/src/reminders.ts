@@ -167,15 +167,21 @@ function knowsSecret(req: Request): boolean {
     return !!secret && timingSafeEqual(digest(given), digest(secret));
 }
 
-/** Only for the daily job on GitHub. It sends no address and learns none. */
-export function createRemindersRouter(): Router {
+/** Only for the daily job on GitHub. It sends no address and learns none. `alsoOnceADay` says how much of its work is left. */
+export function createRemindersRouter(alsoOnceADay: () => Promise<number> = async () => 0): Router {
     const router = Router();
     // One count for everybody without the secret. The job itself is never counted, so nobody can lock it out.
     router.use(rateLimit({ windowMs: 60_000, limit: 20, skip: knowsSecret, keyGenerator: () => 'all', standardHeaders: 'draft-7', legacyHeaders: false, message: { message: 'Too many attempts' } }));
     router.post('/run', handle(async (req, res) => {
         if (!knowsSecret(req)) throw new HttpError(403, 'Not allowed');
+        // It must not keep the reminders from going out
+        const notFinished = await alsoOnceADay().catch(e => {
+            console.error('The other daily work failed:', e instanceof Error ? e.message : e);
+            return 1;
+        });
         if (!isEmailReady()) throw new HttpError(501, 'Email is not set up on this server');
-        const result = await runReminders();
+        const { failed, ...rest } = await runReminders();
+        const result = { ...rest, failed: failed + notFinished };
         // So that the job tries again
         if (result.failed) res.status(502);
         return result;

@@ -12,6 +12,7 @@ import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { newShareKey } from '@repo/db/share-key';
+import { holdAccount } from '@repo/db/user-sync';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { endRoomCall, removeFromCall } from './calls.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
@@ -19,7 +20,7 @@ import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { cluesFor, problemOf, readCluesUsed, readSetup } from './problem.js';
 import { loadReadyQuestion } from './questions.js';
-import { FOOTER, syncRemindersLater } from './reminders.js';
+import { FOOTER, stopReminders, syncReminders, syncRemindersLater } from './reminders.js';
 import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
 
@@ -375,20 +376,23 @@ const scheduleData = ({ title, startsAt, candidateEmail, candidateNotes }: Sched
 
 async function createInterview(userId: string, { mode, track, problemId, aiEnabled, setup, schedule }: NewInterview) {
     // One nested write, so the room, owner and interview are saved together or not at all.
-    const room = await prismaClient.room.create({
-        data: {
-            // Not "interview-...": the voice route strips that prefix from room names.
-            slug: `${track?.toLowerCase() ?? 'room'}-${randomUUID()}`,
-            adminId: userId,
-            track,
-            problemId,
-            visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
-            // Practice is for one person, until they share it
-            ...(mode === 'solo' && { shareKey: newShareKey(), linkAccess: 'NONE' as const }),
-            members: { create: { userId, role: 'OWNER' } },
-            interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
-        },
-        select: { id: true, interview: { select: interviewFields } }
+    const room = await prismaClient.$transaction(async tx => {
+        await holdAccount(tx, userId);
+        return tx.room.create({
+            data: {
+                // Not "interview-...": the voice route strips that prefix from room names.
+                slug: `${track?.toLowerCase() ?? 'room'}-${randomUUID()}`,
+                adminId: userId,
+                track,
+                problemId,
+                visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
+                // Practice is for one person, until they share it
+                ...(mode === 'solo' && { shareKey: newShareKey(), linkAccess: 'NONE' as const }),
+                members: { create: { userId, role: 'OWNER' } },
+                interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
+            },
+            select: { id: true, interview: { select: interviewFields } }
+        });
     });
     return { interview: publicView(room.interview!, 'OWNER') };
 }
@@ -523,6 +527,28 @@ async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved
         console.error('Could not tell a candidate about a change:', e instanceof Error ? e.message : e);
         return 'failed';
     }
+}
+
+/** Not started, not cancelled, and not in the past. */
+export const stillPlanned = () => ({ startedAt: null, endedAt: null, cancelledAt: null, OR: [{ startsAt: null }, { startsAt: { gt: new Date() } }] });
+
+/**
+ * Before an interview is deleted with the account of its owner: cancels it if it was still to come, tells the
+ * candidate as usual, and takes back the reminders. Names a candidate who got no email about it, before anything
+ * after that can fail: the next try finds the interview cancelled.
+ */
+export async function cancelForDeletion(userId: string, roomId: number, onNotTold: (email: string) => void): Promise<void> {
+    const interview = await findInterview(roomId);
+    if (!interview) return;
+    const { id, candidateEmail } = interview;
+    const cancelledAt = new Date();
+    const { count } = await prismaClient.interview.updateMany({ where: { id, ...stillPlanned() }, data: { cancelledAt } });
+    const viewer: Viewer = { userId, roomId, role: 'OWNER', mode: interviewMode(interview.room.visibility), interview };
+    const told = count ? await tellCandidate(viewer, { ...interview, cancelledAt }, 'cancelled') : undefined;
+    if (count && candidateEmail && told !== 'sent') onNotTold(candidateEmail);
+    await stopReminders(id);
+    // Once the row is gone, nobody would know what to take back
+    if (!await syncReminders(id)) throw new HttpError(502, 'The email service did not take back the reminders of an interview. Try again in a moment.');
 }
 
 /**
@@ -713,7 +739,11 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const change = { ...fields, ...(isNew && { candidateAddedAt: null, invitedAt: null }) };
         const saved = await changePlan(viewer, change, current => ({ ...current, roundMinutes }), async tx => {
             // The old address may have been mistyped
-            if (isNew) await stopEmailedLinks(tx, viewer.roomId);
+            if (isNew) {
+                await stopEmailedLinks(tx, viewer.roomId);
+                // `emailed` is about the address that is saved now. Who used an older link is not the person who has it.
+                await tx.roomInvite.updateMany({ where: { roomId: viewer.roomId, emailed: true }, data: { emailed: false } });
+            }
             // Links that were already sent have to last until the new time
             const needed = inviteNeededUntil(fields.startsAt, roundMinutes);
             if (!needed) return;

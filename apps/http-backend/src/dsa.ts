@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import { DSA_PROBLEM_IDS, DsaProgressSchema, MAX_SUBMISSIONS, type DsaProgress, type DsaProgressList, type DsaSubmission } from '@repo/common/dsa';
 import { parseRoomKey } from '@repo/db/access';
 import { prismaClient } from '@repo/db/client';
+import { holdAccount } from '@repo/db/user-sync';
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { isPracticeRoom, newPracticeRoom } from './room-name.js';
@@ -42,6 +43,7 @@ async function practiceRoomOf(userId: string, problemId: string): Promise<number
     if (known?.room && isPracticeRoom(known.room)) return known.room.id;
 
     return prismaClient.$transaction(async tx => {
+        await holdAccount(tx, userId);
         await tx.dsaProgress.createMany({ data: [{ userId, problemId }], skipDuplicates: true });
         // Two windows that open together must get the same room, so the second one waits here
         await tx.$queryRaw`SELECT 1 FROM "DsaProgress" WHERE "userId" = ${userId} AND "problemId" = ${problemId} FOR UPDATE`;
@@ -127,21 +129,25 @@ export function createDsaRouter(): Router {
         // Not the room: their code for this problem is behind the practice page, wherever they press Submit
         const change = { triedAt: now, language: result.language };
         // All or nothing, so that the mark, the answer and the day always agree
-        const [saved] = await prismaClient.$transaction([
-            prismaClient.dsaProgress.upsert({
+        const saved = await prismaClient.$transaction(async tx => {
+            await holdAccount(tx, userId);
+            const row = await tx.dsaProgress.upsert({
                 where: { userId_problemId: { userId, problemId } },
                 create: { userId, problemId, ...change, ...(result.solved && { solvedAt: now }) },
                 update: change,
                 select: fields
-            }),
+            });
             // Only an empty one, so that two windows cannot move the first date
-            ...(result.solved ? [prismaClient.dsaProgress.updateMany({ where: { userId, problemId, solvedAt: null }, data: { solvedAt: now } })] : []),
-            ...(day ? [prismaClient.dsaDay.createMany({ data: { userId, day }, skipDuplicates: true })] : []),
-            ...(result.submission ? [prismaClient.dsaSubmission.createMany({
-                data: { ...result.submission, userId, problemId, language: result.language, accepted: result.solved },
-                skipDuplicates: true
-            })] : [])
-        ]);
+            if (result.solved) await tx.dsaProgress.updateMany({ where: { userId, problemId, solvedAt: null }, data: { solvedAt: now } });
+            if (day) await tx.dsaDay.createMany({ data: { userId, day }, skipDuplicates: true });
+            if (result.submission) {
+                await tx.dsaSubmission.createMany({
+                    data: { ...result.submission, userId, problemId, language: result.language, accepted: result.solved },
+                    skipDuplicates: true
+                });
+            }
+            return row;
+        });
         const row: Row = result.solved && !saved.solvedAt ? { ...saved, solvedAt: now } : saved;
         if (result.submission) {
             await deleteOldSubmissions(userId, problemId).catch(e => console.warn('Could not delete old submissions:', e?.code ?? e));

@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { syncUser } from './user-sync';
+import { AccountDeletedError, DELETED_ACCOUNT, forgetUser, syncUser } from './user-sync';
 
 const db = () => ({ user: { upsert: vi.fn(async () => ({})) } }) as any;
 
@@ -59,4 +59,55 @@ it('a slow answer does not replace a newer name', async () => {
 
 it('has a word for people without any name', async () => {
     expect(await syncUser(db(), { id: 'f', email: 'f@x', name: null }, async () => ({ fullName: null, username: null }))).toBe('User');
+});
+
+it('asks the database again, but not for the name, when it has to be fresh', async () => {
+    const d = db(), ask = vi.fn(async () => ({ fullName: 'Ann', username: null })), user = { id: 'k', email: 'k@x', name: null };
+    await syncUser(d, user, ask);
+    expect(await syncUser(d, user, ask, true)).toBe('Ann');
+    expect(d.user.upsert).toHaveBeenCalledTimes(2);
+    expect(ask).toHaveBeenCalledTimes(1);
+});
+
+/** A table with one row, where the upsert skips a deleted account like the database does. */
+const table = (password: string | null) => {
+    const row = { password };
+    const upsert = vi.fn(async (_: unknown) => {
+        if (row.password === DELETED_ACCOUNT) throw Object.assign(new Error('unique'), { code: 'P2002' });
+        row.password = '';
+    });
+    return { row, user: { upsert, findUnique: vi.fn(async () => (row.password === null ? null : { password: row.password })) } } as any;
+};
+
+it('does not bring a deleted account back', async () => {
+    const d = table(DELETED_ACCOUNT);
+    await expect(syncUser(d, { id: 'p', email: 'd@x', name: 'D' })).rejects.toThrow(AccountDeletedError);
+    expect(d.user.upsert.mock.calls[0][0].where).toEqual({ id: 'p', password: { not: DELETED_ACCOUNT } });
+    expect(d.row.password).toBe(DELETED_ACCOUNT);
+});
+
+it('notices a deletion at once when it is asked for, or after forgetUser', async () => {
+    const d = table(null), user = { id: 'q', email: 'e@x', name: 'E' };
+    await syncUser(d, user);
+    d.row.password = DELETED_ACCOUNT;
+    await syncUser(d, user); // still remembered
+    await expect(syncUser(d, user, undefined, true)).rejects.toThrow(AccountDeletedError);
+
+    const other = table(null), next = { ...user, id: 'r' };
+    await syncUser(other, next);
+    other.row.password = DELETED_ACCOUNT;
+    forgetUser('r');
+    await expect(syncUser(other, next)).rejects.toThrow(AccountDeletedError);
+});
+
+it('tries again when the other server made the user at the same moment, but not forever', async () => {
+    const d = table('');
+    const taken = Object.assign(new Error('unique'), { code: 'P2002' });
+    d.user.upsert.mockRejectedValueOnce(taken);
+    await syncUser(d, { id: 's', email: 'g@x', name: 'G' });
+    expect(d.user.upsert).toHaveBeenCalledTimes(2);
+
+    d.user.upsert.mockClear().mockRejectedValue(taken); // the address belongs to someone else
+    await expect(syncUser(d, { id: 't', email: 'g@x', name: 'H' })).rejects.toBe(taken);
+    expect(d.user.upsert).toHaveBeenCalledTimes(3);
 });

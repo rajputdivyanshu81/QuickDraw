@@ -79,7 +79,7 @@ async function joinWithKey(userId: string, roomId: number, key: string): Promise
 }
 
 /** Everything in the room. Chats and messages do not go with it by themselves. */
-async function deleteRows(id: number) {
+export async function deleteRows(id: number) {
     for (let attempt = 1; ; attempt++) {
         try {
             await prismaClient.$transaction([

@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { AccountDeletedError } from '@repo/db/user-sync';
 
 export class HttpError extends Error {
     constructor(readonly status: number, message: string) {
@@ -15,6 +16,10 @@ export const handle = (fn: Handler) => async (req: Request, res: Response, _next
     } catch (e) {
         if (e instanceof HttpError) {
             res.status(e.status).json({ message: e.message });
+            return;
+        }
+        if (e instanceof AccountDeletedError) {
+            res.status(410).json({ message: 'This account was deleted' });
             return;
         }
         console.error('Request failed:', e);

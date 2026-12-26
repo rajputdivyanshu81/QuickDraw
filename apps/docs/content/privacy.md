@@ -28,7 +28,27 @@ Where the others point on the board is sent to the people in the room and not sa
 - **A board:** press **Delete** in [My boards](/docs/getting-started#find-a-room-again). This deletes its drawing, notes, code, chat and call recordings.
 - **Code for a DSA problem:** **Start again** deletes your code in the editor. Your marks, answers and days stay. For each problem the newest 20 answers are kept, and always the last accepted one.
 
-There is no button to delete an interview or an account at the moment. To ask for this, use the [contacts on GitHub](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/SUPPORT.md).
+- **Your account:** open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Delete my account**. You see what will be deleted, and have to type a word. You cannot undo it.
+
+There is no button to delete one single interview at the moment. To ask for this, use the [contacts on GitHub](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/SUPPORT.md).
+
+### What happens when you delete your account
+
+| What | What happens |
+| --- | --- |
+| Your boards, practice, code, answers, own questions and chat messages | Deleted |
+| Interviews you made | Deleted for everyone, with their recordings. Those still to come are cancelled first. Candidates who got an invitation by email from QuickDraw get an email. At the end you see the addresses of those who did not. |
+| Interviews where you were the candidate | The interviewer keeps the scores and the work. Your name, your email address and the recordings are removed. |
+| Interviews of others that you helped to run | Your scorecards stay without your name. Your private notes are deleted. |
+| Drawings on boards of others | They stay, without your name |
+| Old payments, from when QuickDraw had them | Amount, date and number stay, without your name |
+| Your login at Clerk | Deleted last. If something fails before, you can sign in and try again. |
+
+We do not search what other people wrote. If someone typed your name on a board or into a scorecard, it stays there. Emails that were sent already stay with the people who got them.
+
+## Get a copy of your data
+
+Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download my data**. You get one JSON file with your boards, notes, code, practice, questions, interviews and messages. It does not have call recordings, which you can download on their own page, or anything that an interviewer did not share with you.
 
 ## What stays in your browser
 

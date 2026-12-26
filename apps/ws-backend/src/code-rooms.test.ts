@@ -444,7 +444,7 @@ it('saves everything on shutdown', async () => {
     db.user.upsert.mockReturnValueOnce(new Promise(() => {}));
     const waiting = new WebSocket(`ws://localhost:${process.env.PORT}?token=slow-login`);
     const gone = new Promise(done => waiting.on('error', done));
-    await waitFor(() => expect(db.user.upsert).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(db.user.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'slow-login' }) })));
     await shutdown();
     await gone;
     expect(textOf(savedDoc(1)).toString()).toMatch(/^bye /);

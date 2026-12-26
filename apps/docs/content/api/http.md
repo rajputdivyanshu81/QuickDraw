@@ -32,7 +32,7 @@ An error has a status code and a `message` for people:
 | 403 | The token is missing or not valid, or you may not do this |
 | 404 | Not found |
 | 409 | Not possible at this moment, for example after an interview has finished |
-| 410 | The invite link is not valid, has expired or was used |
+| 410 | The invite link is not valid, has expired or was used. Or your account was deleted |
 | 429 | Too many requests |
 | 501 | This server has no video service or no email service, or running code is turned off |
 | 502 | An outside service did not answer |
@@ -192,6 +192,20 @@ You only reach your own data. An unknown problem gives 404. The ids are in `pack
 > [!NOTE]
 > The browser reports these results, so they prove nothing. Do not use them to judge a candidate.
 
+## Your account
+
+These routes are only about the person who asks.
+
+| Route | What it does |
+| --- | --- |
+| `GET /account` | What you have, as numbers in `counts`. `started` is true when your data is deleted but your login is not. |
+| `GET /account/data` | One part of a copy of your data, in `data`. Send `?from=` with `next` to get the next part, until it is `null`. `owner` is your user id. The rest of a very large board comes in `moreShapes`. |
+| `POST /account/delete` | Deletes your account. Body: `confirm` with the text `DELETE`. |
+
+One request to delete works for about 15 seconds. It returns `state`: `working` means that you have to ask again, and `done` that everything is gone. `left` is the number of rooms that remain. `notTold` has the email addresses of candidates who were not told that their interview is cancelled. After an error you can also ask again. It goes on where it stopped. The answer is 409 while a recording is not ready. All recordings are checked first, so usually nothing is deleted then. If a new recording starts at that moment, some older ones can be gone already.
+
+After the end, open a WebSocket connection once with the old token. It is refused, and the server closes the boards that are gone. Without this it does so within a minute.
+
 ## Calls and recordings
 
 | Route | Who | What it does |
@@ -236,12 +250,15 @@ The `outcome` is `finished`, `compile_error`, `crashed`, `stopped` or `too_much_
 | `GET /health` | Says that the server is awake: `{"status":"ok"}`. No login, and it does not ask the database. The WebSocket server has the same route. |
 | `POST /reminders/run` | Hands the reminders of the next three days to the email service. Send `Authorization: Bearer` with the value of `REMINDER_SECRET`. Returns `checked`, `failed` and `more`. |
 
-The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
+The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. It also deletes the login of accounts where only that was left. Those that failed are counted in `failed` too. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
 
 ## Limits
 
 | Route | Limit for each person |
 | --- | --- |
+| `GET /account` | 20 in a minute |
+| `GET /account/data` | 200 in 10 minutes |
+| `POST /account/delete` | 10 in a minute |
 | `POST /code/run` | 15 in a minute, 2 at the same time. All people together: 4 at the same time, and 12 waiting for up to 20 seconds |
 | `POST /generate-ppt` | 10 in a minute |
 | `POST /ai-chat` | 20 in a minute |
