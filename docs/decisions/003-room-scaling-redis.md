@@ -1,7 +1,7 @@
 # ADR 003: Collaborative Room Scaling via Redis Pub/Sub
 
 ## Status
-Accepted (In Progress)
+Replaced by ADR 038, which carries it out
 
 ## Context
 The current `ws-backend` uses an in-memory `users` array. This limits the application to a single server instance.

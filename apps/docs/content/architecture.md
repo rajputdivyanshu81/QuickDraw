@@ -97,7 +97,7 @@ Python and TypeScript run in the browser of the person who presses Run, in a wor
 
 ## Limits of this design
 
-- Connections and open code documents are in the memory of one WebSocket server. Run exactly **one** copy of `ws-backend`. More copies would need a shared channel, such as Redis, which is not built.
-- `docker-compose.yml` has a Redis service, but no code uses it yet.
+- Connections and open code documents are in the memory of the WebSocket server. To run more than one copy of `ws-backend` or `http-backend`, set the same `REDIS_URL` for all of them. Without it, run exactly **one** copy of each.
+- `docker-compose.yml` has a Redis service for this. You do not need it to run one copy of each server.
 
 The reasons behind these choices are in the [decision records](https://github.com/rajputdivyanshu81/QuickDraw/tree/main/docs/decisions).
