@@ -5,7 +5,7 @@ import WebSocket from 'ws';
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
 vi.hoisted(() => {
-    process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
+    process.env.PORT = String(23000 + Math.floor(Math.random() * 3000));
     process.env.CLERK_SECRET_KEY = 'sk_test_x';
 });
 vi.mock('@repo/db/client', () => ({

@@ -6,7 +6,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import { MAX_CODE_BYTES } from '@repo/common/types';
 
 const db = vi.hoisted(() => {
-    process.env.PORT = String(40000 + Math.floor(Math.random() * 20000));
+    process.env.PORT = String(26000 + Math.floor(Math.random() * 3000));
     return {
         user: { upsert: vi.fn() },
         room: { findUnique: vi.fn(), create: vi.fn(), updateMany: async () => ({ count: 1 }) },

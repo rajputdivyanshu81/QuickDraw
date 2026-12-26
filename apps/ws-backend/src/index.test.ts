@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import { MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES } from '@repo/common/limits';
 
 const db = vi.hoisted(() => {
-    process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
+    process.env.PORT = String(20000 + Math.floor(Math.random() * 3000));
     const db = {
         user: { upsert: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
         room: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },

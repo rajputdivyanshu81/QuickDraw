@@ -97,7 +97,8 @@ vi.mock('@clerk/backend', () => ({
 }));
 
 process.env.REDIS_URL = process.env.REDIS_TEST_URL ?? 'redis://pretended';
-const first = 41000 + Math.floor(Math.random() * 9000) * 2;
+// Windows and Linux hand out and reserve ports from 32768 on. The other test files use 20000 to 29000.
+const first = 29000 + Math.floor(Math.random() * 1800) * 2;
 type Server = typeof import('./index');
 async function start(port: number): Promise<Server> {
     vi.resetModules();
