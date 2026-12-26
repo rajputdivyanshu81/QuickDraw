@@ -1,0 +1,141 @@
+# Builds the images of the servers, starts each one, and looks for known holes. Nothing is published.
+name: Images
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The digest as well: a tag can be moved to something else
+  TRIVY: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  # Apart from the images: a finding here must not keep us from seeing whether they still work
+  repository:
+    name: Scan the repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look for secrets and unsafe settings
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY" fs /repo --scanners secret,misconfig \
+            --tf-exclude-downloaded-modules --severity CRITICAL,HIGH --exit-code 1
+
+  # Most pull requests change only the site. Building every image for those would use up our free minutes.
+  changes:
+    name: See which images can have changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      apps: ${{ steps.changed.outputs.apps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # with the commit before, to compare
+          persist-credentials: false
+
+      - id: changed
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # Also yes when git cannot tell
+          changed() { [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- "$@"; }
+          apps=()
+          if changed .github/workflows/images.yml .github/scripts/check-image.sh Dockerfile .dockerignore \
+            package.json pnpm-lock.yaml pnpm-workspace.yaml packages \
+            apps/http-backend apps/ws-backend apps/worker apps/ai-interviewer-agent
+          then apps+=(http-backend ws-backend worker ai-interviewer-agent); fi
+          if changed .github/workflows/images.yml .github/scripts/check-code-runner.sh apps/code-runner; then apps+=(code-runner); fi
+          echo "apps=$(jq -nc '$ARGS.positional' --args "${apps[@]}")" | tee -a "$GITHUB_OUTPUT"
+
+  image:
+    name: ${{ matrix.app }}
+    needs: changes
+    if: needs.changes.outputs.apps != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.changes.outputs.apps) }}
+    env:
+      APP: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          # The code runner has a Dockerfile of its own
+          context: ${{ matrix.app == 'code-runner' && 'apps/code-runner' || '.' }}
+          target: ${{ matrix.app != 'code-runner' && matrix.app || '' }}
+          tags: ${{ matrix.app }}:check
+          load: true
+          push: false
+          cache-from: type=gha,scope=${{ matrix.app }}
+          # Only main writes it. Pull requests read it, and do not fill the 10 GB that we have.
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.app) || '' }}
+
+      # Makes the tables for the check. The build above left nearly all of it in the cache of this machine.
+      - name: Build the image that updates the tables
+        if: matrix.app != 'ai-interviewer-agent' && matrix.app != 'code-runner'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: migrate
+          tags: migrate:check
+          load: true
+          push: false
+
+      - name: Start it and ask it something
+        if: matrix.app != 'code-runner'
+        run: bash .github/scripts/check-image.sh "$APP" "$APP:check" migrate:check
+
+      # The code runner needs more rights than the others, and has to hold against strangers.
+      # See docs/decisions/040-own-code-runner.md
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.app == 'code-runner'
+        with:
+          node-version: 22
+
+      - name: Start it and attack it
+        if: matrix.app == 'code-runner'
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --filter code-runner
+          bash .github/scripts/check-code-runner.sh code-runner:check
+
+      # Also when it did not start as it should. As files, so that the scanner needs no access to Docker.
+      - name: Look for known holes that have a fix
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          # The image for the tables is the same for all, so once is enough
+          ALSO: ${{ matrix.app == 'http-backend' && 'migrate' || '' }}
+        run: |
+          mkdir "$RUNNER_TEMP/images"
+          code=0
+          for name in "$APP" $ALSO; do
+            docker save "$name:check" -o "$RUNNER_TEMP/images/$name.tar"
+            docker run --rm -v "$RUNNER_TEMP/images:/images:ro" -v trivy:/root/.cache/trivy "$TRIVY" image --input "/images/$name.tar" \
+              --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 || code=1
+          done
+          exit $code

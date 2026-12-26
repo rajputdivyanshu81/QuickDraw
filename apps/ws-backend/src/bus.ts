@@ -105,15 +105,18 @@ export function createBus(url: string | undefined, events: BusEvents): Bus {
     return entry;
   }
 
-  /** Ends a connection that does not answer. It connects again by itself, and 'close' says that something was missed. */
-  async function answers(connection: Redis): Promise<boolean> {
-    try {
-      await connection.ping();
-      return true;
-    } catch {
+  /**
+   * Ends a connection that does not answer. It connects again by itself, and 'close' says that something was missed.
+   * Asked once at a time: the second failure could come late and end the new connection.
+   */
+  const asked = new Map<Redis, Promise<boolean>>();
+  function answers(connection: Redis): Promise<boolean> {
+    const answer = asked.get(connection) ?? connection.ping().then(() => true, () => {
       if (!stopped && connection.status === 'ready') connection.disconnect(true);
       return false;
-    }
+    }).finally(() => asked.delete(connection));
+    asked.set(connection, answer);
+    return answer;
   }
 
   /** Both connections work again: listens to everything, and only then says that something was missed. */
@@ -142,9 +145,9 @@ export function createBus(url: string | undefined, events: BusEvents): Bus {
   const retry = setInterval(() => { if (missed) void catchUp(); }, 5_000).unref();
   const pings = setInterval(async () => {
     if (speaker.status !== 'ready' || listener.status !== 'ready') return;
-    const asked = Date.now();
+    const askedAt = Date.now();
     const both = await Promise.all([answers(speaker), answers(listener)]);
-    if (both.every(Boolean) && !missed) fineAt = asked;
+    if (both.every(Boolean) && !missed) fineAt = askedAt;
   }, PING_MS).unref();
 
   for (const connection of [speaker, listener]) {
