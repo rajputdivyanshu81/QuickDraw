@@ -41,5 +41,5 @@ The LLD workspace assumed that both people were inside QuickDraw. In a real roun
 - **Cons**: The migration must be applied before the new backends start, and the backends before the site.
 - An interviewer who only watches the call cannot press Start. The candidate then uses the practice version.
 - Hiding our AI assistant does not stop someone using another AI tool, and we do not claim it does.
-- Code still cannot be run. Candidates can copy or download it.
+- At the time of this decision code could not be run, only copied or downloaded. ADR 021 changed that.
 - The choices come from interview guides and help pages of other tools, not from studies. They need a trial in real calls.
