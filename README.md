@@ -52,6 +52,7 @@ Choose a problem on the DSA screen and the function or class to fill in appears 
 - The candidate sees the problem only after you press **Start interview**. Their work locks when you finish, and 15 minutes later they cannot open the room any more.
 - Private notes, an interviewer guide for every built-in LLD problem, new requirements to reveal, a scorecard and a printable report. None of the private parts are sent to the candidate.
 - Use a built-in problem or write your own.
+- Make a team to share questions and candidates. Each candidate has one page with every round, the scores and the decision. People you choose as interviewers see the scores of others only after giving their own.
 - Talk in QuickDraw, or share your screen on Meet or Zoom.
 
 ### Call and record

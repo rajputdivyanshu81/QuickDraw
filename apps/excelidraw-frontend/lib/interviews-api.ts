@@ -8,6 +8,7 @@ import type { CallInfo, CallTicket, Recording, RecordingList } from "@repo/commo
 import type { Question, RoundMinutes, Schedule, ShownProblem } from "@repo/common/interview";
 import type { RunCode, RunResult } from "@repo/common/run";
 import type { LinkAccess, SharedRole, Sharing } from "@repo/common/share";
+import type { CandidatePage, CandidateStatus, Team, TeamCandidate, TeamPage, TeamRole, TeamRound } from "@repo/common/team";
 
 export type Role = "OWNER" | "INTERVIEWER" | "CANDIDATE" | "GUEST" | SharedRole;
 export type InviteRole = "INTERVIEWER" | "CANDIDATE";
@@ -51,6 +52,9 @@ export interface Interview {
     invitedAt?: string | null;
     /** Whether this server can send email. Without it, nothing about email is shown. */
     canEmail?: boolean;
+    /** The round of a team, and the page of its candidate. Only for interviewers. */
+    teamId?: number | null;
+    candidateId?: number | null;
     /** Who joined as the candidate, or null. Only in lists, for interviewers. */
     candidateName?: string | null;
     /** The average score someone gave themselves. Only in lists. */
@@ -96,7 +100,18 @@ export interface Guide {
 export type OwnGuide = Pick<Question, "notes" | "followUps">;
 
 /** A question in "My questions". It is a draft while anything is missing. */
-export interface SavedQuestion { id: number; updatedAt: string; question: Question; missing: string[] }
+export interface SavedQuestion {
+    id: number;
+    updatedAt: string;
+    question: Question;
+    missing: string[];
+    /** The team that shares it. Old servers do not send these five. */
+    teamId?: number | null;
+    teamName?: string | null;
+    writtenBy?: string | null;
+    isMine?: boolean;
+    canEdit?: boolean;
+}
 
 export interface Clues { shown: string[]; total: number }
 
@@ -139,7 +154,13 @@ export interface NewInterview extends Partial<QuestionChoice> {
     schedule?: Schedule;
     roundMinutes: RoundMinutes;
     aiEnabled: boolean;
+    /** The address of the candidate then comes from their page. */
+    team?: TeamRound;
 }
+/** What the team knows about a candidate, as it is typed */
+export interface CandidateDetails { name: string; email: string; position: string; notes: string }
+/** Like NewInvite, for a team */
+export interface NewTeamInvite { id: string; role: TeamRole; expiresAt: string; token: string }
 
 export const MAX_DIAGRAM_CHARS = 12_000;
 export const MAX_CODE_CHARS = 30_000;
@@ -410,6 +431,35 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         saveQuestion: (question: Question, id?: number) =>
             call<SavedQuestion>(id ? "PUT" : "POST", id ? `/questions/${id}` : "/questions", question),
         deleteQuestion: (id: number) => call<{ success: true }>("DELETE", `/questions/${id}`),
+        /** Only its writer can. null makes it private again. */
+        shareQuestion: (id: number, teamId: number | null) => call<SavedQuestion>("PUT", `/questions/${id}/team`, { teamId }),
+
+        teams: () => call<{ teams: Team[] }>("GET", "/teams"),
+        createTeam: (name: string) => call<{ team: Team }>("POST", "/teams", { name }),
+        team: (teamId: number) => call<TeamPage>("GET", `/teams/${teamId}`),
+        renameTeam: (teamId: number, name: string) => call<TeamPage>("PATCH", `/teams/${teamId}`, { name }),
+        inviteToTeam: (teamId: number, role: TeamRole) => call<NewTeamInvite>("POST", `/teams/${teamId}/invites`, { role }),
+        /** Emails the link to them. The answer is the team as it is now. */
+        emailTeamInvite: (teamId: number, input: { email: string; role: TeamRole; timeZone: string }) =>
+            call<TeamPage>("POST", `/teams/${teamId}/invites/email`, input),
+        revokeTeamInvite: (teamId: number, inviteId: string) =>
+            call<{ success: true }>("DELETE", `/teams/${teamId}/invites/${encodeURIComponent(inviteId)}`),
+        acceptTeamInvite: (token: string) => call<{ teamId: number; joined: boolean }>("POST", "/teams/invites/accept", { token }),
+        changeTeamRole: (teamId: number, userId: string, role: TeamRole) =>
+            call<TeamPage>("PUT", `/teams/${teamId}/members/${encodeURIComponent(userId)}`, { role }),
+        /** Someone else as an admin, or yourself to leave. */
+        leaveTeam: (teamId: number, userId: string) =>
+            call<{ teamDeleted: boolean }>("DELETE", `/teams/${teamId}/members/${encodeURIComponent(userId)}`, undefined, 40_000),
+
+        candidates: (teamId: number) => call<{ candidates: TeamCandidate[] }>("GET", `/teams/${teamId}/candidates`),
+        createCandidate: (teamId: number, details: CandidateDetails) =>
+            call<{ candidate: TeamCandidate }>("POST", `/teams/${teamId}/candidates`, details),
+        candidate: (teamId: number, id: number) => call<CandidatePage>("GET", `/teams/${teamId}/candidates/${id}`),
+        saveCandidate: (teamId: number, id: number, details: CandidateDetails) =>
+            call<CandidatePage>("PUT", `/teams/${teamId}/candidates/${id}`, details),
+        decide: (teamId: number, id: number, status: CandidateStatus) =>
+            call<CandidatePage>("PUT", `/teams/${teamId}/candidates/${id}/status`, { status }),
+        deleteCandidate: (teamId: number, id: number) => call<{ success: true }>("DELETE", `/teams/${teamId}/candidates/${id}`),
 
         /** Fails with the reason if the key or model does not work. */
         checkAiKey: (ai: AiSettings) => call<{ ok: true }>("POST", "/ai/check", { ai }, AI_CHAT_TIMEOUT_MS),

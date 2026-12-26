@@ -18,6 +18,7 @@ An interview is a private room. Only the people you invite can open it. The cand
 
 | Field | What it is for |
 | --- | --- |
+| For | Only if you are in a [team](/docs/interviews/teams). Choose the team, the candidate and who interviews with you. |
 | Title | The candidate sees it. Do not name the problem. |
 | Date, start, length | 45, 60 or 90 minutes, in your own time zone. Without a date, people can come in at any time. |
 | Candidate email | Optional. When someone signs in with this address, the interview is in their list and they can open the room without the link. It is also the address for emails from QuickDraw. |
@@ -86,4 +87,4 @@ The owner is the person who made the interview.
 
 On the page of the interview you can press **Edit** until it starts. After **Cancel interview**, the candidate can no longer join the call. You can undo this. The page says whether QuickDraw [emails the candidate](#emails-to-the-candidate) or you have to tell them.
 
-**Use again for another candidate** makes a new empty room with the same question and settings, so that each candidate gets the same interview.
+**Use again for another candidate** makes a new empty room with the same question and settings, so that each candidate gets the same interview. In a round of a [team](/docs/interviews/teams), **Plan it for another candidate** opens the plan page instead, where you choose the candidate.

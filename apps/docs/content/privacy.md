@@ -17,7 +17,10 @@ This page describes what the software does. It is not a legal document.
 | Interviews: title, time, email address of the candidate | The people in the interview. Only interviewers see the email address. |
 | Emails from QuickDraw: when an invitation was sent, your time zone, and how many emails you sent that day | Interviewers see when it was sent. The daily counts are deleted later. |
 | Private notes, scorecards and AI feedback | Interviewers. The candidate sees only scorecards and AI feedback that were shared. |
-| Your own questions | You. Interviewers see a question when it is used in their interview. |
+| Your own questions | You, and your team if you share one with it. Interviewers see a question when it is used in their interview. |
+| Teams: its name, its people and their roles | The people in the team |
+| Email addresses that were invited to a team | The admins of the team, until that person joins or the link runs out |
+| Candidates of a team: name, email address, position, notes, status and who set it | The people in the team, but not the candidate. Scores only as described in [Teams](/docs/interviews/teams#who-can-do-what). |
 
 Ordinary rooms can be opened by you and by people who joined with your secret link. Older boards without a secret link can be opened by everyone who is signed in and knows the number. The rooms of new design rounds can be opened only by you, until you share them. The owner of a board sees the names of the people on it. Interviews can be opened only by the people who were invited. Your code for a DSA problem on its practice page can be opened only by you.
 
@@ -28,6 +31,7 @@ Where the others point on the board is sent to the people in the room and not sa
 - **A board:** press **Delete** in [My boards](/docs/getting-started#find-a-room-again). This deletes its drawing, notes, code, chat and call recordings.
 - **Code for a DSA problem:** **Start again** deletes your code in the editor. Your marks, answers and days stay. For each problem the newest 20 answers are kept, and always the last accepted one.
 
+- **A candidate of your team:** an admin presses **Delete this candidate** on their page. This deletes the notes and the decision. The interviews stay.
 - **Your account:** open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Delete my account**. You see what will be deleted, and have to type a word. You cannot undo it.
 
 There is no button to delete one single interview at the moment. To ask for this, use the [contacts on GitHub](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/SUPPORT.md).
@@ -37,7 +41,9 @@ There is no button to delete one single interview at the moment. To ask for this
 | What | What happens |
 | --- | --- |
 | Your boards, practice, code, answers, own questions and chat messages | Deleted |
-| Interviews you made | Deleted for everyone, with their recordings. Those still to come are cancelled first. Candidates who got an invitation by email from QuickDraw get an email. At the end you see the addresses of those who did not. |
+| Your teams | You leave them. Rounds, scores and questions that you shared stay with the team, and an admin takes them over. A team where you are alone is deleted. |
+| Pages about you as a candidate of a team | The rounds, the notes and the decision stay. Your name and your email address are removed, in the notes too. |
+| Interviews you made without a team | Deleted for everyone, with their recordings. Those still to come are cancelled first. Candidates who got an invitation by email from QuickDraw get an email. At the end you see the addresses of those who did not. |
 | Interviews where you were the candidate | The interviewer keeps the scores and the work. Your name, your email address and the recordings are removed. |
 | Interviews of others that you helped to run | Your scorecards stay without your name. Your private notes are deleted. |
 | Drawings on boards of others | They stay, without your name |
@@ -64,6 +70,7 @@ Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download 
 | [Clerk](https://clerk.com) | Your login | Always, to sign you in |
 | [Stream](https://getstream.io) | Video, sound, shared screens and your name. Recordings are stored there for 14 days. | In a video call |
 | [Brevo](https://www.brevo.com) | The email address of the candidate, the title, the time, your notes for the candidate and the invite link. For reminders also your own email address. Reminders wait there for up to three days. | When you send an invitation from QuickDraw, and for the reminders and changes after it |
+| Brevo, for a team | The email address of the person, the name of the team, your name and the invite link | When you invite someone to a team by email |
 | [Compiler Explorer](https://godbolt.org) or [Wandbox](https://wandbox.org) | Your Java or C++ code and its input, without your name | When you press Run or Submit |
 | [jsDelivr](https://www.jsdelivr.com) | A request for the Python files, but not your code | When you first run Python |
 | The AI provider you chose | Your key, and the text of your question or work. The assistant also sends the diagrams and joined arrows on the board. | When you use an AI feature |

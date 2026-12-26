@@ -29,7 +29,7 @@ The scorecard is in **Interviewer tools**. Give 1 to 4 for each of the seven ite
 
 ## More than one interviewer
 
-Each interviewer fills in their own scorecard. You see the scorecards and notes of the others after you have saved yours, so that each opinion stays independent. The owner of the interview sees all of them at any time.
+Each interviewer fills in their own scorecard. You see the scorecards and notes of the others after you have saved yours, so that each opinion stays independent. The owner of the interview sees all of them at any time. In a round of a [team](/docs/interviews/teams), an interviewer who took over the round from someone who left still scores first.
 
 ## Get AI feedback
 

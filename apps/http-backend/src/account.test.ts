@@ -10,7 +10,7 @@ const table = vi.hoisted(() => () => ({
 }));
 const db = vi.hoisted(() => {
     const names = ['user', 'room', 'roomMessage', 'roomMember', 'roomInvite', 'roomCall', 'callRecording', 'interview', 'interviewQuestion', 'interviewNote',
-        'interviewReview', 'dsaProgress', 'dsaSubmission', 'dsaDay', 'emailUse', 'chat', 'payment'] as const;
+        'interviewReview', 'dsaProgress', 'dsaSubmission', 'dsaDay', 'emailUse', 'chat', 'payment', 'team', 'teamMember', 'teamInvite', 'candidate'] as const;
     return { ...Object.fromEntries(names.map(n => [n, table()])) as Record<typeof names[number], ReturnType<typeof table>>, $transaction: vi.fn(), $queryRaw: vi.fn() };
 });
 const steps = vi.hoisted(() => ({
@@ -60,6 +60,8 @@ beforeEach(() => {
     db.interview.findMany.mockResolvedValue([asCandidate()]);
     db.interview.findUnique.mockResolvedValue({ title: 'Backend, Asha Rao', candidateNotes: 'Mail asha@x.test' });
     db.interview.updateMany.mockResolvedValue({ count: 1 });
+    db.teamMember.findMany.mockResolvedValue([]);
+    db.candidate.findMany.mockResolvedValue([]);
     db.$queryRaw.mockImplementation(async () => { order.push('lock'); });
     db.$transaction.mockImplementation(async (work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
     steps.isVideoReady.mockReturnValue(true);
@@ -102,6 +104,7 @@ describe('deleting', () => {
         expect(db.interviewQuestion.deleteMany).toHaveBeenCalledWith({ where: { ownerId: me } });
         expect(db.interviewNote.deleteMany).toHaveBeenCalledWith({ where: { authorId: me } });
         for (const [query] of db.room.findMany.mock.calls) expect(query.where).toEqual({ adminId: me });
+        expect(db.teamMember.findMany).toHaveBeenCalledWith({ where: { userId: me }, select: { teamId: true } });
         expect(db.user.update.mock.calls[0]![0].where).toEqual({ id: me });
         expect(db.chat.deleteMany).not.toHaveBeenCalled(); // drawings on boards of others stay
     });
@@ -294,10 +297,11 @@ it('lets a deleted account do nothing but finish the deletion', async () => {
 
 it('counts only what belongs to this person', async () => {
     for (const name of ['room', 'dsaProgress', 'dsaSubmission', 'interviewQuestion', 'roomMessage', 'interview', 'callRecording'] as const) db[name].count.mockResolvedValue(3);
+    for (const name of ['team', 'teamMember', 'candidate'] as const) db[name].count.mockResolvedValue(3);
     const { body } = await call('/account');
     expect(body).toMatchObject({ started: false, counts: { boards: 3, planned: 3, candidateIn: 3, recordings: 3 } });
-    expect(Object.keys(body.counts)).toHaveLength(10);
-    for (const name of ['room', 'dsaProgress', 'interview', 'callRecording'] as const) for (const [query] of db[name].count.mock.calls) expect(JSON.stringify(query)).toContain(`"${me}"`);
+    expect(Object.keys(body.counts)).toHaveLength(13);
+    for (const name of ['room', 'dsaProgress', 'interview', 'callRecording', 'team', 'candidate'] as const) for (const [query] of db[name].count.mock.calls) expect(JSON.stringify(query)).toContain(`"${me}"`);
 });
 
 it.each([

@@ -14,7 +14,7 @@ vi.mock("@/lib/account", () => ({ clearBrowser: mocks.clearBrowser, tellDrawingS
 
 import { DeleteAccount } from "./DeleteAccount";
 
-const none = { boards: 0, problems: 0, submissions: 0, questions: 0, messages: 0, interviews: 0, planned: 0, practiceRounds: 0, candidateIn: 0, recordings: 0 };
+const none = { teams: 0, ownTeams: 0, candidates: 0, boards: 0, problems: 0, submissions: 0, questions: 0, messages: 0, interviews: 0, planned: 0, practiceRounds: 0, candidateIn: 0, recordings: 0 };
 let root: Root, box: HTMLElement;
 const button = (text: string) => [...box.querySelectorAll("button")].find((b) => b.textContent === text);
 const press = (text: string) => act(async () => button(text)!.click());
@@ -48,6 +48,14 @@ it("shows what goes and what stays, and needs the word", async () => {
     expect(mocks.api.deleteAccount).not.toHaveBeenCalled();
     await press("Keep my account");
     expect(box.querySelector("form")).toBeNull();
+});
+
+it("names a team that goes, and one that stays", async () => {
+    mocks.api.account.mockResolvedValue({ started: false, counts: { ...none, teams: 1, ownTeams: 1, candidates: 2 } });
+    await press("Delete my account…");
+    const [goes, stays] = box.querySelectorAll("ul");
+    expect(goes!.textContent).toContain("1 team where you are alone, with 2 candidates");
+    expect(stays!.textContent).toContain("The rounds, scores and questions of your team.");
 });
 
 it("goes on until everything is gone, and names every candidate who was not told once", async () => {

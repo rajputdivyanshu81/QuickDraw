@@ -18,6 +18,7 @@ import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
 import { createRemindersRouter } from './reminders.js';
 import { createRoomsRouter } from './rooms.js';
+import { createTeamsRouter } from './teams.js';
 import { createQuestionsRouter } from './questions.js';
 import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
@@ -236,6 +237,7 @@ app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer 
 app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
 app.use("/reminders", createRemindersRouter(finishDeletions));
+app.use("/teams", createTeamsRouter());
 app.use("/dsa", createDsaRouter());
 app.use(createCallsRouter());
 app.use(createAiRouter());

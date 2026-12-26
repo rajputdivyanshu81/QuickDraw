@@ -26,6 +26,7 @@ This document outlines the planned features and improvements for QuickDraw.
 - [x] **Video Calls**: Camera, microphone, screen sharing and recording in every room.
 - [x] **Email Invitations and Reminders**: Invite a candidate from QuickDraw. The candidate and the person who booked it are reminded one day and one hour before.
 - [x] **Permissions System**: Secret links, and people who can edit or only look.
+- [x] **Teams**: Interview together, share questions, and keep all rounds and the decision about a candidate on one page.
 - [ ] **Recording & Playback**: Record a drawing session and play it back like a video.
 - [ ] **Templates Gallery**: Pre-built templates for flowcharts, wireframes, and mind maps.
 

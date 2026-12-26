@@ -92,7 +92,8 @@ async function ownRoom(userId: string, id: number) {
 }
 
 async function basics(userId: string): Promise<Record<string, unknown[]>> {
-    const [profile, questions, practice, submissions, days, candidate, scorecards, payments] = await Promise.all([
+    const [teams, profile, questions, practice, submissions, days, candidate, scorecards, payments] = await Promise.all([
+        prismaClient.teamMember.findMany({ where: { userId }, select: { role: true, createdAt: true, team: { select: { name: true } } } }),
         prismaClient.user.findUnique({ where: { id: userId }, select: { name: true, email: true } }),
         prismaClient.interviewQuestion.findMany({ where: { ownerId: userId }, select: { content: true, createdAt: true, updatedAt: true } }),
         prismaClient.dsaProgress.findMany({ where: { userId }, select: { problemId: true, triedAt: true, solvedAt: true, language: true } }),
@@ -121,6 +122,7 @@ async function basics(userId: string): Promise<Record<string, unknown[]>> {
     });
     return {
         profile: profile ? [profile] : [],
+        teams: teams.map(({ role, createdAt, team }) => ({ name: team.name, role, joinedAt: createdAt })),
         questions,
         practice,
         submissions,

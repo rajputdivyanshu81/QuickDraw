@@ -13,7 +13,8 @@
     "./dsa": "./src/dsa.ts",
     "./invitation": "./src/invitation.ts",
     "./run": "./src/run.ts",
-    "./share": "./src/share.ts"
+    "./share": "./src/share.ts",
+    "./team": "./src/team.ts"
   },
   "main": "index.js",
   "scripts": {

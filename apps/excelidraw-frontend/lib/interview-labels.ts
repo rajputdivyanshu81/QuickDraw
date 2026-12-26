@@ -1,7 +1,7 @@
 import { AcceptInviteSchema } from "@repo/common/interview";
 import { PRACTICE_TRACKS } from "@/config/practice-tracks";
 import type { Interview, Role } from "./interviews-api";
-import { inviteUrl } from "./invite-token";
+import { inviteUrl, teamInviteUrl } from "./invite-token";
 import { readShareKey, shareHash } from "./share-link";
 
 export const ROLE_LABELS: Record<Role, string> = {
@@ -68,10 +68,10 @@ export function parseRoomLink(input: string, origin: string): RoomLink {
     if (url.host !== host) return { problem: `This link goes to another website, ${url.host}. Only links to ${host} open here.` };
 
     const [kind, key, ...rest] = parts;
-    if (kind === "invite" && !key) {
+    if (kind === "invite" && (!key || (key === "team" && !rest.length))) {
         const token = AcceptInviteSchema.safeParse({ token: url.hash.slice(1) });
         return token.success
-            ? { path: inviteUrl("", token.data.token), invite: true }
+            ? { path: (key ? teamInviteUrl : inviteUrl)("", token.data.token), invite: true }
             : { problem: "This invite link is incomplete. Copy the whole link from your message and paste it again." };
     }
     if (kind === "canvas" && key && key.length <= 64 && rest.length === 0) {

@@ -36,4 +36,4 @@ If you change or delete a question later, interviews that already use it stay as
 
 ## Who can see your questions
 
-The list is only for you. Other interviewers in one of your interviews see the question that this interview uses, with its notes. You can have up to 200 questions.
+The list is only for you, until you share a question with your [team](/docs/interviews/teams#share-a-question). Other interviewers in one of your interviews see the question that this interview uses, with its notes. You can have up to 200 questions.

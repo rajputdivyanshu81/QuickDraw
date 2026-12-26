@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TeamRoundSchema } from '@repo/common/team';
 
 /** 0 is practice without a timer. */
 export const ROUND_MINUTES = [45, 60, 90, 0] as const;
@@ -106,6 +107,8 @@ export const CreateInterviewSchema = z.object({
     /** Leave out with the problem to choose both in the room, before the start. */
     track: problem.track.optional(),
     schedule: ScheduleSchema.optional(),
+    /** Then the candidate's address comes from their page, and not from the schedule. */
+    team: TeamRoundSchema.optional(),
     roundMinutes: roundMinutes.default(DEFAULT_ROUND_MINUTES),
     // Off unless the person creating the interview asks for it.
     aiEnabled: z.boolean().default(false)
@@ -113,6 +116,7 @@ export const CreateInterviewSchema = z.object({
     .refine((i) => i.track ? hasOneProblem(i) : i.mode === 'company' && i.problemId === undefined && i.questionId === undefined)
     .refine(ownIsLld)
     .refine((i) => !i.schedule || i.mode === 'company')
+    .refine((i) => !i.team || i.schedule !== undefined)
     .refine((i) => i.roundMinutes !== 0 || i.mode === 'solo');
 
 export const ListInterviewsSchema = z.object({

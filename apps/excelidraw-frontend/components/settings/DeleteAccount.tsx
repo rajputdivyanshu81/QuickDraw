@@ -19,6 +19,7 @@ function goes(c: AccountCounts): string[] {
         c.practiceRounds && count(c.practiceRounds, "practice round"),
         (c.problems || c.submissions) && `Practice: ${count(c.problems, "problem")} and ${count(c.submissions, "submission")}`,
         c.questions && `${count(c.questions, "question")} that you wrote`,
+        c.ownTeams && `${count(c.ownTeams, "team")} where you are alone${c.candidates ? `, with ${count(c.candidates, "candidate")}` : ""}`,
         c.messages && count(c.messages, "chat message")
     ].filter((text): text is string => !!text);
 }
@@ -131,6 +132,11 @@ export function DeleteAccount() {
                                             <li><span>
                                                 {count(summary.counts.candidateIn, "interview")} where you were the candidate. The interviewer keeps the work and the scores,
                                                 and we delete the recordings.
+                                            </span></li>
+                                        )}
+                                        {summary.counts.teams > 0 && (
+                                            <li><span>
+                                                The rounds, scores and questions of your {summary.counts.teams === 1 ? "team" : "teams"}. An admin there takes them over.
                                             </span></li>
                                         )}
                                         <li><span>What you drew on boards of other people, and scorecards you wrote in their interviews</span></li>

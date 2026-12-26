@@ -4,7 +4,7 @@ export const GROUPS = [
     { title: "The board", pages: ["board", "board/shortcuts", "board/icons", "board/diagrams", "board/export"] },
     { title: "Practice and code", pages: ["screens", "practice", "code"] },
     { title: "Talk", pages: ["calls", "recordings", "chat-and-notes"] },
-    { title: "Interviews", pages: ["interviews", "interviews/run", "interviews/score", "interviews/questions", "interviews/candidates"] },
+    { title: "Interviews", pages: ["interviews", "interviews/run", "interviews/score", "interviews/questions", "interviews/teams", "interviews/candidates"] },
     { title: "AI and privacy", pages: ["ai", "privacy"] },
     { title: "Help", pages: ["limits", "faq"] },
     { title: "Developers", pages: ["local-setup", "architecture", "api/http", "api/ws", "environment", "deployment", "security", "contributing"] },

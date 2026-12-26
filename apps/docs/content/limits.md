@@ -57,6 +57,11 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | Invite link | One person, one use. Expires after 1, 3 or 7 days, or the day after a planned interview if that is later. |
 | Private notes | 50,000 characters for each interviewer |
 | Own questions | 200 |
+| Teams for one person | 20 |
+| People in a team | 200 |
+| Candidates in a team | 2,000 |
+| Interviewers you can choose for one round | 10, besides you |
+| Invite link to a team | One person, one use, 7 days |
 | Candidate joins the call | From 15 minutes before the start |
 | Candidate comes back into the room | Until 15 minutes after the finish. Without a finish, until 24 hours after the start. |
 | Emails from QuickDraw | 20 in a day for each person. Reminders do not count. |

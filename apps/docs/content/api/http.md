@@ -108,9 +108,10 @@ The routes of the owner return the same as `GET`. They work for boards and desig
 | --- | --- |
 | `mode` | `company` for a private interview, `solo` for practice |
 | `track` | `HLD` or `LLD`. In a `company` interview you can leave out the track and the question and choose them later. |
-| `problemId` or `questionId` | One of them. `questionId` is one of your own questions, for LLD only. |
+| `problemId` or `questionId` | One of them. `questionId` is one of your own questions or of your team, for LLD only. |
 | `roundMinutes` | 45, 60, 90, or 0 for practice without a timer. Without it: 60 |
 | `schedule` | Only for `company`. `title` is required, up to 120 characters. `startsAt` can be `null` and is less than a year ahead. |
+| `team` | Only with `schedule`: `teamId`, `candidateId` and `interviewerIds`, up to 10 people of the team. The email address of the candidate then comes from their page. |
 
 ### Invites and people
 
@@ -148,12 +149,41 @@ The names of the seven scores are `requirements`, `classDesign`, `relationships`
 
 | Route | What it does |
 | --- | --- |
-| `GET /questions` | Your questions |
+| `GET /questions` | Your questions, and those of your teams. `canEdit` says whether you may change one. |
 | `POST /questions` | Saves a new one. Status 201 |
 | `PUT /questions/:id` | Changes one |
 | `DELETE /questions/:id` | Deletes one |
+| `PUT /questions/:id/team` | Body: `teamId`. Shares your question with a team, or takes it back with `null` |
 
-You only reach your own questions. Every field is optional, so that drafts can be saved. The answer has a list `missing` that says what a question still needs.
+You reach your own questions and those of your teams. Only the writer and the admins change a question of a team. Every field is optional, so that drafts can be saved. The answer has a list `missing` that says what a question still needs.
+
+## Teams
+
+| Route | Who | What it does |
+| --- | --- | --- |
+| `GET /teams` | Everyone | The teams you are in, with your `role` |
+| `POST /teams` | Everyone | Body: `name`, up to 80 characters. You become its admin. Status 201 |
+| `GET /teams/:teamId` | Member | The team and its people. Admins also get the open `invites`, without their tokens, and `canEmail`. |
+| `PATCH /teams/:teamId` | Admin | Body: `name` |
+| `POST /teams/:teamId/invites` | Admin | Body: `role`, `ADMIN` or `MEMBER`. Returns the `token` this one time. |
+| `POST /teams/:teamId/invites/email` | Admin | Emails an invite link. Body: `email`, `role` and `timeZone`, for example `Asia/Kolkata`. Returns the team, without the token. Status 201 |
+| `DELETE /teams/:teamId/invites/:inviteId` | Admin | Stops a link that was not used |
+| `POST /teams/invites/accept` | Everyone | Body: `token`. Returns `teamId`, and `joined`, which is `false` if you were in the team before |
+| `PUT /teams/:teamId/members/:userId` | Admin | Body: `role` |
+| `DELETE /teams/:teamId/members/:userId` | Admin, or you for yourself | Takes someone out. `teamDeleted` is `true` if nobody is left. |
+
+### Candidates
+
+| Route | Who | What it does |
+| --- | --- | --- |
+| `GET /teams/:teamId/candidates` | Member | All candidates, newest first |
+| `POST /teams/:teamId/candidates` | Member | Body: `name`, and optionally `email`, `position` and `notes`. Status 201 |
+| `GET /teams/:teamId/candidates/:id` | Member | The candidate and the `rounds` |
+| `PUT /teams/:teamId/candidates/:id` | Member | Replaces the four fields |
+| `PUT /teams/:teamId/candidates/:id/status` | Admin | Body: `status`, one of `IN_PROGRESS`, `OFFER`, `REJECTED` and `ON_HOLD` |
+| `DELETE /teams/:teamId/candidates/:id` | Admin | Deletes the page. The interviews stay. |
+
+In a round, `results` is `all`, `score-first` (you interviewed and have not scored yet) or `none`. Only with `all` are there `reviews`. `roomId` is `null` if you are not in the room. Strangers get 404 on all of these routes, and so does somebody who asks for the page about themselves.
 
 ## DSA practice
 
@@ -265,6 +295,10 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 | `POST /ai/check` | 10 in a minute |
 | `POST /interviews/:roomId/review` | 5 in 10 minutes |
 | `POST /interviews/invites/accept` | 10 in a minute |
+| `POST /teams` | 10 in a minute |
+| `POST /teams/invites/accept` | 10 in a minute |
+| `POST /teams/:teamId/invites` | 20 in a minute |
+| `POST /teams/:teamId/invites/email` | 20 in a minute, and 20 emails in a day together with emails to candidates. One in 10 minutes to the same address |
 | `POST /interviews/:roomId/invitation` | 20 emails in a day, together with emails about changes |
 | `POST /rooms/:roomId/call` | 20 in a minute |
 | `POST /rooms/:roomId/join` | 20 in a minute |

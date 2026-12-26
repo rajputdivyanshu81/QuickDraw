@@ -90,6 +90,7 @@ Python and TypeScript run in the browser of the person who presses Run, in a wor
 | `CodeDocument` | The shared code of a room |
 | `RoomMember`, `RoomInvite` | People in an interview or on a shared board with their role, and invite links to interviews as hashes |
 | `Interview`, `InterviewNote`, `InterviewReview`, `InterviewQuestion` | Plan and stage, private notes, scorecards with AI feedback, and own questions |
+| `Team`, `TeamMember`, `TeamInvite`, `Candidate` | Who interviews together, and the page of each candidate |
 | `DsaProgress`, `DsaSubmission`, `DsaDay` | Marks for DSA problems, the last answers with their code, and the days with a Submit |
 | `EmailUse` | How many emails someone sent on a day |
 | `RoomCall`, `CallRecording` | Calls and the list of their recordings. The files are at Stream. |

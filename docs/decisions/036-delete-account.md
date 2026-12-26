@@ -31,6 +31,7 @@ Nobody could delete their account, and the privacy page said to ask on GitHub. A
 - Reminders that Brevo does not take back block the deletion too, until it answers again.
 - Candidates who got no email from us are shown at the end, so that the person can tell them. A server that restarts halfway forgets those it found before.
 - What others typed is not searched for the name, apart from the title and the notes for the candidate in the interview.
+- Rounds, scores and questions of a team with other people in it stay there (ADR 037). A team where the person was alone goes.
 - Old payments stay with their amount and number, without a name.
 - Recordings in interviews of others where the person was not the candidate stay until Stream deletes them after 14 days.
 - A chat message or a drawing that is saved in the same moment as the deletion can stay, without a name.
