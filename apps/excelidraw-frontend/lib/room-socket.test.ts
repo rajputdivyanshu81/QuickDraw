@@ -21,11 +21,12 @@ let n = 0, room: RoomSocket;
 beforeEach(async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWs);
+    vi.spyOn(Math, "random").mockReturnValue(0);
     FakeWs.all = []; n = 0;
     room = new RoomSocket("1", async () => `ws://x?token=${++n}`);
     await vi.advanceTimersByTimeAsync(0);
 });
-afterEach(() => { room.close(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { room.close(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("joins first and keeps what was drawn before the connection opened", () => {
     room.send(shape("a"));
@@ -75,6 +76,16 @@ it("slows down when the server keeps closing the connection", async () => {
     latest().open(); latest().close();
     await vi.advanceTimersByTimeAsync(14000);
     expect(FakeWs.all).toHaveLength(5);
+});
+
+it("does not come back in the same moment as everyone else, and never earlier", async () => {
+    vi.mocked(Math.random).mockReturnValue(0.5);
+    latest().open();
+    latest().close();
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(FakeWs.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeWs.all).toHaveLength(2);
 });
 
 it("keeps trying when a login token cannot be fetched", async () => {

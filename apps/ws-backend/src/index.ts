@@ -151,15 +151,36 @@ async function recheckEverywhere(roomId: number) {
 const recheckTimer = setInterval(() => void recheckBusyRooms(), RECHECK_MS);
 recheckTimer.unref();
 
+/** Messages that are being handled, such as a drawing on its way into the database. */
+const working = new Set<Promise<void>>();
+async function allHandled() {
+  while (working.size) await Promise.allSettled(working);
+}
+
+/**
+ * When we stop waiting for each step, counted from the start of the stop. Whoever stops us ends the process after 30 seconds,
+ * and the goodbye to Redis and the monitoring need up to 3 each.
+ */
+const STOP_MS = { people: 8_000, messages: 11_000, code: 18_000 };
+
 let stopping: Promise<void> | undefined;
-/** Disconnects everyone and saves code that is still only in memory. */
+/** Disconnects everyone and saves what is still on its way or only in memory. */
 export function shutdown(): Promise<void> {
   stopping ??= (async () => {
+    const from = Date.now();
+    const waitFor = (work: Promise<unknown>, limit: number) =>
+      Promise.race([work, new Promise(done => setTimeout(done, from + limit - Date.now()).unref())]);
     server.close();
-    wss.close();
+    const allLeft = new Promise<void>(done => wss.close(() => done()));
     for (const socket of waiting) socket.destroy();
+    // All at once, so that nobody draws for people who are on the next server already
     for (const client of wss.clients) client.close(1001);
-    await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);
+    void codeRooms.flush(); // what we have by now, in case we are ended early
+    // A browser answers after everything it sent before, so what it drew until then still arrives
+    await waitFor(allLeft, STOP_MS.people);
+    for (const client of wss.clients) client.terminate();
+    await waitFor(allHandled(), STOP_MS.messages);
+    await waitFor(codeRooms.flush(), STOP_MS.code);
     // Otherwise the others would count our people for another minute
     for (const roomId of inRoom.keys()) bus.send(roomId, { kind: 'people', people: [] });
     await bus.quit();
@@ -714,7 +735,10 @@ function connected(ws: WebSocket, login: Login, name: string) {
 
   // Messages are handled side by side, so a change can arrive while its new shape is still being saved
   const saving = new Set<Promise<unknown>>();
-  ws.on('message', data => void watchMessage(() => handleMessage(data)));
+  ws.on('message', data => {
+    const work = watchMessage(() => handleMessage(data)).finally(() => working.delete(work));
+    working.add(work);
+  });
 
   async function processMessage(event: ClientMessage) {
     if (event.type === "join_room") {

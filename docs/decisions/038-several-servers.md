@@ -23,6 +23,8 @@ A server that was cut off tells all others since when, and in which rooms it has
 
 **A connection can hang without closing.** Both connections to Redis are asked every 10 seconds, and one that does not answer within 3 is replaced.
 
+**A server that stops waits for what is on its way.** It closes all connections at once. A browser answers only after everything it sent before, so the server waits up to 8 seconds for these answers, then for drawings that are still being saved, and then saves the code. Everything together takes at most 24 seconds, because Render and Docker end a server after 30. Mostly it takes less than one. Before, the server ended as soon as the code was saved. On a connection with 60 ms each way, 2 or 3 drawings were lost at every stop, and now none in 40 stops. Browsers come back after 1 to 2 seconds, so that not everyone logs in at the same moment.
+
 **Shared code is merged by Yjs, as it was during a deploy.** The server that got an edit from a browser saves it, within 10 seconds. The others take it over, and look 15 seconds later if it is in the database. If not, that server has died, and they save it. The browser cannot help here: it sees that the others have the edit, and does not send it again. When a server opens the code of a room, it asks the others for what is not saved yet. An edit whose predecessor is missing is never applied: the server asks for all of it.
 
 **Long drawings do not go through Redis.** From 256 KB on, the message only says which row to read. What comes after it in the same room waits until it is read, or a picture could appear after it was erased.
@@ -44,6 +46,7 @@ With 300,000 drawings on 2,000 boards, on a laptop:
 - **Save snapshots of boards.** Planned at first. Each shape is one row that is overwritten, so there is no long history to skip. The missing index was the real cause.
 
 ## Consequences
+- A server that crashes, or is ended without a warning, still loses the drawings of its last moment.
 - When two people on different servers change the same shape within the same few milliseconds, each may see their own change until they reload. The database has one of the two.
 - The migration must run before the new servers start.
 - During a release, old copies do not know Redis. People on an old and a new copy do not see each other until the old one stops and they reconnect.

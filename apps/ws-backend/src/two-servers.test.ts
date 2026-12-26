@@ -111,8 +111,8 @@ const until = (check: () => void) => vi.waitFor(check, { timeout: 8000, interval
 const open: WebSocket[] = [];
 
 interface Client { got: any[]; ws: WebSocket; closedWith?: number; send(m: unknown): void; last(type: string): any }
-/** Opens a window on server 0 or 1 and joins the room. */
-async function join(server: 0 | 1, user: string, roomId = '1'): Promise<Client> {
+/** Opens a window on a server and joins the room. */
+async function join(server: number, user: string, roomId = '1'): Promise<Client> {
     const ws = new WebSocket(`ws://localhost:${first + server}?token=${user}`);
     open.push(ws);
     const got: any[] = [];
@@ -134,7 +134,7 @@ beforeEach(async () => {
             { id: 1, slug: 'open', adminId: 'owner', visibility: 'LINK', shareKey: null, members: [] },
             { id: 2, slug: 'secret', adminId: 'owner', visibility: 'PRIVATE', shareKey: null, members: [{ userId: 'cand', role: 'CANDIDATE' }] },
             // A server keeps shared code a little longer than its people, and what it did in a room, so some tests have their own room
-            ...[11, 12, 13, 14, 15].map(id => ({ id, slug: `code-${id}`, adminId: 'owner', visibility: 'LINK', shareKey: null, members: [] }))
+            ...[11, 12, 13, 14, 15, 16].map(id => ({ id, slug: `code-${id}`, adminId: 'owner', visibility: 'LINK', shareKey: null, members: [] }))
         ],
         chats: [], interview: null
     });
@@ -422,4 +422,74 @@ it('a server that stops says goodbye for its people', async () => {
     await until(() => expect(b.last('call_people')?.people).toHaveLength(1));
     void servers[0].shutdown();
     await until(() => { expect(b.last('room_people').others).toBe(0); expect(b.last('call_people').people).toEqual([]); });
+});
+
+/** A server of its own, because it does not come back. `end()` stops it, and gives what is saved at the moment its process would end. */
+describe('a server that stops', () => {
+    const { setTimeout: later } = globalThis;
+    const moment = () => new Promise(done => later(done, 60));
+    let next = 2;
+    async function another() {
+        const at = next++, server = await start(first + at);
+        return { at, end: () => server.shutdown().then(() => ({ shapes: db.data.chats.map(c => c.shapeId), code: db.data.code.has(16) && savedCode(16) })) };
+    }
+
+    it('saves what was on its way when it said goodbye', async () => {
+        const { at, end } = await another();
+        const a = await join(at, 'owner'), b = await join(1, 'friend'), c = await join(at, 'owner', '16');
+        const { text } = await editor(c, '16');
+        // The goodbye is still on its way to these browsers
+        a.ws.pause();
+        c.ws.pause();
+        const ended = end();
+        await moment();
+        a.send(draw('late'));
+        text().insert(0, 'late ');
+        await moment();
+        a.ws.resume();
+        c.ws.resume();
+        const saved = await ended;
+        expect(saved.shapes).toEqual(['late']);
+        expect(saved.code).toMatch(/^late /);
+        await until(() => expect(a.closedWith).toBe(1001));
+        await until(() => expect(JSON.parse(b.last('chat').message).shape.id).toBe('late'));
+    });
+
+    it('waits for a drawing that is being saved', async () => {
+        const { at, end } = await another();
+        const a = await join(at, 'owner');
+        const { create } = db.client.chat;
+        const slow = vi.spyOn(db.client.chat, 'create').mockImplementation(async row => { await pause(300); return create(row); });
+        a.send(draw('slow'));
+        await until(() => expect(slow).toHaveBeenCalled());
+        expect((await end()).shapes).toEqual(['slow']);
+        slow.mockRestore();
+    });
+
+    it('does not wait forever for a browser that does not answer, or for the database', async () => {
+        const { at, end } = await another();
+        const a = await join(at, 'owner'), b = await join(at, 'friend');
+        const stuck = vi.spyOn(db.client.chat, 'create').mockReturnValue(new Promise(() => {}));
+        a.send(draw('stuck'));
+        await until(() => expect(stuck).toHaveBeenCalled());
+        a.ws.pause();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            let ended = false;
+            const all = end().then(() => { ended = true; });
+            await moment();
+            expect(b.closedWith).toBe(1001);
+            vi.advanceTimersByTime(7_900);
+            await moment();
+            expect(ended).toBe(false);
+            vi.advanceTimersByTime(200);
+            await moment();
+            expect(ended).toBe(false); // the drawing gets a little longer
+            vi.advanceTimersByTime(3_000);
+            await all;
+        } finally {
+            vi.useRealTimers();
+            stuck.mockRestore();
+        }
+    });
 });

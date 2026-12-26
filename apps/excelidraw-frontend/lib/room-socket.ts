@@ -2,6 +2,8 @@
 const KEEP = new Set(["chat", "update_shape", "delete_shape", "group_message", "sharing_changed"]);
 const MAX_KEPT = 2000;
 const MAX_DELAY_MS = 15000;
+/** When a server stops, everyone on it loses the connection. They must not all come back in the same moment. */
+const SPREAD_MS = 1000;
 /** A connection must last this long before the next retry starts from a short delay again. */
 const STABLE_MS = 5000;
 
@@ -122,7 +124,8 @@ export class RoomSocket extends EventTarget {
         if (this.status === "closed") return;
         if (this.status !== "reconnecting") this.setStatus("reconnecting");
         clearTimeout(this.retryTimer);
-        this.retryTimer = setTimeout(this.connect, Math.min(1000 * 2 ** this.attempts++, MAX_DELAY_MS));
+        const delay = Math.min(1000 * 2 ** this.attempts++, MAX_DELAY_MS) + Math.random() * SPREAD_MS;
+        this.retryTimer = setTimeout(this.connect, delay);
     }
 
     /** Skips the wait before the next attempt. Does nothing while connected or connecting. */
