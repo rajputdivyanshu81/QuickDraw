@@ -1,0 +1,150 @@
+{{- $l := .Values.limits }}
+{{- /* Without the health checks: they always work, and would hide that the rest does not */}}
+{{- $quick := printf `route!~"/health|%s"` $l.slowRoutes }}
+{{- /*
+For refused logins. Left out are: health checks, addresses that we do not have, those that need another secret
+than a login, and the notes, which an open page asks for every 2.5 seconds. With those, one person with an old login
+would look like many.
+*/}}
+{{- $people := `route!~"/health|other|/document/.*|/reminders/.*|/email-events"` }}
+# The stack brings alerts for full disks, failed jobs, servers that crash again and again, and machines.
+# These are for QuickDraw itself. For the disk and the connections of PostgreSQL itself, ask CloudWatch.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: quickdraw
+spec:
+  groups:
+    - name: quickdraw-servers
+      rules:
+        - alert: QuickDrawServerDown
+          expr: |
+            sum by (job) (up{job=~"quickdraw/(http-backend|ws-backend|pgbouncer)"}) == 0
+            or absent(up{job="quickdraw/http-backend"})
+            or absent(up{job="quickdraw/ws-backend"})
+            or absent(up{job="quickdraw/pgbouncer"})
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "No server of {{ `{{ $labels.job }}` }} is running"
+        - alert: QuickDrawAgentAway
+          expr: kube_deployment_status_replicas_available{namespace="quickdraw",deployment="ai-interviewer-agent"} == 0
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: The AI interviewer is not connected to LiveKit
+        # Finds nothing where the worker is turned off
+        - alert: QuickDrawWorkerAway
+          expr: kube_deployment_status_replicas_available{namespace="quickdraw",deployment="worker"} == 0
+          for: 10m
+          labels: { severity: critical }
+          annotations:
+            summary: No worker is running, so invitations and reminders are not sent
+        - alert: QuickDrawUpdateStopped
+          expr: max by (name) (rollout_info{namespace="quickdraw",phase=~"Degraded|Error|Timeout"}) > 0
+          for: 1m
+          labels: { severity: warning }
+          annotations:
+            summary: "The update of {{ `{{ $labels.name }}` }} failed its checks, and the old version goes on"
+        - alert: QuickDrawNotLikeInGit
+          expr: max by (name) (argocd_app_info{health_status=~"Degraded|Missing"}) > 0
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "Argo CD cannot get {{ `{{ $labels.name }}` }} to work"
+
+    - name: quickdraw-api
+      rules:
+        - alert: QuickDrawApiErrors
+          expr: |
+            sum(rate(http_request_duration_seconds_count{namespace="quickdraw",route!="/health",status=~"5.."}[5m]))
+              / sum(rate(http_request_duration_seconds_count{namespace="quickdraw",route!="/health"}[5m])) > 0.02
+            and sum(increase(http_request_duration_seconds_count{namespace="quickdraw",route!="/health"}[5m])) > 50
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ `{{ $value | humanizePercentage }}` }} of the requests to the API fail"
+        # A refused login is an answer and not an error, so the alert above and Sentry do not see it
+        - alert: QuickDrawLoginsRefused
+          expr: |
+            sum(rate(http_request_duration_seconds_count{namespace="quickdraw",{{ $people }},status="403"}[5m]))
+              / sum(rate(http_request_duration_seconds_count{namespace="quickdraw",{{ $people }}}[5m])) > 0.3
+            and sum(increase(http_request_duration_seconds_count{namespace="quickdraw",{{ $people }},status="403"}[5m])) > 50
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ `{{ $value | humanizePercentage }}` }} of the requests to the API are refused (403). Is Clerk down, or are CLERK_SECRET_KEY or LOGIN_SITES wrong?"
+        - alert: QuickDrawApiSlow
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="quickdraw",{{ $quick }}}[5m]))) > {{ $l.apiP95Seconds }}
+            and on() sum(increase(http_request_duration_seconds_count{namespace="quickdraw",{{ $quick }}}[5m])) > 50
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "One of 20 requests to the API takes longer than {{ `{{ $value | humanizeDuration }}` }}"
+
+    - name: quickdraw-boards
+      rules:
+        - alert: QuickDrawBoardsSlow
+          expr: histogram_quantile(0.95, sum by (le) (rate(quickdraw_ws_message_seconds_bucket{namespace="quickdraw"}[5m]))) > {{ $l.wsMessageP95Seconds }}
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "Drawing is slow: {{ `{{ $value | humanizeDuration }}` }} for one of 20 messages"
+        - alert: QuickDrawServerNearlyFull
+          expr: max by (pod) (quickdraw_ws_connections{namespace="quickdraw"}) > {{ mulf $l.wsConnections 0.85 }}
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ `{{ $labels.pod }}` }} has {{ `{{ $value }}` }} open connections, and {{ $l.wsConnections }} is the limit"
+        - alert: QuickDrawAllServersNearlyFull
+          expr: sum(quickdraw_ws_connections{namespace="quickdraw"}) > {{ mulf $l.wsConnections $l.wsMaxServers 0.7 }}
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "{{ `{{ $value }}` }} open connections. Allow more drawing servers (wsBackend.maxReplicas) before it is full"
+        - alert: QuickDrawRedisAway
+          expr: min by (job) (quickdraw_redis_up{namespace="quickdraw"}) == 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            # ws-backend: people on different servers do not see each other. http-backend: each server counts the limits alone.
+            summary: "A server of {{ `{{ $labels.job }}` }} has no Redis, so it does not know what the others do"
+
+    - name: quickdraw-database
+      rules:
+        - alert: QuickDrawWaitsForDatabase
+          expr: max(pgbouncer_pools_client_maxwait_seconds{namespace="quickdraw"}) > 5
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "Requests wait {{ `{{ $value | humanizeDuration }}` }} for a database connection. PostgreSQL is away, slow, or the pool is too small"
+        - alert: QuickDrawPgBouncerNearlyFull
+          expr: |
+            sum by (pod) (pgbouncer_pools_client_active_connections{namespace="quickdraw"} + pgbouncer_pools_client_waiting_connections{namespace="quickdraw"})
+              / on (pod) max by (pod) (pgbouncer_config_max_client_connections{namespace="quickdraw"}) > 0.8
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ `{{ $labels.pod }}` }} has {{ `{{ $value | humanizePercentage }}` }} of the connections that it allows"
+
+    - name: quickdraw-entrance
+      rules:
+        - alert: QuickDrawCertificateEnds
+          expr: min(envoy_server_days_until_first_cert_expiring{namespace="envoy-gateway-system"}) < 21
+          for: 1h
+          labels: { severity: warning }
+          annotations:
+            summary: "A certificate of the gateway ends in {{ `{{ $value }}` }} days (origin certificate, or the one for origin pulls)"
+        - alert: QuickDrawNoEntrance
+          expr: absent(up{job="envoy-gateway-system/envoy"} == 1)
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: No Envoy is running, so nobody gets in
+        - alert: QuickDrawSecretNotRead
+          expr: max by (namespace, name) (externalsecret_status_condition{condition="Ready",status="False"}) == 1
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "Cannot read the secret {{ `{{ $labels.namespace }}/{{ $labels.name }}` }} from AWS"

@@ -1,0 +1,224 @@
+# What staging and production have in common. values-<environment>.yaml holds the rest.
+# No secret belongs in here: they are in AWS Secrets Manager, see `secrets`.
+
+# staging or production. Also the middle part of the names in Secrets Manager.
+environment: ""
+
+image:
+  # From infra/argocd/apps
+  registry: ""
+  # The commit that the images were built from. All servers of one release come from one commit.
+  tag: ""
+  # The processors that the images were built for. Add arm64 only when CI builds for both:
+  # an image for the wrong one does not start.
+  architectures: [amd64]
+
+# Change this text (a date is fine) after a secret changed in AWS. Then it is fetched at once and not within the
+# hour, and the servers, which read their secrets only when they start, are replaced step by step.
+secretsRevision: "1"
+
+hosts:
+  api: ""
+  ws: ""
+
+secrets:
+  region: ap-south-1
+  refreshInterval: 1h
+  # The IAM role of each service account (IRSA). It may read only quickdraw/<environment>/<app>.
+  # From infra/argocd/apps
+  roleArns:
+    http-backend: ""
+    ws-backend: ""
+    ai-interviewer-agent: ""
+    worker: ""
+    pgbouncer: ""
+    migrations: ""
+
+# Where pods may run. Only labels that Karpenter sets by itself.
+placement:
+  capacityType: on-demand
+  # What to do when a zone has no room. DoNotSchedule makes Karpenter add a machine in that zone.
+  zoneSpread: DoNotSchedule
+
+# Settings that are not secret. They become environment variables, and an empty one is left out.
+# Write as if everybody could read this. What should not be seen here can go to the secrets instead, under the same name.
+config:
+  http-backend:
+    # The address of the site, for the links in emails
+    SITE_URL: ""
+    # Only logins from these addresses count, with commas between them. Empty: from every site with the same Clerk
+    LOGIN_SITES: ""
+    EMAIL_FROM: ""
+    LIVEKIT_URL: ""
+    # Where pictures on boards are kept (Cloudflare R2)
+    R2_ENDPOINT: ""
+    R2_BUCKET: ""
+    # Our own runner for Java and C++ (docs/decisions/040-own-code-runner.md). Empty: they run at Compiler Explorer
+    CODE_RUNNER_URL: ""
+    # Emails and reminders through AWS (docs/decisions/039-background-work.md). The region alone changes nothing.
+    # "ses" sends through Amazon SES. Empty: through Brevo
+    EMAIL_PROVIDER: ""
+    AWS_REGION: ap-south-1
+    SES_CONFIGURATION_SET: ""
+    # The number of your AWS account is in each ARN, so these belong into the secret if you do not want to show it
+    EMAIL_EVENTS_TOPIC_ARN: ""
+    REMINDER_QUEUE_ARN: ""
+    REMINDER_ROLE_ARN: ""
+    REMINDER_DEAD_QUEUE_ARN: ""
+    REMINDER_SCHEDULE_GROUP: ""
+    # Which part of the requests is traced, from 0 to 1. Empty: one of twenty
+    OTEL_TRACES_SAMPLER_ARG: ""
+  ws-backend:
+    # The same as for the API
+    LOGIN_SITES: ""
+    OTEL_TRACES_SAMPLER_ARG: ""
+  ai-interviewer-agent:
+    LIVEKIT_URL: ""
+  # SITE_URL, EMAIL_FROM, EMAIL_PROVIDER, AWS_REGION and SES_CONFIGURATION_SET are those of the API
+  worker:
+    # The address of the queue that the API has in REMINDER_QUEUE_ARN. The number of your account is in it too
+    REMINDER_QUEUE_URL: ""
+
+database:
+  # The address of PostgreSQL itself, without a port. From infra/argocd/apps
+  host: ""
+  port: 5432
+  name: quickdraw
+  schema: public
+  # The certificates that RDS uses in this region, from https://truststore.pki.rds.amazonaws.com
+  caFile: files/rds-ca/ap-south-1.pem
+
+network:
+  # Where PostgreSQL and Redis live. The servers reach nothing else that is private.
+  databaseCidrs: []
+  redisCidrs: []
+  redisPort: 6379
+  # Amazon MQ, with TLS. Empty: no way out to it
+  rabbitmqCidrs: []
+  rabbitmqPort: 5671
+
+gateway:
+  name: quickdraw
+  namespace: envoy-gateway-system
+
+monitoring:
+  namespace: monitoring
+  prometheusUrl: http://kps-prometheus.monitoring.svc.cluster.local:9090
+  # The collector on the same machine. Empty: no traces
+  tracesUrl: http://otel-collector.monitoring.svc.cluster.local:4318
+
+# ---- The API ----
+# All requests and limits in this file are first guesses. Set them with load tests, and only then the numbers
+# for scaling. There is no limit for CPU: it would slow a server down although the machine has time left.
+httpBackend:
+  minReplicas: 2
+  maxReplicas: 10
+  targetCpuPercent: 60
+  # The connections of one server to PgBouncer
+  databaseConnections: 10
+  resources:
+    requests: { cpu: 250m, memory: 384Mi }
+    limits: { memory: 768Mi }
+  # How long a server that leaves goes on with what it began. Then it is told to stop, and waits 15 seconds more.
+  # Together that is as long as requestTimeout: a review by an AI may take 2 x 55 seconds.
+  drainSeconds: 110
+  # Longer than the longest answer, and as long as Cloudflare waits
+  requestTimeout: 125s
+  canary:
+    steps:
+      - setWeight: 5
+      - pause: { duration: 5m }
+      - setWeight: 25
+      - pause: { duration: 5m }
+      - setWeight: 50
+      - pause: { duration: 5m }
+    maxErrorRate: 0.02
+    maxP95Seconds: 1.5
+    # Fewer requests than this in 5 minutes say nothing about how many fail. Health checks do not count.
+    minRequests: 20
+    # These wait for an AI, for a compiler or for a large file. They would hide what the others do.
+    slowRoutes: "/ai-chat|/ai/check|.*/review|/code/run|/generate-ppt|/account/.*|/pictures/.*|/reminders/run"
+
+# ---- The drawing server ----
+wsBackend:
+  minReplicas: 2
+  maxReplicas: 10
+  # New servers start above this many open connections for each
+  targetConnections: 400
+  # An alarm goes off near this number
+  maxConnections: 800
+  databaseConnections: 5
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 1Gi }
+  # First the gateway hears that this server is leaving, so that nobody comes back to it
+  preStopSeconds: 20
+  # preStop, up to 24 seconds to save what is on its way (ADR 038), and time to spare
+  terminationSeconds: 90
+  canary:
+    # One server at a time: each step moves only the people of that server.
+    steps:
+      - setWeight: 10
+      - pause: { duration: 10m }
+      - setWeight: 50
+      - pause: { duration: 10m }
+    # Wait this long after each server that starts, before the next old one stops
+    minReadySeconds: 120
+    maxP95MessageSeconds: 0.5
+
+# ---- The voice interviewer ----
+aiInterviewerAgent:
+  enabled: true
+  replicas: 2
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { memory: 2Gi }
+  # An interview goes on until it is over. LiveKit waits for up to an hour.
+  terminationSeconds: 3900
+
+# ---- Emails and reminders in the background ----
+worker:
+  # Only with RABBITMQ_URL or REMINDER_QUEUE_URL, or it does not start. Fill in its secret first, see infra/README.md
+  enabled: false
+  # At least one all the time. More than two are not needed.
+  replicas: 1
+  # Empty: on the same machines as the others, where there is room for something this small. "spot" takes a cheaper
+  # machine that AWS may take away. That does no harm here, but it is one machine more.
+  capacityType: ""
+  databaseConnections: 5
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 512Mi }
+
+# ---- PgBouncer ----
+pgbouncer:
+  image: docker.io/edoburu/pgbouncer:v1.26.2-p0@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c
+  exporterImage: quay.io/prometheuscommunity/pgbouncer-exporter:v0.12.1@sha256:30f31b6c2efdad3647f8182cc7c1a3a19e42bae5d17387694989f969371c230d
+  replicas: 2
+  # Connections to PostgreSQL. (replicas + 1 during an update) x (poolSize + reserve) must stay below the
+  # max_connections of the database, with room for migrations and for you.
+  poolSize: 20
+  reservePoolSize: 5
+  maxClientConnections: 1000
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+# ---- Changes to the tables ----
+migrations:
+  enabled: true
+  # The target `migrate` of the Dockerfile
+  repository: quickdraw/migrate
+  timeoutSeconds: 600
+  # A change that waits longer for a table gives up. Everybody else would have to wait behind it.
+  lockTimeout: 5s
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+
+# A rough shield for each address and each copy of the gateway. The API has its own, exact limits for each
+# person. A whole office or university can share one address, so these are high.
+rateLimits:
+  api: { requests: 1200, unit: Minute }
+  # Only counts new connections, not messages. After an update a whole office connects again at once.
+  ws: { requests: 600, unit: Minute }

@@ -1,0 +1,2 @@
+# Git for Windows would write them in a way that Linux and WSL cannot run
+*.sh text eol=lf

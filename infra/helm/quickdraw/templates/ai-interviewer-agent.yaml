@@ -1,0 +1,68 @@
+{{- if .Values.aiInterviewerAgent.enabled }}
+{{- $v := .Values.aiInterviewerAgent }}
+{{- $ctx := dict "root" $ "app" "ai-interviewer-agent" "hash" "pod-template-hash" }}
+# Nobody connects to it. It connects to LiveKit and waits there for interviews, so it has no Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-interviewer-agent
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "qd.labels" $ctx | nindent 8 }}
+      annotations: {{- include "qd.revision" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: ai-interviewer-agent
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: quickdraw-realtime
+      # It takes no new interviews then, and ends when the last one is over
+      terminationGracePeriodSeconds: {{ $v.terminationSeconds }}
+      {{- include "qd.podSecurity" $ctx | nindent 6 }}
+      {{- include "qd.placement" $ctx | nindent 6 }}
+      containers:
+        - name: ai-interviewer-agent
+          image: {{ include "qd.image" (dict "root" $ "repository" "quickdraw/ai-interviewer-agent") }}
+          {{- include "qd.containerSecurity" $ | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 8090 }
+            - { name: livekit, containerPort: 8081 }
+          {{- include "qd.env" $ctx | nindent 10 }}
+          startupProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          # The port of LiveKit also says no while LiveKit is away. An update then waits, but nothing is restarted.
+          readinessProbe:
+            httpGet: { path: /, port: livekit }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 512Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ai-interviewer-agent
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+{{- end }}

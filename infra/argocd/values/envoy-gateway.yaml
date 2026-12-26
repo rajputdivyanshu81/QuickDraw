@@ -1,0 +1,13 @@
+# The controller. The gateway itself is infra/helm/gateway. While this one is away, Envoy goes on with what it has.
+deployment:
+  replicas: 2
+  envoyGateway:
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 1Gi }
+podDisruptionBudget: { minAvailable: 1 }
+config:
+  envoyGateway:
+    # These two can change Envoy past all our rules, also what it logs. Off is the default. Written down, so
+    # that turning them on is a decision.
+    extensionApis: { enableEnvoyPatchPolicy: false, enableBackend: false }

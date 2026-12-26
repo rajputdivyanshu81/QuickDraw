@@ -1,0 +1,41 @@
+installCRDs: true
+controller:
+  replicas: 2
+  pdb: { enabled: true, maxUnavailable: 1 }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  metrics: { enabled: true, serviceMonitor: { enabled: true } }
+  # Moves the traffic of the API step by step at Envoy. Comes as an image with a fixed digest, because the other
+  # way loads a program from the internet each time the controller starts.
+  initContainers:
+    - name: gateway-api-plugin
+      image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:v0.18.0@sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+      command: [/bin/sh, -c, "cp /bin/rollouts-plugin-trafficrouter-gatewayapi /plugins"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        capabilities: { drop: [ALL] }
+        seccompProfile: { type: RuntimeDefault }
+      volumeMounts: [{ name: plugins, mountPath: /plugins }]
+  volumes: [{ name: plugins, emptyDir: {} }]
+  volumeMounts: [{ name: plugins, mountPath: /plugins }]
+  trafficRouterPlugins:
+    - name: argoproj-labs/gatewayAPI
+      location: file:///plugins/rollouts-plugin-trafficrouter-gatewayapi
+# Only the rights for what we use
+providerRBAC:
+  enabled: true
+  providers:
+    istio: false
+    smi: false
+    ambassador: false
+    awsLoadBalancerController: false
+    awsAppMesh: false
+    traefik: false
+    apisix: false
+    contour: false
+    glooPlatform: false
+    gatewayAPI: true
+dashboard: { enabled: false }

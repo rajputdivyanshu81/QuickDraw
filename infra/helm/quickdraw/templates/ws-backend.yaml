@@ -1,0 +1,121 @@
+{{- $v := .Values.wsBackend }}
+{{- $ctx := dict "root" $ "app" "ws-backend" "hash" "rollouts-pod-template-hash" }}
+{{- /*
+A room is not on one server. Its people are on all of them, and the servers tell each other about it through
+Redis. So during an update the old and the new version work in the same rooms:
+- What a server sends through Redis may only get new things, never lose or change old ones.
+- A new version can also harm people on the old one. Few new servers do not keep a mistake small here, so the
+  steps are slow and the checks look at all servers, not only at the new ones.
+*/}}
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: ws-backend
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  # No `replicas`: KEDA decides, and Argo CD would set it back
+  revisionHistoryLimit: 3
+  minReadySeconds: {{ $v.canary.minReadySeconds }}
+  # The pauses do not count, but a new machine and each wait after a start do
+  progressDeadlineSeconds: {{ add 900 $v.canary.minReadySeconds }}
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+  strategy:
+    canary:
+      # One new server first, and only then one old server stops. Its people connect again by themselves.
+      # No weights at the gateway: they would only count for new connections, which are few.
+      maxSurge: 1
+      maxUnavailable: 0
+      steps: {{- toYaml $v.canary.steps | nindent 8 }}
+      analysis:
+        startingStep: 1
+        templates:
+          - templateName: ws-backend
+        args:
+          - name: version
+            valueFrom: { podTemplateHashValue: Latest }
+  template:
+    metadata:
+      labels: {{- include "qd.labels" $ctx | nindent 8 }}
+      annotations: {{- include "qd.revision" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: ws-backend
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: quickdraw-realtime
+      terminationGracePeriodSeconds: {{ $v.terminationSeconds }}
+      {{- include "qd.podSecurity" $ctx | nindent 6 }}
+      {{- include "qd.placement" $ctx | nindent 6 }}
+      containers:
+        - name: ws-backend
+          image: {{ include "qd.image" (dict "root" $ "repository" "quickdraw/ws-backend") }}
+          {{- include "qd.containerSecurity" $ | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: metrics, containerPort: 9464 }
+          {{- include "qd.env" $ctx | nindent 10 }}
+          {{- include "qd.probes" (dict "path" "/health") | nindent 10 }}
+          lifecycle:
+            preStop:
+              # Then comes the signal to stop: the server saves the code and disconnects everybody
+              sleep: { seconds: {{ $v.preStopSeconds }} }
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ws-backend
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "qd.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: ws-backend
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: argoproj.io/v1alpha1, kind: Rollout, name: ws-backend }
+  minReplicaCount: {{ $v.minReplicas }}
+  maxReplicaCount: {{ $v.maxReplicas }}
+  pollingInterval: 30
+  # Without Prometheus nobody knows how many are connected. Then no server goes away.
+  fallback:
+    failureThreshold: 3
+    replicas: {{ $v.minReplicas }}
+    behavior: currentReplicasIfHigher
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          policies: [{ type: Pods, value: 2, periodSeconds: 60 }]
+        # A server that goes away disconnects its people, so only after half an hour of quiet, and one at a time
+        scaleDown:
+          stabilizationWindowSeconds: 1800
+          policies: [{ type: Pods, value: 1, periodSeconds: 600 }]
+  triggers:
+    - type: prometheus
+      metricType: AverageValue
+      metadata:
+        serverAddress: {{ .Values.monitoring.prometheusUrl }}
+        query: sum(quickdraw_ws_connections{namespace="{{ .Release.Namespace }}"})
+        threshold: {{ $v.targetConnections | quote }}
+        # No answer is not the same as nobody
+        ignoreNullValues: "false"
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ws-backend
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}

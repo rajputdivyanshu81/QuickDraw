@@ -1,0 +1,3 @@
+# Only used when the add-on of EKS is off
+replicas: 2
+podDisruptionBudget: { enabled: true, maxUnavailable: 1 }

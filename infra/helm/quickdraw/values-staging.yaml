@@ -1,0 +1,48 @@
+# Staging: one of everything, on Spot machines. An update interrupts it for a moment.
+environment: staging
+
+image:
+  # A release is a change of this line: the commit that the images were built from
+  tag: change-me
+
+hosts:
+  api: api-staging.example.com
+  ws: ws-staging.example.com
+
+placement:
+  capacityType: spot
+  zoneSpread: ScheduleAnyway
+
+config:
+  http-backend:
+    SITE_URL: https://staging.example.com
+
+network:
+  # data_subnet_cidrs of `terraform output platform`
+  databaseCidrs: ["10.30.144.0/24", "10.30.145.0/24"]
+  redisCidrs: ["10.30.144.0/24", "10.30.145.0/24"]
+
+httpBackend:
+  minReplicas: 1
+  maxReplicas: 2
+  canary:
+    steps:
+      - setWeight: 50
+      - pause: { duration: 3m }
+
+wsBackend:
+  minReplicas: 1
+  maxReplicas: 2
+  canary:
+    minReadySeconds: 30
+    steps:
+      - setWeight: 50
+      - pause: { duration: 3m }
+
+aiInterviewerAgent:
+  replicas: 1
+
+pgbouncer:
+  replicas: 1
+  poolSize: 10
+  reservePoolSize: 2

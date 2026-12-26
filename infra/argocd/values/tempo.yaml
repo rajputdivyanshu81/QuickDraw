@@ -1,0 +1,19 @@
+# One server, with the traces in S3. Name of the bucket and rights as for Loki.
+serviceAccount: { create: true, name: tempo }
+tempo:
+  reportingEnabled: false
+  retention: 336h
+  storage:
+    trace: { backend: s3 }
+  # Only the way that our collector uses. The chart cannot leave out Jaeger, so one part of it listens where
+  # nobody else can reach it.
+  receivers:
+    jaeger: { protocols: { grpc: { endpoint: "127.0.0.1:14250" }, thrift_binary: null, thrift_compact: null, thrift_http: null } }
+    otlp:
+      protocols:
+        grpc: { endpoint: "0.0.0.0:4317" }
+        http: null
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 1Gi }
+persistence: { enabled: true, size: 5Gi }

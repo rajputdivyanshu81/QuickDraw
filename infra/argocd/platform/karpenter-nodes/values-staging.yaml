@@ -1,0 +1,11 @@
+# Everything on Spot: up to 70% cheaper, and AWS may take a machine away with two minutes of warning
+pools:
+  spot:
+    capacityType: spot
+    taint: false
+    categories: [t, c, m, r]
+    maxCpuPerNode: 4
+    # THE BRAKE ON THE COSTS: Karpenter never starts more than this. The servers ask for about 2 processors.
+    limits: { cpu: "6", memory: 24Gi }
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m

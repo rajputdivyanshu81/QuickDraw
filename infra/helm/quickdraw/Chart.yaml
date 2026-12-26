@@ -1,0 +1,6 @@
+apiVersion: v2
+name: quickdraw
+description: The servers of QuickDraw, with PgBouncer in front of PostgreSQL
+type: application
+version: 0.1.0
+kubeVersion: ">=1.33.0-0"

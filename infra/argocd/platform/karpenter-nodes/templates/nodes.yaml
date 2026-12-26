@@ -1,0 +1,53 @@
+{{- $cluster := required "clusterName is missing" .Values.clusterName }}
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: default
+  annotations:
+    # The pools first, or their machines could not end
+    argocd.argoproj.io/sync-options: PruneLast=true
+spec:
+  role: {{ $cluster }}-karpenter-node
+  amiSelectorTerms: [{ alias: {{ .Values.amiAlias | quote }} }]
+  subnetSelectorTerms: [{ tags: { karpenter.sh/discovery: {{ $cluster }} } }]
+  securityGroupSelectorTerms: [{ tags: { karpenter.sh/discovery: {{ $cluster }} } }]
+  metadataOptions:
+    httpTokens: required
+    # Programs in containers cannot ask the machine for its AWS keys
+    httpPutResponseHopLimit: 1
+  blockDeviceMappings:
+    - deviceName: /dev/xvda
+      ebs: { volumeType: gp3, volumeSize: {{ .Values.diskSize }}, encrypted: true, deleteOnTermination: true }
+  tags: {{- toYaml .Values.tags | nindent 4 }}
+{{- range $name, $pool := .Values.pools }}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: {{ $name }}
+spec:
+  template:
+    spec:
+      nodeClassRef: { group: karpenter.k8s.aws, kind: EC2NodeClass, name: default }
+      {{- if $pool.taint }}
+      # Only for those that say that they do not mind
+      taints: [{ key: quickdraw/spot, value: "true", effect: NoSchedule }]
+      {{- end }}
+      requirements:
+        - { key: karpenter.sh/capacity-type, operator: In, values: [{{ $pool.capacityType }}] }
+        # Graviton (arm64) costs a fifth less. Each server says for itself what it can run on.
+        - { key: kubernetes.io/arch, operator: In, values: [amd64, arm64] }
+        - { key: kubernetes.io/os, operator: In, values: [linux] }
+        - { key: karpenter.k8s.aws/instance-category, operator: In, values: {{ toJson $pool.categories }} }
+        - { key: karpenter.k8s.aws/instance-generation, operator: Gt, values: ["2"] }
+        - { key: karpenter.k8s.aws/instance-cpu, operator: Gt, values: ["1"] }
+        - { key: karpenter.k8s.aws/instance-cpu, operator: Lt, values: [{{ add $pool.maxCpuPerNode 1 | quote }}] }
+      # A machine gets new after a month. Its servers get up to two hours, because an interview may still go on.
+      expireAfter: 720h
+      terminationGracePeriod: 2h
+  limits: {{- toYaml $pool.limits | nindent 4 }}
+  disruption:
+    consolidationPolicy: {{ $pool.consolidationPolicy }}
+    consolidateAfter: {{ $pool.consolidateAfter }}
+    budgets: [{ nodes: "1" }]
+{{- end }}

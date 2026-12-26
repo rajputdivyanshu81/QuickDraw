@@ -1,0 +1,14 @@
+# Name and region of the cluster, and how to find its VPC, come from infra/argocd/apps
+replicaCount: 2
+serviceAccount: { create: true, name: aws-load-balancer-controller }
+# Our service says itself which controller it wants. This would grab every other one as well.
+enableServiceMutatorWebhook: false
+# Paid services that we do not use
+enableShield: false
+enableWaf: false
+enableWafv2: false
+podDisruptionBudget: { maxUnavailable: 1 }
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 256Mi }
+serviceMonitor: { enabled: true }

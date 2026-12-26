@@ -1,0 +1,19 @@
+# Production: at least two of everything, in different zones.
+environment: production
+
+image:
+  # A release is a change of this line: the commit that the images were built from
+  tag: change-me
+
+hosts:
+  api: api.example.com
+  ws: ws.example.com
+
+config:
+  http-backend:
+    SITE_URL: https://quick-draw-ai.vercel.app
+
+network:
+  # data_subnet_cidrs of `terraform output platform`
+  databaseCidrs: ["10.20.144.0/24", "10.20.145.0/24", "10.20.146.0/24"]
+  redisCidrs: ["10.20.144.0/24", "10.20.145.0/24", "10.20.146.0/24"]

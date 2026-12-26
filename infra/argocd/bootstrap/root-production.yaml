@@ -1,0 +1,24 @@
+# Applied once by hand in the production cluster. From then on Git decides what runs there.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: bootstrap
+  source:
+    repoURL: https://github.com/rajputdivyanshu81/QuickDraw.git
+    targetRevision: main
+    path: infra/argocd/apps
+    helm:
+      # In place of the two words come your own values, see infra/README.md. They stay out of Git.
+      parameters:
+        - { name: accountId, value: "ACCOUNT_ID", forceString: true }
+        - { name: databaseHost, value: DATABASE_HOST }
+      valueFiles: [values-production.yaml]
+  destination: { server: https://kubernetes.default.svc, namespace: argocd }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    retry:
+      limit: 10
+      backoff: { duration: 30s, factor: 2, maxDuration: 10m }

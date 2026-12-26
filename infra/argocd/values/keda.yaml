@@ -1,0 +1,22 @@
+# Only the drawing server uses it, and that is a Rollout. So it does not get rights on everything.
+rbac:
+  scaledRefKinds:
+    - { apiGroup: argoproj.io, kind: rollouts }
+operator: { replicaCount: 2 }
+# The autoscaler of Kubernetes asks this one. Two, or scaling stops while it moves.
+metricsServer: { replicaCount: 2 }
+podDisruptionBudget:
+  operator: { maxUnavailable: 1 }
+  metricServer: { maxUnavailable: 1 }
+resources:
+  operator:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi, cpu: null }
+  metricServer:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi, cpu: null }
+  webhooks:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi, cpu: null }
+prometheus:
+  operator: { enabled: true, serviceMonitor: { enabled: true } }

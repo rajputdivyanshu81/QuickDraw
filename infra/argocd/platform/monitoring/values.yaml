@@ -1,0 +1,13 @@
+environment: ""
+region: ap-south-1
+# May read only the secret quickdraw/<environment>/monitoring, with ALERT_WEBHOOK_URL (an incoming webhook of Slack).
+# Empty: alerts are only visible in Alertmanager and Grafana. Comes from `alertMessages` in infra/argocd/apps.
+receiverRoleArn: ""
+
+# The same numbers as in infra/helm/quickdraw/values.yaml
+limits:
+  wsConnections: 800
+  wsMaxServers: 10
+  apiP95Seconds: 1.5
+  wsMessageP95Seconds: 0.5
+  slowRoutes: "/ai-chat|/ai/check|.*/review|/code/run|/generate-ppt|/account/.*|/pictures/.*|/reminders/run"

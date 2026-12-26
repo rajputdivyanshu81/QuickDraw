@@ -1,0 +1,20 @@
+{{- /* Pods and not Services, because the label with the version is needed: the checks of an update compare by it */}}
+{{- /* The voice interviewer is not here: it has no numbers to read */}}
+{{- $apps := list "http-backend" "ws-backend" "pgbouncer" }}
+{{- if .Values.worker.enabled }}{{ $apps = append $apps "worker" }}{{ end }}
+{{- range $app := $apps }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ $app }}
+  labels: {{- include "qd.labels" (dict "root" $ "app" $app) | nindent 4 }}
+spec:
+  selector:
+    matchLabels: {{- include "qd.selector" (dict "root" $ "app" $app) | nindent 6 }}
+  podTargetLabels: [app.kubernetes.io/name, rollouts-pod-template-hash]
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+{{- end }}

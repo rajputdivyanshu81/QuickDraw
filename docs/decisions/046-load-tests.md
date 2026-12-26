@@ -1,7 +1,7 @@
-# 046: Load tests
+# ADR 046: Load Tests
 
-- **Status:** Accepted
-- **Date:** 2026-12-27
+## Status
+Accepted.
 
 ## Context
 The settings in the chart say how many people one server carries and when a new one starts. So far these numbers are guesses. We also promise that nothing gets lost while servers come and go, and nobody had tried that with many people at once.

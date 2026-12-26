@@ -1,0 +1,62 @@
+{{- /* What Argo CD may do: only from these places, only into these namespaces, only these kinds. */}}
+{{- $repos := list .Values.repo }}
+{{- range $part := .Values.parts }}{{ if and $part.repoURL (ne (toString $part.enabled) "false") }}{{ $repos = append $repos $part.repoURL }}{{ end }}{{ end }}
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  description: The parts that every cluster needs. Can change nearly everything, so only fixed charts are allowed
+  sourceRepos: {{- $repos | uniq | sortAlpha | toYaml | nindent 4 }}
+  destinations:
+    {{- range list "argo-rollouts" "argocd" "envoy-gateway-system" "external-secrets" "karpenter" "keda" "kube-system" "monitoring" }}
+    - { server: https://kubernetes.default.svc, namespace: {{ . }} }
+    {{- end }}
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace }
+    - { group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration }
+    - { group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicy }
+    - { group: admissionregistration.k8s.io, kind: ValidatingAdmissionPolicyBinding }
+    - { group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration }
+    - { group: apiextensions.k8s.io, kind: CustomResourceDefinition }
+    - { group: apiregistration.k8s.io, kind: APIService }
+    - { group: gateway.networking.k8s.io, kind: GatewayClass }
+    - { group: karpenter.k8s.aws, kind: EC2NodeClass }
+    - { group: karpenter.sh, kind: NodePool }
+    - { group: rbac.authorization.k8s.io, kind: ClusterRole }
+    - { group: rbac.authorization.k8s.io, kind: ClusterRoleBinding }
+    - { group: storage.k8s.io, kind: StorageClass }
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: quickdraw
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  description: The servers of QuickDraw. Only from our repository and only into their own namespace
+  sourceRepos: [{{ .Values.repo }}]
+  destinations: [{ server: https://kubernetes.default.svc, namespace: quickdraw }]
+  clusterResourceWhitelist: [{ group: scheduling.k8s.io, kind: PriorityClass }]
+  # Rights and running servers come only through our chart. Nobody can add a Role or a Pod here.
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: Deployment }
+    - { group: argoproj.io, kind: AnalysisTemplate }
+    - { group: argoproj.io, kind: Rollout }
+    - { group: autoscaling, kind: HorizontalPodAutoscaler }
+    - { group: batch, kind: Job }
+    - { group: external-secrets.io, kind: ExternalSecret }
+    - { group: external-secrets.io, kind: SecretStore }
+    - { group: gateway.envoyproxy.io, kind: BackendTrafficPolicy }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute }
+    - { group: keda.sh, kind: ScaledObject }
+    - { group: monitoring.coreos.com, kind: PodMonitor }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: policy, kind: PodDisruptionBudget }

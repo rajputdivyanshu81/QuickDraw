@@ -1,0 +1,80 @@
+# Checks the description of our servers on AWS and Cloudflare (infra/). Nothing is built, and nothing logs in anywhere.
+name: Infra
+
+on:
+  pull_request:
+    branches: ["main"]
+    # The names of the settings too: a new one also has to reach the servers in the cluster
+    paths: ["infra/**", ".github/workflows/infra.yml", "apps/*/.env.example"]
+  push:
+    branches: ["main"]
+    paths: ["infra/**", ".github/workflows/infra.yml", "apps/*/.env.example"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infra-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kubernetes:
+    name: Helm, Argo CD and Envoy (${{ matrix.environment }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, production]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the programs, each with a fixed version and checksum
+        run: |
+          bash infra/argocd/checks/tools.sh "$RUNNER_TEMP/tools"
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install --quiet --require-hashes --only-binary :all: -r infra/argocd/checks/requirements.txt
+          printf '%s\n' "$RUNNER_TEMP/tools" "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+
+      - name: Check
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        run: bash infra/argocd/checks/check.sh "$ENVIRONMENT"
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Is it written in the usual way?
+        run: terraform fmt -check -diff -recursive infra/terraform
+
+      # The tests use made-up answers of AWS and Cloudflare (infra/terraform/testing)
+      - name: Is it right?
+        run: |
+          # The provider of AWS has 800 MB, so it is downloaded once and not for each folder
+          export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/providers"
+          mkdir "$TF_PLUGIN_CACHE_DIR"
+          for folder in bootstrap cloudflare modules/platform envs/staging envs/production; do
+            echo "::group::$folder"
+            terraform -chdir="infra/terraform/$folder" init -backend=false
+            terraform -chdir="infra/terraform/$folder" validate
+            terraform -chdir="infra/terraform/$folder" test
+            echo "::endgroup::"
+          done
+          terraform -chdir=infra/terraform/envs/production test -test-directory=tests-full -var-file=full.tfvars

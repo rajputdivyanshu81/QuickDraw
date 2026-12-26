@@ -1,0 +1,6 @@
+apiVersion: v2
+name: gateway
+description: The entrance of QuickDraw. Cloudflare, then an AWS load balancer, then Envoy
+type: application
+version: 0.1.0
+kubeVersion: ">=1.33.0-0"

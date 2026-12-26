@@ -1,0 +1,110 @@
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: {{ .Values.name }}
+spec:
+  logging:
+    # Below this level Envoy writes whole requests, with the login in them
+    level: { default: warn }
+  telemetry:
+    # No `tracing`: a trace holds the whole address, with the login of a WebSocket in it.
+    # PRIVACY. The address of a WebSocket holds the login (?token=), and some bodies hold the AI keys of people.
+    # So only this list is written: no query, no headers with logins, no bodies. The format that Envoy uses by
+    # itself does write the query. infra/helm/checks/access_log.py looks at the finished settings of Envoy.
+    accessLog:
+      settings:
+        - format:
+            type: JSON
+            json:
+              time: "%START_TIME%"
+              method: "%REQ(:METHOD)%"
+              host: "%REQ(:AUTHORITY)%"
+              path: "%PATH(NQ)%"
+              protocol: "%PROTOCOL%"
+              status: "%RESPONSE_CODE%"
+              details: "%RESPONSE_CODE_DETAILS%"
+              flags: "%RESPONSE_FLAGS%"
+              duration_ms: "%DURATION%"
+              bytes_in: "%BYTES_RECEIVED%"
+              bytes_out: "%BYTES_SENT%"
+              client_ip: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+              upstream: "%UPSTREAM_HOST%"
+              route: "%ROUTE_NAME%"
+              request_id: "%REQ(X-REQUEST-ID)%"
+              cf_ray: "%REQ(CF-RAY)%"
+          sinks:
+            - type: File
+              file: { path: /dev/stdout }
+  shutdown:
+    # The load balancer needs this long to send nobody here any more
+    minDrainDuration: {{ if eq .Values.envoy.capacityType "spot" }}20s{{ else }}40s{{ end }}
+    drainTimeout: {{ .Values.envoy.drainTimeout }}
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        strategy:
+          type: RollingUpdate
+          rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+        container:
+          resources: {{- toYaml .Values.envoy.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+        pod:
+          priorityClassName: system-cluster-critical
+          nodeSelector:
+            karpenter.sh/capacity-type: {{ .Values.envoy.capacityType }}
+          {{- if eq .Values.envoy.capacityType "spot" }}
+          tolerations:
+            - { key: quickdraw/spot, operator: Exists, effect: NoSchedule }
+          {{- end }}
+          topologySpreadConstraints:
+            - topologyKey: topology.kubernetes.io/zone
+              maxSkew: 1
+              whenUnsatisfiable: {{ .Values.envoy.zoneSpread }}
+              labelSelector:
+                matchLabels: { gateway.envoyproxy.io/owning-gateway-name: {{ .Values.name }} }
+              matchLabelKeys: [pod-template-hash]
+      envoyHpa:
+        minReplicas: {{ .Values.envoy.minReplicas }}
+        maxReplicas: {{ .Values.envoy.maxReplicas }}
+        metrics:
+          - type: Resource
+            resource: { name: cpu, target: { type: Utilization, averageUtilization: 60 } }
+        # An Envoy that goes away takes its open WebSockets with it
+        behavior:
+          scaleDown:
+            stabilizationWindowSeconds: 1800
+            policies: [{ type: Pods, value: 1, periodSeconds: 600 }]
+      envoyPDB: { maxUnavailable: 1 }
+      envoyService:
+        type: LoadBalancer
+        loadBalancerClass: service.k8s.aws/nlb
+        allocateLoadBalancerNodePorts: false
+        externalTrafficPolicy: Cluster
+        loadBalancerSourceRanges: {{- toYaml (required "cloudflareCidrs is missing, everybody could get in" .Values.cloudflareCidrs) | nindent 10 }}
+        annotations:
+          service.beta.kubernetes.io/aws-load-balancer-name: {{ .Values.loadBalancer.name }}
+          service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+          service.beta.kubernetes.io/aws-load-balancer-ip-address-type: ipv4
+          # Straight to Envoy, without a stop at a machine that has none
+          service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+          service.beta.kubernetes.io/aws-load-balancer-attributes: >-
+            load_balancing.cross_zone.enabled=true,deletion_protection.enabled={{ .Values.loadBalancer.deletionProtection }}
+          # Envoy says no here as soon as it is stopping, long before it is gone
+          service.beta.kubernetes.io/aws-load-balancer-healthcheck-protocol: http
+          service.beta.kubernetes.io/aws-load-balancer-healthcheck-port: "19003"
+          service.beta.kubernetes.io/aws-load-balancer-healthcheck-path: /ready
+          service.beta.kubernetes.io/aws-load-balancer-healthcheck-interval: "10"
+          service.beta.kubernetes.io/aws-load-balancer-healthcheck-healthy-threshold: "2"
+          service.beta.kubernetes.io/aws-load-balancer-healthcheck-unhealthy-threshold: "2"
+          # Open connections stay while Envoy is stopping, so that not everybody is cut off at once
+          service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: >-
+            deregistration_delay.timeout_seconds=330,deregistration_delay.connection_termination.enabled=false,target_health_state.unhealthy.connection_termination.enabled=false,target_health_state.unhealthy.draining_interval_seconds=330
+          service.beta.kubernetes.io/aws-load-balancer-listener-attributes.TCP-443: tcp.idle_timeout.seconds=1000

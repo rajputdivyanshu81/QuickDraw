@@ -1,0 +1,55 @@
+# Argo CD itself. The first time it is installed by hand with this file, and after that it looks after itself.
+configs:
+  cm:
+    # Not reachable from outside, and only one login. When more people come, use a login with GitHub and turn this off.
+    admin.enabled: true
+    # Nobody opens a terminal in a server through the website
+    exec.enabled: false
+    # Without this an application counts as finished when it is written down, not when it works, and the order of
+    # the waves would mean nothing
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+  rbac:
+    # Who has no role sees nothing
+    policy.default: ""
+    policy.csv: |
+      p, role:watcher, applications, get, */*, allow
+      p, role:watcher, logs, get, */*, allow
+      p, role:deployer, applications, sync, quickdraw/*, allow
+      p, role:deployer, applications, action/argoproj.io/Rollout/*, quickdraw/*, allow
+      g, role:deployer, role:watcher
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1Gi }
+  metrics: { enabled: true, serviceMonitor: { enabled: true } }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  metrics: { enabled: true, serviceMonitor: { enabled: true } }
+server:
+  resources:
+    requests: { cpu: 25m, memory: 128Mi }
+    limits: { memory: 256Mi }
+redis:
+  resources:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { memory: 128Mi }

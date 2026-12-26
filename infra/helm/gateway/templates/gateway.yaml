@@ -1,0 +1,62 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: {{ .Values.name }}
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ .Values.name }}
+spec:
+  gatewayClassName: {{ .Values.name }}
+  infrastructure:
+    parametersRef: { group: gateway.envoyproxy.io, kind: EnvoyProxy, name: {{ .Values.name }} }
+  listeners:
+    # One for both hosts: Cloudflare may send requests for both over one connection.
+    # None for port 80, because Cloudflare sends people to https by itself.
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs: [{ group: "", kind: Secret, name: gateway-tls }]
+      allowedRoutes:
+        kinds: [{ group: gateway.networking.k8s.io, kind: HTTPRoute }]
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .Values.routesFrom }} }
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: {{ .Values.name }}
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: Gateway, name: {{ .Values.name }} }]
+  tls:
+    minVersion: "1.2"
+    alpnProtocols: [h2, http/1.1]
+    # Without the certificate of Cloudflare the connection ends before a request is read
+    clientValidation:
+      mode: RequireAndVerify
+      caCertificateRefs: [{ group: "", kind: Secret, name: gateway-client-ca }]
+  # The real address of the visitor. Can be trusted, because only Cloudflare gets this far.
+  clientIPDetection:
+    customHeader: { name: CF-Connecting-IP, failClosed: true }
+  # A board name may hold a %2F. By itself the gateway makes a / of it and sends people to an address that is not there.
+  path: { escapedSlashesAction: KeepUnchanged }
+  http2:
+    # One connection of Cloudflare carries the requests of many people
+    maxConcurrentStreams: 250
+  timeout:
+    http:
+      requestHeadersReceivedTimeout: 10s
+      # The drawing server says something every 30 seconds
+      streamIdleTimeout: 5m
+      # Longer than the 900 seconds of Cloudflare, so that Cloudflare is the one that closes
+      idleTimeout: 920s
+  # Bodies (50 MB for the API, 32 MB for a message) pass through piece by piece. Envoy keeps only this much.
+  connection:
+    bufferLimit: 256Ki
