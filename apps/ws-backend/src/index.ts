@@ -73,7 +73,7 @@ wss.on('close', () => { clearInterval(heartbeat); clearInterval(recheckTimer); s
 /** `finished`: a candidate after the interview. Their access to the scorecard and recordings stays. */
 type Entry = RoomAccess | { status: 'finished' };
 
-const codeRooms = new CodeRooms(prismaClient, tellOthers);
+export const codeRooms = new CodeRooms(prismaClient, tellOthers);
 
 /** When the work locks (ms), for interviews a candidate has open. After that they may only look. */
 const workLocks = new Map<number, number>();

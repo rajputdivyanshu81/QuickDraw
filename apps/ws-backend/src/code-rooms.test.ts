@@ -18,7 +18,7 @@ const db = vi.hoisted(() => {
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t, name: t }) }));
 
-const { server, wss, shutdown } = await import('./index');
+const { server, wss, shutdown, codeRooms } = await import('./index');
 const { CodeRooms } = await import('./code-rooms');
 
 const saved = new Map<number, { state: Uint8Array; updatedAt: Date }>();
@@ -59,7 +59,8 @@ beforeEach(() => {
 /** Everyone leaves and every room is saved and forgotten, as after a server restart. */
 async function everyoneLeaves() {
     open.splice(0).forEach(w => w.terminate());
-    await pause(150);
+    // Not a fixed pause: on a busy computer a late save would still land in the next test
+    await waitFor(() => expect([wss.clients.size, codeRooms.openCount]).toEqual([0, 0]));
 }
 afterEach(everyoneLeaves);
 afterAll(() => shutdown());
@@ -374,10 +375,11 @@ it('tries again after a failed save', async () => {
     db.codeDocument.create.mockRejectedValueOnce(new Error('db down'));
     const a = await join('owner');
     await a.synced();
-    await everyoneLeaves();
+    a.ws.terminate();
+    await waitFor(() => expect(db.codeDocument.create).toHaveBeenCalledTimes(1));
     expect(saved.size).toBe(0);
-    await vi.waitFor(() => expect(saved.size).toBe(1), { timeout: 5000 });
-}, 10000);
+    await waitFor20(() => expect(saved.size).toBe(1));
+});
 
 it('two servers holding the same room merge instead of overwriting', async () => {
     const doc = new Y.Doc();
