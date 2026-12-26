@@ -1,0 +1,5 @@
+# The copy of the site that the tests build
+.site
+logs
+test-results
+playwright-report

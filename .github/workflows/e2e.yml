@@ -1,0 +1,102 @@
+name: Browser tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main", "master"]
+
+# Needs no secrets: the login is a pretended one, see apps/e2e/README.md
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    name: Browser tests with two copies of each server
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          # Only this job can reach it, and it is gone afterwards
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Read the version of Playwright
+        id: playwright
+        run: echo "version=$(pnpm --silent --filter e2e exec playwright --version | tr -d ' ')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-chromium-${{ steps.playwright.outputs.version }}
+
+      - name: Cache the build of the site
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: apps/e2e/.site/.next/cache
+          key: ${{ runner.os }}-e2e-site-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-e2e-site-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      # Also with a cache: the packages of the system that Chromium needs are not in it
+      - name: Install Chromium
+        run: pnpm --filter e2e exec playwright install --with-deps chromium
+
+      - name: Build the servers and the site
+        run: pnpm --filter e2e build:e2e
+
+      - name: Browser tests
+        run: pnpm --filter e2e test:e2e
+        env:
+          E2E_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/e2e
+          E2E_REDIS_URL: redis://127.0.0.1:6379
+
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: browser-tests
+          path: |
+            apps/e2e/playwright-report
+            apps/e2e/logs
+          if-no-files-found: ignore
+          retention-days: 7
