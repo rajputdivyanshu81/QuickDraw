@@ -1,11 +1,9 @@
 import type { AccountDataPart } from '@repo/common/account';
-import { prismaClient } from '@repo/db/client';
+import { Prisma, prismaClient } from '@repo/db/client';
 import { boardName, isPracticeRoom } from './room-name.js';
 
 /** A part ends after this many characters, so that no answer needs much memory. Pictures on boards are large. */
 const PART_CHARS = 8_000_000;
-/** The most of one board. More than this is a board that no browser opens well either. */
-const BOARD_CHARS = 25_000_000;
 const ROWS = 200;
 
 function shapeOf(message: string): unknown {
@@ -16,19 +14,36 @@ function shapeOf(message: string): unknown {
     }
 }
 
-async function drawingOf(roomId: number) {
-    const shapes: unknown[] = [];
+/** As many shapes as fit into one part, and at least one. One shape can hold a picture, so their sizes are asked for first. */
+async function drawings(filter: Prisma.Sql, after: number) {
+    const sizes = await prismaClient.$queryRaw<{ id: number; chars: number }[]>`
+        SELECT c."id", length(c."message") AS "chars" FROM "Chat" c JOIN "Room" r ON r."id" = c."roomId"
+        WHERE ${filter} AND c."id" > ${after} ORDER BY c."id" LIMIT ${ROWS}`;
     let chars = 0;
-    for (let after = 0; ;) {
-        const rows = await prismaClient.chat.findMany({ where: { roomId, id: { gt: after } }, orderBy: { id: 'asc' }, take: ROWS, select: { id: true, message: true } });
-        for (const row of rows) {
-            chars += row.message.length;
-            if (chars > BOARD_CHARS) return { shapes, chars, incomplete: true };
-            shapes.push(shapeOf(row.message));
-        }
-        if (rows.length < ROWS) return { shapes, chars, incomplete: false };
-        after = rows[rows.length - 1]!.id;
+    const ids: number[] = [];
+    for (const size of sizes) {
+        if (ids.length && chars + size.chars > PART_CHARS) break;
+        chars += size.chars;
+        ids.push(size.id);
     }
+    const rows = ids.length
+        ? await prismaClient.chat.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' }, select: { roomId: true, message: true } })
+        : [];
+    const isAll = ids.length === sizes.length && sizes.length < ROWS;
+    return { rows, chars, next: isAll ? null : ids[ids.length - 1]! };
+}
+
+/** `next`: the last shape that is in this part, when there are more. */
+async function drawingOf(roomId: number, after = 0) {
+    const shapes: unknown[] = [];
+    let chars = 0, next: number | null = after;
+    do {
+        const part = await drawings(Prisma.sql`c."roomId" = ${roomId}`, next);
+        for (const row of part.rows) shapes.push(shapeOf(row.message));
+        chars += part.chars;
+        next = part.next;
+    } while (next !== null && chars < PART_CHARS);
+    return { shapes, chars, next };
 }
 
 /** A room this person made, with everything in it that is theirs. What others wrote about a candidate is not. */
@@ -48,10 +63,11 @@ async function ownRoom(userId: string, id: number) {
         }
     });
     if (!room) return null; // deleted a moment ago
-    const { shapes, chars, incomplete } = await drawingOf(id);
+    const { shapes, chars, next } = await drawingOf(id);
     const { interview, codeDocument } = room;
     const code = codeDocument && Buffer.from(codeDocument.state).toString('base64');
     return {
+        next,
         chars: chars + (code?.length ?? 0) + (room.document?.length ?? 0),
         view: {
             room: id,
@@ -70,8 +86,7 @@ async function ownRoom(userId: string, id: number) {
             documentHtml: room.document ?? '',
             // The browser turns this into files
             code,
-            shapes,
-            ...(incomplete && { incomplete })
+            shapes
         }
     };
 }
@@ -119,8 +134,21 @@ async function basics(userId: string): Promise<Record<string, unknown[]>> {
 
 /** What this person made or what is about them, one part at a time. Nothing that is private to somebody else. */
 export async function accountData(userId: string, from?: string): Promise<AccountDataPart> {
+    // The browser checks that all parts are about the same person
+    return { owner: userId, ...await partOf(userId, from) };
+}
+
+async function partOf(userId: string, from?: string): Promise<Omit<AccountDataPart, 'owner'>> {
     if (!from) return { data: await basics(userId), next: 'rooms:0' };
-    const [section, after] = [from.split(':')[0]!, Math.min(Number(from.split(':')[1]), 2147483647)];
+    const [section, ...numbers] = from.split(':');
+    const [after = 0, shape] = numbers.map(n => Math.min(Number(n), 2147483647));
+
+    if (section === 'shapes') {
+        const isOwn = await prismaClient.room.count({ where: { id: after, adminId: userId } });
+        if (!isOwn) return { data: {}, next: `rooms:${after}` }; // deleted meanwhile
+        const { shapes, next } = await drawingOf(after, shape);
+        return { data: { moreShapes: [{ room: after, shapes }] }, next: next === null ? `rooms:${after}` : `shapes:${after}:${next}` };
+    }
 
     if (section === 'rooms') {
         const rooms: unknown[] = [];
@@ -131,6 +159,7 @@ export async function accountData(userId: string, from?: string): Promise<Accoun
             if (room) {
                 rooms.push(room.view);
                 chars += room.chars;
+                if (room.next !== null) return { data: { rooms }, next: `shapes:${id}:${room.next}` };
             }
             if (chars > PART_CHARS) return { data: { rooms }, next: `rooms:${id}` };
         }
@@ -145,10 +174,9 @@ export async function accountData(userId: string, from?: string): Promise<Accoun
             next: rows.length === ROWS ? `messages:${rows[ROWS - 1]!.id}` : 'drawings:0'
         };
     }
-    // Few rows at a time, because one can hold a picture
-    const rows = await prismaClient.chat.findMany({ ...page, take: 20, where: { userId, id: { gt: after }, room: { adminId: { not: userId } } }, select: { id: true, roomId: true, message: true } });
+    const { rows, next } = await drawings(Prisma.sql`c."userId" = ${userId} AND r."adminId" <> ${userId}`, after);
     return {
         data: { drawingsOnOtherBoards: rows.map(({ roomId, message }) => ({ room: roomId, shape: shapeOf(message) })) },
-        next: rows.length === 20 ? `drawings:${rows[19]!.id}` : null
+        next: next === null ? null : `drawings:${next}`
     };
 }

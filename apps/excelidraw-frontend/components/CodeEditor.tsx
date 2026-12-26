@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
+import { useAuth } from "@clerk/nextjs";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
@@ -144,7 +145,8 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
     const [generation, setGeneration] = useState(0);
 
     // Only where the room belongs to one person, so nobody finds old edits of theirs in shared code
-    const keepsUnsent = !!run?.isPractice;
+    const { userId } = useAuth();
+    const keepsFor = run?.isPractice && userId ? userId : null;
     const userNameRef = useRef(userName);
     useEffect(() => {
         userNameRef.current = userName;
@@ -155,7 +157,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
         let mounted = true;
         const next = new CodeSync(roomId, userNameRef.current, () => {
             if (mounted) setStatus(next.status);
-        }, keepsUnsent);
+        }, keepsFor);
         const root = next.doc.getMap("files");
         const refresh = () => setFiles(listFiles(next.doc));
         const onChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
@@ -175,7 +177,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
             next.destroy();
             setSync(null);
         };
-    }, [roomId, generation, keepsUnsent]);
+    }, [roomId, generation, keepsFor]);
 
     useEffect(() => {
         if (!sync || !socket) return;
@@ -499,7 +501,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
 
             {loaded && status === "offline" && (
                 <p role="alert" className="shrink-0 bg-raised px-3 py-2 text-sm text-marigold">
-                    {keepsUnsent
+                    {keepsFor
                         ? "You are offline. New edits are kept in this browser until the connection is back."
                         : "You are offline. New edits are only in this tab until the connection is back."}
                 </p>

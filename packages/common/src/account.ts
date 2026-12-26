@@ -4,9 +4,9 @@ import { z } from 'zod';
 export const DELETE_WORD = 'DELETE';
 export const DeleteAccountSchema = z.object({ confirm: z.literal(DELETE_WORD) });
 
-/** Where the next part of the copy starts, for example `rooms:12`. */
+/** Where the next part of the copy starts, for example `rooms:12`. `shapes:12:900` is the rest of the large board 12. */
 export const AccountDataSchema = z.object({
-    from: z.string().regex(/^(rooms|messages|drawings):\d{1,10}$/).optional()
+    from: z.string().regex(/^((rooms|messages|drawings):\d{1,10}|shapes:\d{1,10}:\d{1,10})$/).optional()
 });
 
 export interface AccountCounts {
@@ -34,6 +34,8 @@ export type DeleteAccountResult = Told & ({ state: 'working'; left: number } | {
 
 /** One part of someone's own data. The browser puts the parts into one file. */
 export interface AccountDataPart {
+    /** Whose data it is. */
+    owner: string;
     data: Record<string, unknown[]>;
     next: string | null;
 }

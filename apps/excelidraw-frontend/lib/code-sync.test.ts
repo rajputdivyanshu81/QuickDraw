@@ -162,11 +162,11 @@ it('sends what is waiting and says goodbye when closed', () => {
     sync = new CodeSync('1', 'Tester'); // for afterEach
 });
 
-const KEPT = 'quickdraw:unsent-code:1';
+const KEPT = 'quickdraw:unsent-code:me:1';
 /** Opens the room as a practice page does. */
 function practise() {
     sync.destroy();
-    sync = new CodeSync('1', 'Tester', undefined, true);
+    sync = new CodeSync('1', 'Tester', undefined, 'me');
     return connect();
 }
 
@@ -182,7 +182,7 @@ it('practice keeps edits made offline when the page is left, and joins them with
     expect(text(server).toString()).toBe('start');
     text(server).insert(0, 'newer ');
 
-    sync = new CodeSync('1', 'Tester', undefined, true);
+    sync = new CodeSync('1', 'Tester', undefined, 'me');
     connect();
     expect(text(sync.doc).toString()).toBe('newer my offline');
     expect(text(server).toString()).toBe('newer my offline');
@@ -207,7 +207,7 @@ it('practice keeps what was sent into a connection that was already dead', () =>
 
 it('two windows that are offline keep the edits of both', () => {
     practise().close();
-    const other = new CodeSync('1', 'Other window', undefined, true);
+    const other = new CodeSync('1', 'Other window', undefined, 'me');
     const socket = new FakeSocket(server);
     other.attach(socket as unknown as WebSocket);
     socket.close();

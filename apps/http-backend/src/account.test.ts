@@ -14,10 +14,10 @@ const db = vi.hoisted(() => {
     return { ...Object.fromEntries(names.map(n => [n, table()])) as Record<typeof names[number], ReturnType<typeof table>>, $transaction: vi.fn(), $queryRaw: vi.fn() };
 });
 const steps = vi.hoisted(() => ({
-    cancelForDeletion: vi.fn(), deleteRoomRecordings: vi.fn(), removeFromCall: vi.fn(), deleteRows: vi.fn(), stopReminders: vi.fn(), syncReminders: vi.fn(),
+    cancelForDeletion: vi.fn(), checkRoomRecordings: vi.fn(), syncRemindersLater: vi.fn(), deleteRoomRecordings: vi.fn(), removeFromCall: vi.fn(), deleteRows: vi.fn(), stopReminders: vi.fn(), syncReminders: vi.fn(),
     forgetPerson: vi.fn(), isVideoReady: vi.fn(), getUser: vi.fn(), deleteUser: vi.fn()
 }));
-vi.mock('@repo/db/client', () => ({ prismaClient: db }));
+vi.mock('@repo/db/client', async (load: () => Promise<{ Prisma: object }>) => ({ prismaClient: db, Prisma: (await load()).Prisma }));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t, name: t }; },
     createClerkClient: () => ({ users: { getUser: steps.getUser, deleteUser: steps.deleteUser } })
@@ -25,9 +25,9 @@ vi.mock('@clerk/backend', () => ({
 const pick = vi.hoisted(() => (...names: (keyof typeof steps)[]) => async (load: () => Promise<object>) =>
     ({ ...await load(), ...Object.fromEntries(names.map(n => [n, steps[n]])) }));
 vi.mock('./interviews.js', pick('cancelForDeletion'));
-vi.mock('./calls.js', pick('deleteRoomRecordings', 'removeFromCall'));
+vi.mock('./calls.js', pick('checkRoomRecordings', 'deleteRoomRecordings', 'removeFromCall'));
 vi.mock('./rooms.js', pick('deleteRows'));
-vi.mock('./reminders.js', pick('stopReminders', 'syncReminders'));
+vi.mock('./reminders.js', pick('stopReminders', 'syncReminders', 'syncRemindersLater'));
 vi.mock('./video.js', pick('forgetPerson', 'isVideoReady'));
 
 const { without } = await import('./account.ts');
@@ -58,6 +58,8 @@ beforeEach(() => {
     db.room.count.mockImplementation(async () => own.length);
     db.roomCall.findMany.mockResolvedValue([{ roomId: 2 }, { roomId: 9 }]);
     db.interview.findMany.mockResolvedValue([asCandidate()]);
+    db.interview.findUnique.mockResolvedValue({ title: 'Backend, Asha Rao', candidateNotes: 'Mail asha@x.test' });
+    db.interview.updateMany.mockResolvedValue({ count: 1 });
     db.$queryRaw.mockImplementation(async () => { order.push('lock'); });
     db.$transaction.mockImplementation(async (work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
     steps.isVideoReady.mockReturnValue(true);
@@ -119,8 +121,9 @@ describe('deleting', () => {
         const query = db.interview.findMany.mock.calls[0]![0].where;
         expect(query.OR[1]).toEqual({ candidateEmail: { in: ['asha@x.test'] } }); // and not the address that is not confirmed
         expect(db.interview.updateMany.mock.calls).toEqual([
-            [{ where: { id: 90 }, data: { invitedAt: null, candidateAddedAt: expect.any(Date) } }],
-            [{ where: { id: 90 }, data: { candidateEmail: null, title: 'Backend, the candidate', candidateNotes: 'Mail the candidate' } }]
+            [{ where: { id: 90, candidateEmail: 'asha@x.test' }, data: { invitedAt: null, candidateAddedAt: expect.any(Date) } }],
+            [{ where: { id: 90, candidateEmail: 'asha@x.test' }, data: { candidateEmail: null } }],
+            [{ where: { id: 90 }, data: { title: 'Backend, the candidate', candidateNotes: 'Mail the candidate' } }]
         ]);
         expect(db.roomInvite.deleteMany).toHaveBeenCalledWith({ where: { roomId: 9, emailed: true, usedAt: null } });
         expect(steps.stopReminders).toHaveBeenCalledWith(90);
@@ -141,7 +144,25 @@ describe('deleting', () => {
     it('takes an address they do not sign in with, when they came with the link we sent there', async () => {
         db.interview.findMany.mockResolvedValue([asCandidate({ candidateEmail: 'work@x.test', room: { members: [], invites: [{ id: 'used' }] } })]);
         await remove();
-        expect(db.interview.updateMany.mock.calls.at(-1)![0].data.candidateEmail).toBeNull();
+        expect(db.interview.updateMany).toHaveBeenCalledWith({ where: { id: 90, candidateEmail: 'work@x.test' }, data: { candidateEmail: null } });
+    });
+
+    it('touches nothing of the person who is invited instead at that moment', async () => {
+        db.interview.updateMany.mockImplementation(async ({ where }: any) => ({ count: 'candidateEmail' in where ? 0 : 1 }));
+        expect((await remove()).body.state).toBe('done');
+        expect([db.roomInvite.deleteMany.mock.calls, steps.stopReminders.mock.calls]).toEqual([[], []]);
+    });
+
+    it('gives that person their reminders back when it is a little later', async () => {
+        db.interview.updateMany.mockImplementation(async ({ data }: any) => ({ count: data.candidateEmail === null ? 0 : 1 }));
+        await remove();
+        expect(steps.syncRemindersLater).toHaveBeenCalledWith(90);
+    });
+
+    it('keeps what the interviewer wrote meanwhile', async () => {
+        db.interview.findUnique.mockResolvedValue({ title: 'New title', candidateNotes: 'Asha Rao is nice' });
+        await remove();
+        expect(db.interview.updateMany).toHaveBeenCalledWith({ where: { id: 90 }, data: { title: 'New title', candidateNotes: 'the candidate is nice' } });
     });
 
     it('keeps the address until the reminders are taken back, and is not done before', async () => {
@@ -152,7 +173,7 @@ describe('deleting', () => {
     });
 
     it('changes nothing while a recording is not ready', async () => {
-        steps.deleteRoomRecordings.mockRejectedValue(new HttpError(409, 'not finished'));
+        steps.checkRoomRecordings.mockImplementation(async (id: number) => { if (id === 9) throw new HttpError(409, 'not finished'); });
         const { status, body } = await remove();
         expect([status, body.message]).toEqual([409, expect.stringContaining('not ready yet')]);
         expect([order, db.interview.updateMany.mock.calls, steps.deleteUser.mock.calls]).toEqual([[], [], []]);
@@ -218,7 +239,8 @@ describe('deleting', () => {
     });
 
     it('also deletes a room that appears just before the end', async () => {
-        db.$queryRaw.mockImplementationOnce(async () => { own.push({ id: 5, interview: null }); });
+        let isNew = true;
+        db.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => { if (isNew && sql.join('').includes('"User"')) { isNew = false; own.push({ id: 5, interview: null }); } });
         expect((await remove()).body.state).toBe('done');
         expect(own).toEqual([]);
         expect(order.indexOf('rows 5')).toBeLessThan(order.indexOf('login'));
@@ -259,6 +281,8 @@ it.each([
     ['Call with Asha Rao', 'Call with the candidate'],
     ['ASHA RAO / asha@x.test', 'the candidate / the candidate'],
     ['Asha Raoul, natasha@x.test.org', 'Asha Raoul, natasha@x.test.org'],
+    ['jo.asha@x.test, asha@x.test.au, x-asha@x.test', 'jo.asha@x.test, asha@x.test.au, x-asha@x.test'],
+    ['Mail (asha@x.test) or asha@x.test.', 'Mail (the candidate) or the candidate.'],
     [null, null]
 ])('takes the person out of %j', (text, result) => {
     expect(without(text, { emails: ['asha@x.test'], names: ['Asha Rao'] })).toBe(result);
@@ -290,19 +314,36 @@ describe('the copy of the data', () => {
             next = (await call(`/account/data?from=${next}`)).body.next;
         }
         expect(seen).toEqual(['rooms:0', 'messages:0', 'drawings:0']);
-        expect(db.chat.findMany.mock.calls.at(-1)![0].where).toEqual({ userId: me, id: { gt: 0 }, room: { adminId: { not: me } } });
+        const [, filter] = db.$queryRaw.mock.calls.at(-1)!;
+        expect([filter.sql, filter.values]).toEqual(['c."userId" = ? AND r."adminId" <> ?', [me, me]]);
     });
 
-    it('ends a part after a large board, and says when a board was too large', async () => {
-        db.room.findMany.mockResolvedValue([{ id: 4 }, { id: 6 }]);
-        db.room.findUnique.mockResolvedValue({ id: 4, slug: 'b', title: 'Big', createdAt: new Date(), visibility: 'LINK', track: null, problemId: null, document: '', codeDocument: null, interview: null });
-        const message = JSON.stringify({ shape: { id: 'p', data: 'x'.repeat(9_000_000) } });
-        db.chat.findMany.mockResolvedValue([{ id: 1, message }]);
-        const one = (await call('/account/data?from=rooms:0')).body;
-        expect([one.next, one.data.rooms.length, one.data.rooms[0].shapes[0].id, one.data.rooms[0].incomplete]).toEqual(['rooms:4', 1, 'p', undefined]);
-        db.chat.findMany.mockResolvedValue([1, 2, 3].map(id => ({ id, message })));
-        const [room] = (await call('/account/data?from=rooms:4')).body.data.rooms;
-        expect([room.shapes.length, room.incomplete]).toEqual([2, true]);
+    it('sends a very large board in several parts, with every shape', async () => {
+        const chats = [1, 2, 3, 4].map(id => ({ id, roomId: 4, message: JSON.stringify({ shape: { id, data: 'x'.repeat(id === 2 ? 27_000_000 : 5_000_000) } }) }));
+        db.room.findMany.mockImplementation(async ({ where }: any) => [{ id: 4 }, { id: 6 }].filter(r => r.id > where.id.gt));
+        db.room.count.mockResolvedValue(1);
+        db.room.findUnique.mockImplementation(async ({ where }: any) => ({ id: where.id, slug: 'b', title: 'Big', createdAt: new Date(), visibility: 'LINK', track: null, problemId: null, document: '', codeDocument: null, interview: null }));
+        db.$queryRaw.mockImplementation(async (_: unknown, filter: { values: unknown[] }, after: number) =>
+            chats.filter(c => c.roomId === filter.values[0] && c.id > after).map(c => ({ id: c.id, chars: c.message.length })));
+        db.chat.findMany.mockImplementation(async ({ where }: any) => chats.filter(c => where.id.in.includes(c.id)));
+        const ids: number[] = [], starts: string[] = [];
+        for (let next = 'rooms:0'; !next.startsWith('messages');) {
+            starts.push(next);
+            const { body } = await call(`/account/data?from=${next}`);
+            expect(body.owner).toBe(me);
+            for (const part of [...body.data.rooms ?? [], ...body.data.moreShapes ?? []]) ids.push(...part.shapes.map((s: any) => s.id));
+            next = body.next;
+        }
+        expect(ids).toEqual([1, 2, 3, 4]);
+        expect(starts[0]).toBe('rooms:0');
+        expect(starts[1]).toMatch(/^shapes:4:/);
+        expect(starts).toContain('rooms:4');
+    });
+
+    it('does not continue the board of somebody else', async () => {
+        db.room.count.mockResolvedValue(0);
+        expect((await call('/account/data?from=shapes:7:0')).body).toEqual({ owner: me, data: {}, next: 'rooms:7' });
+        expect(db.room.count).toHaveBeenCalledWith({ where: { id: 7, adminId: me } });
     });
 
     it.each(['users:0', 'rooms:', 'rooms:-1', 'rooms:1;'])('refuses the start %s', async from => {

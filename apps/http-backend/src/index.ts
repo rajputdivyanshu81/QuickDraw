@@ -4,6 +4,7 @@ import { createInterviewsRouter } from './interviews.js';
 import { CreateRoomSchema } from '@repo/common/types';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
+import { AccountDeletedError, holdAccount } from "@repo/db/user-sync";
 import { newShareKey } from '@repo/db/share-key';
 import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
@@ -61,18 +62,25 @@ app.post("/room", middleware, async (req: Request, res: Response) => {
     const userId = req.userId;
 
     try {
-        const room = await prismaClient.room.create({
-            data: {
-                slug: parsedData.data.name,
-                adminId: userId,
-                shareKey: newShareKey()
-            }
+        const room = await prismaClient.$transaction(async tx => {
+            await holdAccount(tx, userId);
+            return tx.room.create({
+                data: {
+                    slug: parsedData.data.name,
+                    adminId: userId,
+                    shareKey: newShareKey()
+                }
+            });
         })
 
         res.json({
             roomId: room.id
         })
     } catch (e) {
+        if (e instanceof AccountDeletedError) {
+            res.status(410).json({ message: "This account was deleted" });
+            return;
+        }
         res.status(411).json({
             message: "Room already exists with this name"
         })

@@ -45,7 +45,7 @@ Yes. Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Dele
 
 ### "The recording of one of your calls is not ready yet"
 
-A recording can be deleted only when its file is ready. Stop the recording, wait a few minutes and delete your account again. Nothing was deleted before that.
+A recording can be deleted only when its file is ready. Stop the recording, wait a few minutes and delete your account again. We check all recordings first, so usually nothing was deleted before that.
 
 ### Can I clear the board at once?
 

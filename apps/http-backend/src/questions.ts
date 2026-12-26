@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { QuestionDraftSchema, missingFrom } from '@repo/common/interview';
 import { prismaClient } from '@repo/db/client';
+import { holdAccount } from '@repo/db/user-sync';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 
@@ -42,7 +43,10 @@ export function createQuestionsRouter(): Router {
         if (await prismaClient.interviewQuestion.count({ where: { ownerId } }) >= MAX_QUESTIONS) {
             throw new HttpError(409, `You can keep ${MAX_QUESTIONS} questions. Delete one first.`);
         }
-        const row = await prismaClient.interviewQuestion.create({ data: { ownerId, content }, select: fields });
+        const row = await prismaClient.$transaction(async tx => {
+            await holdAccount(tx, ownerId);
+            return tx.interviewQuestion.create({ data: { ownerId, content }, select: fields });
+        });
         res.status(201);
         return view(row);
     }));

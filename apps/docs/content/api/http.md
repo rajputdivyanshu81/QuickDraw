@@ -199,10 +199,10 @@ These routes are only about the person who asks.
 | Route | What it does |
 | --- | --- |
 | `GET /account` | What you have, as numbers in `counts`. `started` is true when your data is deleted but your login is not. |
-| `GET /account/data` | One part of a copy of your data, in `data`. Send `?from=` with `next` to get the next part, until it is `null`. |
+| `GET /account/data` | One part of a copy of your data, in `data`. Send `?from=` with `next` to get the next part, until it is `null`. `owner` is your user id. The rest of a very large board comes in `moreShapes`. |
 | `POST /account/delete` | Deletes your account. Body: `confirm` with the text `DELETE`. |
 
-One request to delete works for about 15 seconds. It returns `state`: `working` means that you have to ask again, and `done` that everything is gone. `left` is the number of rooms that remain. `notTold` has the email addresses of candidates who were not told that their interview is cancelled. After an error you can also ask again. It goes on where it stopped. The answer is 409 while a recording is not ready, and then nothing is deleted.
+One request to delete works for about 15 seconds. It returns `state`: `working` means that you have to ask again, and `done` that everything is gone. `left` is the number of rooms that remain. `notTold` has the email addresses of candidates who were not told that their interview is cancelled. After an error you can also ask again. It goes on where it stopped. The answer is 409 while a recording is not ready. All recordings are checked first, so usually nothing is deleted then. If a new recording starts at that moment, some older ones can be gone already.
 
 After the end, open a WebSocket connection once with the old token. It is refused, and the server closes the boards that are gone. Without this it does so within a minute.
 

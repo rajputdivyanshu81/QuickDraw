@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
+import { InterviewApiError } from "./interviews-api";
 import { clearBrowser, collectData, tellDrawingServer } from "./account";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear(); sessionStorage.clear(); });
@@ -44,9 +45,26 @@ it("makes no file when a part is missing", async () => {
     await expect(collectData(load, () => {})).rejects.toThrow("offline");
 });
 
+it("makes no file out of two accounts", async () => {
+    const load = vi.fn().mockResolvedValueOnce({ owner: "a", data: {}, next: "rooms:0" }).mockResolvedValueOnce({ owner: "b", data: {}, next: null });
+    await expect(collectData(load, () => {})).rejects.toThrow("switched to another account");
+});
+
+it("waits when the server says it was too much, and goes on from there", async () => {
+    vi.useFakeTimers();
+    const load = vi.fn()
+        .mockResolvedValueOnce({ owner: "a", data: {}, next: "rooms:0" })
+        .mockRejectedValueOnce(new InterviewApiError(429, "Too many attempts"))
+        .mockResolvedValueOnce({ owner: "a", data: {}, next: null });
+    const file = collectData(load, () => {});
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await file).size).toBeGreaterThan(0);
+    expect(load.mock.calls.map(([from]) => from)).toEqual([undefined, "rooms:0", "rooms:0"]);
+});
+
 it("clears what this person left in the browser, and nothing of another account", () => {
-    const gone = ["quickdraw:ai:user_1", "qd-notes:user_1:4", "qd-scorecard:user_1:4", "quickdraw:unsent-code:4", "practice-timer", "qd-call-devices"];
-    const stays = ["quickdraw:ai:other", "qd-notes:other:4", "theme", "__clerk_environment"];
+    const gone = ["quickdraw:ai:user_1", "qd-notes:user_1:4", "qd-scorecard:user_1:4", "quickdraw:unsent-code:4", "quickdraw:unsent-code:user_1:4", "practice-timer", "qd-call-devices"];
+    const stays = ["quickdraw:ai:other", "qd-notes:other:4", "quickdraw:unsent-code:other:4", "theme", "__clerk_environment"];
     for (const key of [...gone, ...stays]) localStorage.setItem(key, "x");
     sessionStorage.setItem("qd-invite-token", "x");
     clearBrowser("user_1");

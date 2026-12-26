@@ -12,6 +12,7 @@ import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
 import { newShareKey } from '@repo/db/share-key';
+import { holdAccount } from '@repo/db/user-sync';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { endRoomCall, removeFromCall } from './calls.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
@@ -375,20 +376,23 @@ const scheduleData = ({ title, startsAt, candidateEmail, candidateNotes }: Sched
 
 async function createInterview(userId: string, { mode, track, problemId, aiEnabled, setup, schedule }: NewInterview) {
     // One nested write, so the room, owner and interview are saved together or not at all.
-    const room = await prismaClient.room.create({
-        data: {
-            // Not "interview-...": the voice route strips that prefix from room names.
-            slug: `${track?.toLowerCase() ?? 'room'}-${randomUUID()}`,
-            adminId: userId,
-            track,
-            problemId,
-            visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
-            // Practice is for one person, until they share it
-            ...(mode === 'solo' && { shareKey: newShareKey(), linkAccess: 'NONE' as const }),
-            members: { create: { userId, role: 'OWNER' } },
-            interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
-        },
-        select: { id: true, interview: { select: interviewFields } }
+    const room = await prismaClient.$transaction(async tx => {
+        await holdAccount(tx, userId);
+        return tx.room.create({
+            data: {
+                // Not "interview-...": the voice route strips that prefix from room names.
+                slug: `${track?.toLowerCase() ?? 'room'}-${randomUUID()}`,
+                adminId: userId,
+                track,
+                problemId,
+                visibility: mode === 'company' ? 'PRIVATE' : 'LINK',
+                // Practice is for one person, until they share it
+                ...(mode === 'solo' && { shareKey: newShareKey(), linkAccess: 'NONE' as const }),
+                members: { create: { userId, role: 'OWNER' } },
+                interview: { create: { aiEnabled, setup, ...(schedule && scheduleData(schedule)) } }
+            },
+            select: { id: true, interview: { select: interviewFields } }
+        });
     });
     return { interview: publicView(room.interview!, 'OWNER') };
 }
@@ -735,7 +739,11 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const change = { ...fields, ...(isNew && { candidateAddedAt: null, invitedAt: null }) };
         const saved = await changePlan(viewer, change, current => ({ ...current, roundMinutes }), async tx => {
             // The old address may have been mistyped
-            if (isNew) await stopEmailedLinks(tx, viewer.roomId);
+            if (isNew) {
+                await stopEmailedLinks(tx, viewer.roomId);
+                // `emailed` is about the address that is saved now. Who used an older link is not the person who has it.
+                await tx.roomInvite.updateMany({ where: { roomId: viewer.roomId, emailed: true }, data: { emailed: false } });
+            }
             // Links that were already sent have to last until the new time
             const needed = inviteNeededUntil(fields.startsAt, roundMinutes);
             if (!needed) return;

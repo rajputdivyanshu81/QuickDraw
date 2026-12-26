@@ -6,11 +6,11 @@ import { prismaClient } from '@repo/db/client';
 import { DELETED_ACCOUNT, forgetUser } from '@repo/db/user-sync';
 import { accountData } from './account-data.js';
 import { deleteLogin, personOf, type Person } from './account-login.js';
-import { deleteRoomRecordings, removeFromCall } from './calls.js';
+import { checkRoomRecordings, deleteRoomRecordings, removeFromCall } from './calls.js';
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { cancelForDeletion, stillPlanned } from './interviews.js';
 import { middlewareForDeletion } from './middleware.js';
-import { stopReminders, syncReminders } from './reminders.js';
+import { stopReminders, syncReminders, syncRemindersLater } from './reminders.js';
 import { practiceRooms } from './room-name.js';
 import { deleteRows } from './rooms.js';
 import { forgetPerson, isVideoReady } from './video.js';
@@ -51,22 +51,24 @@ async function summary(userId: string): Promise<AccountSummary> {
 }
 
 /**
- * First of all, because this is what can be refused: a file that is not ready cannot be deleted yet.
- * Then nothing else is gone, and they can go on using their account. false when the time ran out.
+ * First of all, because this is what can be refused: a file that is not ready cannot be deleted yet. All rooms are
+ * checked before the first file goes, so usually nothing is gone then. false when the time ran out.
  */
 async function deleteRecordings(userId: string, until: number): Promise<boolean> {
     const calls = await prismaClient.roomCall.findMany({
         where: { ...recorded(), room: { OR: [{ adminId: userId }, asCandidate(userId)] } }, select: { roomId: true }, distinct: ['roomId']
     });
     if (calls.length && !isVideoReady()) throw new HttpError(502, 'The video service is not set up, so your call recordings cannot be deleted now.');
+    const orNotReady = (e: unknown) => {
+        if (!(e instanceof HttpError && e.status === 409)) throw e;
+        throw new HttpError(409, 'The recording of one of your calls is not ready yet, so it cannot be deleted. Stop it, or try again when it is ready. That can take a few minutes.');
+    };
+    for (let i = 0; i < calls.length; i += ROOMS_AT_ONCE) {
+        await Promise.all(calls.slice(i, i + ROOMS_AT_ONCE).map(({ roomId }) => checkRoomRecordings(roomId))).catch(orNotReady);
+    }
     for (const { roomId } of calls) {
         if (Date.now() > until) return false;
-        try {
-            await deleteRoomRecordings(roomId);
-        } catch (e) {
-            if (!(e instanceof HttpError && e.status === 409)) throw e;
-            throw new HttpError(409, 'The recording of one of your calls is not ready yet, so it cannot be deleted. Stop it, or try again when it is ready. That can take a few minutes.');
-        }
+        await deleteRoomRecordings(roomId).catch(orNotReady);
     }
     return true;
 }
@@ -97,8 +99,12 @@ async function deleteOwnRooms(userId: string, until: number, notTold: Set<string
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Takes a name or an address out of a text that others wrote. */
 export function without(text: string | null, { emails, names }: Person): string | null {
-    const known = [...emails, ...names].map(escaped);
-    return text && known.length ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${known.join('|')})(?![\\p{L}\\p{N}])`, 'giu'), 'the candidate') : text;
+    const replace = (from: string, known: string[], before: string, after: string) =>
+        known.length ? from.replace(new RegExp(`(?<!${before})(?:${known.map(escaped).join('|')})(?!${after})`, 'giu'), 'the candidate') : from;
+    if (!text) return text;
+    // jo.ann@x.test and ann@x.test.au are the addresses of others, but a full stop can follow
+    const withoutEmails = replace(text, emails, '[\\p{L}\\p{N}._%+-]', '[\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}]');
+    return replace(withoutEmails, names, '[\\p{L}\\p{N}]', '[\\p{L}\\p{N}]');
 }
 
 /** The interview stays with its scores and the work. Whoever ran it no longer sees who it was. */
@@ -107,7 +113,7 @@ async function leaveInterviewsAsCandidate(userId: string, person: Person) {
     const interviews = await prismaClient.interview.findMany({
         where: { room: { adminId: { not: userId } }, OR: [{ room: { members: { some: { userId, role: 'CANDIDATE' } } } }, ...booked] },
         select: {
-            id: true, roomId: true, title: true, candidateNotes: true, candidateEmail: true,
+            id: true, roomId: true, candidateEmail: true,
             room: {
                 select: {
                     members: { where: { role: 'CANDIDATE', userId: { not: userId } }, select: { userId: true }, take: 1 },
@@ -116,20 +122,33 @@ async function leaveInterviewsAsCandidate(userId: string, person: Person) {
             }
         }
     });
-    for (const { id, roomId, title, candidateNotes, candidateEmail, room } of interviews) {
-        // There can be two candidates, and the address of the other one stays. When the link in our email was used
-        // and there is only this candidate, it was sent to them, even if they sign in with another address.
-        const isTheirs = !!candidateEmail && (person.emails.includes(candidateEmail) || (!room.members.length && room.invites.length > 0));
+    for (const { id, roomId, candidateEmail, room } of interviews) {
+        // There can be two candidates, and the address of the other one stays. When the link we sent to this address was
+        // used and there is only this candidate, it was sent to them, even if they sign in with another address.
+        let isTheirs = !!candidateEmail && (person.emails.includes(candidateEmail) || (!room.members.length && room.invites.length > 0));
         if (isTheirs) {
-            await prismaClient.interview.updateMany({ where: { id }, data: { invitedAt: null, candidateAddedAt: new Date() } });
-            await prismaClient.roomInvite.deleteMany({ where: { roomId, emailed: true, usedAt: null } });
+            isTheirs = await prismaClient.$transaction(async tx => {
+                // Whoever changes the address at this moment waits, or was first: then nothing here is theirs any more
+                const { count } = await tx.interview.updateMany({ where: { id, candidateEmail }, data: { invitedAt: null, candidateAddedAt: new Date() } });
+                if (count) await tx.roomInvite.deleteMany({ where: { roomId, emailed: true, usedAt: null } });
+                return count > 0;
+            });
+        }
+        if (isTheirs) {
             await stopReminders(id);
             // The address goes only after this, because it is how we find the interview again
             if (!await syncReminders(id)) throw new HttpError(502, 'The email service did not take back the reminders of an interview. Try again in a moment.');
         }
-        await prismaClient.interview.updateMany({
-            where: { id },
-            data: { title: without(title, person), candidateNotes: without(candidateNotes, person), ...(isTheirs && { candidateEmail: null }) }
+        if (isTheirs) {
+            const { count } = await prismaClient.interview.updateMany({ where: { id, candidateEmail }, data: { candidateEmail: null } });
+            // Someone else was invited meanwhile, and we may have stopped their reminders
+            if (!count) syncRemindersLater(id);
+        }
+        await prismaClient.$transaction(async tx => {
+            // The interviewer may have written something since we looked
+            await tx.$queryRaw`SELECT "id" FROM "Interview" WHERE "id" = ${id} FOR UPDATE`;
+            const now = await tx.interview.findUnique({ where: { id }, select: { title: true, candidateNotes: true } });
+            if (now) await tx.interview.updateMany({ where: { id }, data: { title: without(now.title, person), candidateNotes: without(now.candidateNotes, person) } });
         });
         await removeFromCall(roomId, userId);
     }

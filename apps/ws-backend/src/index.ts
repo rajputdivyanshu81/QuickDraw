@@ -5,7 +5,7 @@ import { prismaClient } from '@repo/db/client';
 import { accessTo, getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
 import { loginLeewayMs } from '@repo/db/login';
 import { newShareKey } from '@repo/db/share-key';
-import { AccountDeletedError, DELETED_ACCOUNT, syncUser } from "@repo/db/user-sync";
+import { AccountDeletedError, DELETED_ACCOUNT, holdAccount, syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { createClerkClient, verifyToken } from '@clerk/backend';
@@ -195,11 +195,28 @@ async function closeIfDeleted(key: string) {
  * After an account was deleted: closes its windows, and the rooms that went with it for everyone else.
  * Its browser asks for this by trying to connect once more. In case it does not, we look every minute.
  */
+let roomsMayBeGone = false;
 async function closeAccount(userId: string) {
   for (const user of users.filter(u => u.userId === userId)) {
     for (const key of user.rooms.values()) user.ws.send(JSON.stringify({ type: "room_denied", roomId: key, reason: "account" }));
     user.ws.close(1008);
   }
+  roomsMayBeGone = true;
+  await closeGoneRooms();
+}
+
+/** If the database does not answer, the next look tries again. The owner is not connected any more by then. */
+async function closeGoneRooms() {
+  roomsMayBeGone = false;
+  try {
+    await closeOpenRoomsThatAreGone();
+  } catch (e) {
+    roomsMayBeGone = true;
+    throw e;
+  }
+}
+
+async function closeOpenRoomsThatAreGone() {
   const open = [...new Set(users.flatMap(u => [...u.rooms.keys()]))];
   if (!open.length) return;
   const found = await prismaClient.room.findMany({ where: { id: { in: open } }, select: { id: true } });
@@ -212,6 +229,7 @@ export async function closeDeletedAccounts() {
   if (!ids.length) return;
   const deleted = await prismaClient.user.findMany({ where: { id: { in: ids }, password: DELETED_ACCOUNT }, select: { id: true } });
   for (const { id } of deleted) await closeAccount(id);
+  if (roomsMayBeGone) await closeGoneRooms();
 }
 setInterval(() => void closeDeletedAccounts().catch(e => console.warn("Could not look for deleted accounts:", e?.code ?? e)), 60_000).unref();
 
@@ -341,12 +359,15 @@ function connected(ws: WebSocket, login: Login, name: string) {
     }
     const parsed = parseRoomKey(key);
     if (access.status !== "missing" || !parsed || !("slug" in parsed)) return access;
-    // A window that is still open must not make rooms for an account that was deleted
-    await syncUser(prismaClient, { id: userId, email: login.email, name: login.name }, nameOf, true);
     try {
-      const room = await prismaClient.room.create({ data: { slug: parsed.slug, adminId: userId, shareKey: newShareKey(), lastOpenedAt: new Date() } });
+      const room = await prismaClient.$transaction(async tx => {
+        // A window that is still open must not make rooms for an account that was deleted
+        await holdAccount(tx, userId);
+        return tx.room.create({ data: { slug: parsed.slug, adminId: userId, shareKey: newShareKey(), lastOpenedAt: new Date() } });
+      });
       return { status: "ok", roomId: room.id, role: "OWNER", canEdit: true };
-    } catch {
+    } catch (e) {
+      if (e instanceof AccountDeletedError) throw e;
       // Someone else may have created it at the same moment
       return getRoomAccess(prismaClient, userId, key);
     }

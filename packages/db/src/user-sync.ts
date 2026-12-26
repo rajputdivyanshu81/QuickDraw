@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 
 /** `name` is null when the login token has none, which is usual with Clerk. */
 interface SyncedUser { id: string; email: string; name: string | null }
@@ -97,6 +97,15 @@ async function askName(id: string, lookUpName: LookUpName | undefined): Promise<
     } finally {
         clearTimeout(timer);
     }
+}
+
+/**
+ * First in a transaction that saves something of this person. A deletion at the same moment waits until it is
+ * saved, and then finds it. When the deletion was first, this throws AccountDeletedError.
+ */
+export async function holdAccount(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, id: string): Promise<void> {
+    const rows = await tx.$queryRaw<{ password: string }[]>`SELECT "password" FROM "User" WHERE "id" = ${id} FOR SHARE`;
+    if (rows?.[0]?.password === DELETED_ACCOUNT) throw new AccountDeletedError();
 }
 
 /** Call this when an account was deleted, so that this process asks the database about it again. */

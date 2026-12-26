@@ -1,6 +1,7 @@
 import type { AccountDataPart } from "@repo/common/account";
 import { WS_URL } from "@/config";
 import { readSavedCode } from "./code-files";
+import { InterviewApiError } from "./interviews-api";
 
 /** The server sends the code of a room as a Yjs update. In the file it becomes readable text. */
 function withReadableCode(item: unknown): unknown {
@@ -13,13 +14,30 @@ function withReadableCode(item: unknown): unknown {
     }
 }
 
+const WAIT_MS = 30_000;
+/** The server allows a number of parts in ten minutes. Someone with more than that waits, and does not start again. */
+async function patiently<T>(work: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await work();
+        } catch (e) {
+            if (!(e instanceof InterviewApiError && e.status === 429) || attempt === 25) throw e;
+            await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
+        }
+    }
+}
+
 /** Loads every part and makes one JSON file. In pieces, because all of it can be too long for one text. */
 export async function collectData(load: (from?: string) => Promise<AccountDataPart>, onItems: (count: number) => void): Promise<Blob> {
     const sections = new Map<string, string[]>();
     let count = 0;
+    let first: string | undefined;
     let from: string | null | undefined;
     do {
-        const { data, next }: AccountDataPart = await load(from ?? undefined);
+        const { owner, data, next }: AccountDataPart = await patiently(() => load(from ?? undefined));
+        // Another window can sign in as somebody else meanwhile
+        first ??= owner;
+        if (owner !== first) throw new Error("You switched to another account. Start the download again.");
         for (const [name, items] of Object.entries(data)) {
             const texts = sections.get(name) ?? [];
             for (const item of items) texts.push(JSON.stringify(name === "rooms" ? withReadableCode(item) : item));
@@ -49,8 +67,8 @@ export function saveFile(blob: Blob, name: string) {
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** Drafts and AI keys of other accounts in this browser stay, and so do the theme and what Clerk keeps. */
-const isNotTheirs = (key: string) => /^(quickdraw:ai|qd-notes|qd-question|qd-scorecard):|^theme$|clerk/i.test(key);
+/** What other accounts keep in this browser stays, and so do the theme and what Clerk keeps. Older unsent code names nobody, so it goes. */
+const isNotTheirs = (key: string) => /^(quickdraw:ai|qd-notes|qd-question|qd-scorecard):|^quickdraw:unsent-code:[^:]+:|^theme$|clerk/i.test(key);
 
 export function clearBrowser(userId: string) {
     for (const storage of [() => localStorage, () => sessionStorage]) {
