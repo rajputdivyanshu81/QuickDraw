@@ -55,6 +55,17 @@ it("sends the laser as rarely, in place of the pointer", () => {
     expect(socket.pointers).toEqual([]);
 });
 
+it("alone in the room, the laser still goes to my other windows, but only over an open connection", () => {
+    const lasers = () => socket.sent.filter(m => m.type === "laser_pointer").length;
+    pointers.move(5, 5, "laser_pointer");
+    vi.advanceTimersByTime(POINTER_SEND_MS);
+    expect(lasers()).toBe(1);
+    socket.readyState = 3;
+    pointers.move(6, 6, "laser_pointer");
+    vi.advanceTimersByTime(POINTER_SEND_MS);
+    expect(lasers()).toBe(1);
+});
+
 it("sends the place on the board, not on the screen", () => {
     socket.receive({ type: "room_people", others: 1 });
     Object.assign(camera, { x: 100, y: 50, scale: 2 });

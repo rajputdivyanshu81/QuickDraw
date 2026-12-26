@@ -36,6 +36,7 @@ function bucket() {
     return { url: `${endpoint.replace(/\/+$/, '')}/${name}`, accessKeyId, secretAccessKey };
 }
 type Bucket = NonNullable<ReturnType<typeof bucket>>;
+export const hasPictureStore = () => bucket() !== null;
 
 /** With the / at the end, or the pictures of room 12 would be among those of room 1. */
 const folderOf = (roomId: number) => `rooms/${roomId}/`;

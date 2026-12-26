@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { loadPicture, uploadPicture } from "./pictures";
+import { loadPicture, setPictureStore, uploadPicture } from "./pictures";
 
 const PICTURE = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 const UPLOAD = { upload: { picture: PICTURE, url: "https://store.test/put?signed" } };
@@ -13,7 +13,7 @@ const answers = (...all: (Response | Error)[]) => {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setPictureStore(true); });
 
 it("asks our server with the login, and sends the picture to the store without it", async () => {
     const fake = answers(json(UPLOAD), new Response(null));
@@ -37,6 +37,13 @@ it.each([
 it("does not even ask for a kind that the store does not take", async () => {
     const fake = answers();
     for (const type of ["image/svg+xml", "image/bmp", ""]) expect(await uploadPicture("1", file(type), token)).toBeNull();
+    expect(fake).not.toHaveBeenCalled();
+});
+
+it("asks nobody when the board came from a server without a store, because it may be asleep now", async () => {
+    const fake = answers();
+    setPictureStore(false);
+    expect(await uploadPicture("1", file(), token)).toBeNull();
     expect(fake).not.toHaveBeenCalled();
 });
 

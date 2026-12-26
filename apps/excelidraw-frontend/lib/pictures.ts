@@ -10,6 +10,10 @@ const UPLOAD_ANSWER_MS = 15_000;
 const SEND_MS = 10 * 60_000;
 const LOAD_MS = 2 * 60_000;
 
+let hasStore = true;
+/** The server says it with every board. */
+export const setPictureStore = (has: boolean) => { hasStore = has; };
+
 class PictureError extends Error {
     constructor(readonly status: number, message: string) {
         super(message);
@@ -30,7 +34,7 @@ async function ask<T>(path: string, getToken: GetToken, body?: object): Promise<
 
 /** Gives back what the drawing holds in place of the picture, or null when the picture itself has to be in the drawing. */
 export async function uploadPicture(roomId: string, file: File, getToken: GetToken): Promise<string | null> {
-    if (!(PICTURE_TYPES as readonly string[]).includes(file.type)) return null;
+    if (!hasStore || !(PICTURE_TYPES as readonly string[]).includes(file.type)) return null;
     let upload: { picture: string; url: string } | null;
     try {
         ({ upload } = await ask<{ upload: typeof upload }>(encodeURIComponent(roomId), getToken, { type: file.type, size: file.size }));

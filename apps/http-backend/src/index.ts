@@ -17,7 +17,7 @@ import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
 import { createEmailEventsRouter } from './email-events.js';
 import { sweepEmails } from './email-tasks.js';
-import { createPicturesRouter, deleteStrayPictures } from './pictures.js';
+import { createPicturesRouter, deleteStrayPictures, hasPictureStore } from './pictures.js';
 import { createRemindersRouter } from './reminders.js';
 import { createRoomsRouter } from './rooms.js';
 import { createTeamsRouter, forgetOldTeamInvites } from './teams.js';
@@ -135,7 +135,9 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
         const last = messages[messages.length - 1];
         res.json({
             messages,
-            nextCursor: messages.length === CHAT_PAGE_SIZE && last ? last.id : null
+            nextCursor: messages.length === CHAT_PAGE_SIZE && last ? last.id : null,
+            // So that nobody who adds a picture later waits for a sleeping server only to hear this
+            hasPictureStore: hasPictureStore()
         })
     } catch (e) {
         // Not an empty list: that would look like the end of the board

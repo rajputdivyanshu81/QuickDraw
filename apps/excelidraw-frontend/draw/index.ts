@@ -16,7 +16,7 @@ import { sequenceBox } from "./sequence";
 import { drawSequence } from "./sequence-render";
 import { LIGHT_SHEET, MARK, inkOn, isDark } from "./ink";
 import { Pictures, drawImageShape, imageSlideElements } from "./pictures";
-import { loadPicture, loadPictureFrom } from "@/lib/pictures";
+import { loadPicture, loadPictureFrom, setPictureStore } from "@/lib/pictures";
 import type { ReconnectedDetail } from "@/lib/room-socket";
 import { isTyping } from "@/lib/shortcuts";
 import { PointerLayer } from "./pointers";
@@ -1921,6 +1921,8 @@ export async function loadShapes(roomId: string, getToken: () => Promise<string>
                 headers: { "Authorization": `Bearer ${await getToken()}` },
                 params: { after }
             });
+            // An older server does not say it, and then we ask when a picture is added
+            if (typeof res.data.hasPictureStore === "boolean") setPictureStore(res.data.hasPictureStore);
             if (!onPage(shapesFromRows(res.data.messages))) return false;
             after = res.data.nextCursor ?? undefined;
         } while (after !== undefined);

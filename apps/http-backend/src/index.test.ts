@@ -170,7 +170,7 @@ it('hands out the whole board one page at a time', async () => {
 
     expect((await call('u', '/chats/1')).body.nextCursor).toBe(1000);
     const second = await call('u', '/chats/1?after=1000');
-    expect(second.body).toEqual({ messages: [{ id: 1001, message: 'new' }], nextCursor: null });
+    expect(second.body).toEqual({ messages: [{ id: 1001, message: 'new' }], nextCursor: null, hasPictureStore: false });
     expect(db.chat.findMany.mock.calls[1]![0].where).toEqual({ roomId: 1, id: { gt: 1000 } });
 });
 
