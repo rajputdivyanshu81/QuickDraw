@@ -1,0 +1,21 @@
+# Downloaded providers and modules. The .terraform.lock.hcl files DO belong in git.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+*_override.tf
+*_override.tf.json
+
+# Your own values: email, IP address, account ids
+terraform.tfvars
+*.auto.tfvars
+backend.hcl
+terraform/bootstrap/backend.tf
+
+# App settings while you copy them into Secrets Manager
+*.secret.json
+
+# Public certificates of Amazon RDS. The chart needs them, and the main .gitignore leaves out every .pem
+!helm/quickdraw/files/rds-ca/*.pem

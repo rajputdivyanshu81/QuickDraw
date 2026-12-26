@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars (git ignores it) and fill in.
+account_id = "0123456789abcdef0123456789abcdef"
+# zone_id  = "0123456789abcdef0123456789abcdef"
+
+turnstile_domains = ["quick-draw-ai.vercel.app"]
+admin_emails      = ["you@example.com"]
+
+environments = {
+  production = {
+    site_origins     = ["https://quick-draw-ai.vercel.app"]
+    api_hostname     = "api.example.com"
+    ws_hostname      = "ws.example.com"
+    grafana_hostname = "grafana.example.com"
+    argocd_hostname  = "argocd.example.com"
+    # kubectl get gateway -n envoy-gateway-system
+    # load_balancer_hostname = "k8s-....elb.ap-south-1.amazonaws.com"
+  }
+}

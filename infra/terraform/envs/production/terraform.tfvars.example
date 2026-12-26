@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (git ignores it) and fill in.
+aws_account_id            = "123456789012"
+cluster_admin_arns        = ["arn:aws:iam::123456789012:user/you"]
+cluster_api_allowed_cidrs = ["203.0.113.7/32"] # your own address: curl https://checkip.amazonaws.com

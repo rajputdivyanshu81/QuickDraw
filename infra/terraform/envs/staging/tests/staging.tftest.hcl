@@ -1,0 +1,43 @@
+# Runs without an AWS account: every AWS answer is made up. terraform test
+
+mock_provider "aws" {
+  source = "../../testing"
+}
+
+variables {
+  aws_account_id            = "123456789012"
+  cluster_admin_arns        = ["arn:aws:iam::123456789012:user/owner"]
+  cluster_api_allowed_cidrs = ["203.0.113.7/32"]
+}
+
+run "staging_can_be_destroyed" {
+  assert {
+    condition     = !module.platform.safety.protected
+    error_message = "The database refuses to be deleted."
+  }
+  assert {
+    condition     = module.platform.safety.last_backup_skipped && module.platform.safety.old_backups_deleted
+    error_message = "Backups would stay and cost money."
+  }
+  assert {
+    condition     = module.platform.safety.full_buckets_deleted
+    error_message = "A bucket with files in it would stop the delete."
+  }
+  assert {
+    condition     = module.platform.safety.secret_names_kept == 0
+    error_message = "The next staging could not use the same secret names."
+  }
+  assert {
+    condition     = module.platform.safety.backup_vaults == 0
+    error_message = "Staging does not need a backup vault."
+  }
+}
+
+run "staging_is_small" {
+  assert {
+    condition = module.platform.size == {
+      zones = 2, nat_gateways = 1, database_standby = false, database_copies = 0, cache_nodes = 1
+    }
+    error_message = "Staging got bigger. Check the cost table before you change this."
+  }
+}
