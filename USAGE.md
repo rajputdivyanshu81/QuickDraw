@@ -143,7 +143,7 @@ The assistant can read class diagrams, sequence diagrams and arrows that join tw
 
 In **Settings** you can:
 
-- **Download my data**: one JSON file with your boards, code, practice, questions, interviews and messages. Call recordings are not in it.
+- **Download my data**: one page (HTML) that opens in any browser, with your boards as pictures and your code, practice, questions, interviews and messages. You can print it or save it as a PDF. Call recordings are not in it.
 - **Delete my account**: you first see what will be deleted, and then type a word. Your boards, practice and the interviews you made go, with their recordings. Rounds, scores and questions of a team stay with it, unless you are alone in it. Planned interviews are cancelled first. What you drew on boards of others, and interviews where you were the candidate, stay without your name. You cannot undo it.
 
 If something fails halfway, press the button again. It goes on where it stopped.

@@ -1655,20 +1655,36 @@ function boxAround(shapes: Shape[], ctx: CanvasRenderingContext2D): { x: number,
 const PICTURE_MARGIN = 24;
 /** Browsers refuse much larger canvases. */
 const MAX_PICTURE_SIDE = 4000;
+const MAX_PICTURE_AREA = 32_000_000;
 
 /** Draws the whole board as one picture, for the report. Returns false when there is nothing on it. */
-export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[]): boolean {
+export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[], maxSide = MAX_PICTURE_SIDE, images = new Map<string, HTMLImageElement>()): boolean {
     const ctx = canvas.getContext("2d");
     aimArrows(shapes);
     const box = ctx && boxAround(shapes, ctx);
     if (!ctx || !box) return false;
     const width = box.width + PICTURE_MARGIN * 2, height = box.height + PICTURE_MARGIN * 2;
-    const ratio = Math.min(2, MAX_PICTURE_SIDE / Math.max(width, height));
+    const ratio = Math.min(2, maxSide / Math.max(width, height), Math.sqrt(MAX_PICTURE_AREA / (width * height)));
     canvas.width = Math.max(1, Math.round(width * ratio));
     canvas.height = Math.max(1, Math.round(height * ratio));
     canvas.style.width = `${width}px`;
-    renderScene(shapes, canvas, ctx, { x: PICTURE_MARGIN - box.x, y: PICTURE_MARGIN - box.y, scale: 1 }, "#ffffff", new Map());
+    renderScene(shapes, canvas, ctx, { x: PICTURE_MARGIN - box.x, y: PICTURE_MARGIN - box.y, scale: 1 }, "#ffffff", images);
     return true;
+}
+
+/** The whole board as an address that holds the picture itself, for a file. It waits for pasted pictures. null when the board is empty. */
+export async function boardPicture(shapes: Shape[]): Promise<string | null> {
+    const images = new Map<string, HTMLImageElement>();
+    const wanted = new Set(shapes.flatMap((s) => (s.type === "image" && s.data.startsWith("data:image/") ? [s.data] : [])));
+    await Promise.all([...wanted].map(async (data) => {
+        const image = new Image();
+        image.src = data;
+        await image.decode().then(() => images.set(data, image), () => { /* a broken picture is left out */ });
+    }));
+    const canvas = document.createElement("canvas");
+    // A picture from another website would stop us from saving the canvas
+    const ready = shapes.filter((s) => s.type !== "image" || images.has(s.data));
+    return drawPicture(canvas, ready, 8000, images) ? canvas.toDataURL("image/png") : null;
 }
 
 const DOT_GAP = 24;

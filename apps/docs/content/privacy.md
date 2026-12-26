@@ -54,7 +54,7 @@ We do not search what other people wrote. If someone typed your name on a board 
 
 ## Get a copy of your data
 
-Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download my data**. You get one JSON file with your boards, notes, code, practice, questions, interviews and messages. It does not have call recordings, which you can download on their own page, or anything that an interviewer did not share with you.
+Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download my data**. You get one page (HTML) that opens in any browser, also without the internet. It has your boards as pictures, and your notes, code, practice, questions, interviews and messages. To keep it as a PDF, print it and choose **Save as PDF**. It does not have call recordings, which you can download on their own page, or anything that an interviewer did not share with you.
 
 ## What stays in your browser
 
