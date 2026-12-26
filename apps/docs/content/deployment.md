@@ -39,7 +39,11 @@ pnpm --filter @repo/db exec prisma migrate deploy
 - Run **one** copy of each server, or set the same `REDIS_URL` for all copies of both. The WebSocket server keeps the connections and the open code documents in memory. See [Architecture](/docs/architecture#limits-of-this-design).
 - Both servers answer `GET /health` without a login, and without asking the database.
 - Your host must allow WebSocket connections. The server sends a ping every 30 seconds.
-- Give the WebSocket server time to stop. When it gets the signal to shut down, it saves code that is still in memory, for up to ten seconds.
+- Give the WebSocket server 30 seconds to stop. When it gets the signal to shut down, it waits for the last drawings and saves the code that is still in memory. That mostly takes less than a second, and never more than 24.
+
+### Many people
+
+For several copies of each server on AWS, with Kubernetes and Terraform, start with the [guide in `infra`](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/infra/README.md). It is checked without an AWS account, but nobody has run it there yet. The [load tests](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/apps/load-tests/README.md) show how many people your servers can carry.
 
 ### Run the servers in Docker
 
