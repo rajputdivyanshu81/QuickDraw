@@ -147,6 +147,24 @@ importers:
         specifier: 5.7.3
         version: 5.7.3
 
+  apps/e2e:
+    devDependencies:
+      '@playwright/test':
+        specifier: ^1.66.1
+        version: 1.66.1
+      '@repo/typescript-config':
+        specifier: workspace:*
+        version: link:../../packages/typescript-config
+      '@types/node':
+        specifier: ^22.12.0
+        version: 22.19.8
+      '@types/react':
+        specifier: 19.0.8
+        version: 19.0.8
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+
   apps/excelidraw-frontend:
     dependencies:
       '@clerk/nextjs':
@@ -297,6 +315,12 @@ importers:
       '@anthropic-ai/sdk':
         specifier: 1.25.0
         version: 1.25.0(zod@4.6.7)
+      '@aws-sdk/client-scheduler':
+        specifier: ^3.1197.0
+        version: 3.1197.0
+      '@aws-sdk/client-sesv2':
+        specifier: ^3.1197.0
+        version: 3.1197.0
       '@clerk/backend':
         specifier: ^2.33.5
         version: 2.33.5(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -321,6 +345,9 @@ importers:
       '@types/jsonwebtoken':
         specifier: ^9.0.8
         version: 9.0.10
+      amqplib:
+        specifier: ^2.4.5
+        version: 2.4.5
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
@@ -404,6 +431,31 @@ importers:
       typescript:
         specifier: 5.7.3
         version: 5.7.3
+
+  apps/worker:
+    dependencies:
+      '@aws-sdk/client-sqs':
+        specifier: ^3.1197.0
+        version: 3.1197.0
+      '@repo/monitoring':
+        specifier: workspace:*
+        version: link:../../packages/monitoring
+      dotenv:
+        specifier: ^16.4.7
+        version: 16.6.1
+      http-backend:
+        specifier: workspace:*
+        version: link:../http-backend
+    devDependencies:
+      '@repo/typescript-config':
+        specifier: workspace:*
+        version: link:../../packages/typescript-config
+      '@types/node':
+        specifier: ^26.1.1
+        version: 26.1.1
+      vitest:
+        specifier: ^4.1.12
+        version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@26.1.1)(jsdom@29.1.1)(vite@7.3.8(@types/node@26.1.1)(jiti@2.7.0)(tsx@4.23.0))
 
   apps/ws-backend:
     dependencies:
@@ -634,6 +686,82 @@ packages:
 
   '@asamuzakjp/nwsapi@2.3.9':
     resolution: {integrity: sha512-n8GuYSrI9bF7FFZ/SjhwevlHc8xaVlb/7HmHelnc/PZXBD2ZR49NnN9sMMuDdEGPeeRQ5d0hqlSlEpgCX3Wl0Q==}
+
+  '@aws-sdk/client-scheduler@3.1197.0':
+    resolution: {integrity: sha512-r2OlRP4MT+nj0gX3+p0iXERNB5yecBVQyQqTSuhGIqqfsKqVIpByhRMPYIVrX3/dL6atH0whw+JL7rV/PQgYLA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-sesv2@3.1197.0':
+    resolution: {integrity: sha512-6iZU5CDexZCNYME25MXR46mzNci1xv2gll8jQJeEuLF3VKOgemprhsGlAl8kI+PKCMGtupGKnMxAusXhPwzeyg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-sqs@3.1197.0':
+    resolution: {integrity: sha512-rnElMmpUrkV/BKdxTQHNRMTVpVc8M4oMJwJ1OpvvD3lPPLyLNqAqDi4U0hCUoUyTXQOtEmcAQKunQqyeS0i0kQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/core@3.982.2':
+    resolution: {integrity: sha512-HfR8wRRXRAXC1/baKX3oLhTd9oky9ZRaDLSRFx8wufNH0eiOgLBbiaaJ6cInbNePQ5Udl4dlP8KqX7f4wScFQg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-env@3.972.91':
+    resolution: {integrity: sha512-GgRdYPoGrkkcNMs7PNdLuHpDsavV2MCk8EsVItNBIfjokkHVt1fQxNlXky+DvqRCJRUFwn4czcIqyLlbyKHBVA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-http@3.973.2':
+    resolution: {integrity: sha512-6JhXZoHPcwtdS8e6F9Khlh+TIR/ZsqYLNUmlzXSNOTSHO5azJrn122OynhsDHHAdKT4tItU8MCmBygqDXzMTpA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-ini@3.974.2':
+    resolution: {integrity: sha512-3henlKD5rbOFFUR9S1ziuFHWMWm/S5uqm+cgfq6QBl2K0fOwdGRzjmQX/Kc1tExF/KZS+8Fw7jK/aWJfnuZmSw==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-login@3.973.2':
+    resolution: {integrity: sha512-Ly90DZaPvokalBRksHvd14g+ZXzAOUV7q/aUEpKdtkhEWtr8v7N2wXy9RV1lGoiPirDui7H1BPp75sEN/O+VNA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-node@3.973.2':
+    resolution: {integrity: sha512-iChm8x0NFwCXSfYzCuA1IS33fnW4N3EZCuwItMy1pOCMwVH5OLCIxjO82btS45oQvMgnDObUsSf9s80Yox8XMQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-process@3.972.91':
+    resolution: {integrity: sha512-vfehOZfYOy2w5u/YMaYUQQ685As9UBHSU34h3eksK7WBxdKvDQaqLpvzFt48GUK7RkJ/5454eDetJZcQ5sMR/Q==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-sso@3.974.2':
+    resolution: {integrity: sha512-Fb10YytbqRnzhVVdpEMoojbcuoKpg479fxLrh97Tv84PdEyLtvkJZ5nhvI7VruKxra7sMknJIXMSabY/+YGF6g==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/credential-provider-web-identity@3.973.2':
+    resolution: {integrity: sha512-bZLZZxkuDh0hmBQPKl+1PQTCMV+FhAo7zKt3VNQ1aJuKb6NN5kZUJMVK/LQgo9KEtBbRj7b4ISky3PGqPcd6bA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/middleware-sdk-sqs@3.972.54':
+    resolution: {integrity: sha512-wv0gHkeZahGTa3dlWYk7Wx0f/POqEhJiBrTmsGz25BHrgZe0psQr7ycevVEr9SX18sHyPjlxtf7cRUr5uzOV4A==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/nested-clients@3.998.10':
+    resolution: {integrity: sha512-WMKqcts+bR+F6tWUuQD7k/B1W5swrHzB2sB0zrq+CqweUd6yLYsAPVHXXAeDZ43/yir0pJiWmmSZAb384JZ55g==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/signature-v4-multi-region@3.996.53':
+    resolution: {integrity: sha512-Qsy2NibCVCoacZk3thQzWJ9OIsec64cCRhH+6vO/ugqty71Km/w+vnqX4dcJzj6ExaTmE4C1t6qei8Xg6I0W7w==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/token-providers@3.1197.0':
+    resolution: {integrity: sha512-EpY4tCwWVPuP5f+w25TsKDt6UvewB/1PBbhb3KJp2+euNXkbW6OvcpBvwZfO5KYJnp5nYX4yc7u6oMCg+LsoZA==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/types@3.975.2':
+    resolution: {integrity: sha512-i5x3rnVFwM3ILVRDwCYDEFME/ij1peaqXyS0QiQprTMlUSkjIDp/YQ54KvUkKSjowovJstHVkqafog25RzfTTg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/xml-builder@3.972.45':
+    resolution: {integrity: sha512-sUQoJdm6x7UTNYZmHFG+gBiV7A66T+e4Olc1FupTmigT0wbARd/nmLZk0/KkC4qi9YXHE6RaALGiSZf0iETinQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws/lambda-invoke-store@0.3.0':
+    resolution: {integrity: sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ==}
+    engines: {node: '>=18.0.0'}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -2005,6 +2133,11 @@ packages:
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
 
+  '@playwright/test@1.66.1':
+    resolution: {integrity: sha512-JDVkFvGJAOGyod8pCw6ts/Xz/IWaL0zo9VFLMRwZhrHocq2jEohmLJo1urZBTISHj2OGodaJX9y+O5Jpi85TgA==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   '@prisma/client@6.3.0':
     resolution: {integrity: sha512-BY3Fi28PUSk447Bpv22LhZp4HgNPo7NsEN+EteM1CLDnLjig5863jpW+3c3HHLFmml+nB/eJv1CjSriFZ8z7Cg==}
     engines: {node: '>=18.18'}
@@ -2676,6 +2809,10 @@ packages:
   ajv@6.15.0:
     resolution: {integrity: sha512-fgFx7Hfoq60ytK2c7DhnF8jIvzYgOMxfugjLOSMHjLIPgenqa7S7oaagATUq99mV6IYvN2tRmC0wnTYX6iPbMw==}
 
+  amqplib@2.4.5:
+    resolution: {integrity: sha512-AlwqUug9rpP4BG2lHETDUVS6J5VDyUPUeRWkJA7NVuKu7QGKFYFs3/U0ztYoSq2RYn3sq45M7z1/9vxGg8HXPA==}
+    engines: {node: '>=18'}
+
   ansi-regex@5.0.1:
     resolution: {integrity: sha512-quJQXlTSUGL2LH9SUXo8VwsY4soanhgo6LNSm84E1LBcE8s3O0wpdiRzyR9z/ZZJMlMWv37qOOb9pdJlMUEKFQ==}
     engines: {node: '>=8'}
@@ -2811,6 +2948,9 @@ packages:
   body-parser@1.20.9:
     resolution: {integrity: sha512-FISIQxV5u91Y9gvuFq3q/tA/qTqLJn3AhRcEvyozyhJTh5OBFFtv827AdHU7Rbyct4r+Ba1/99oFa1Y3yuFsdw==}
     engines: {node: '>= 0.8', npm: 1.2.8000 || >= 1.4.16}
+
+  bowser@2.15.1:
+    resolution: {integrity: sha512-ma47ABeUiTsmG4McKDtGCgQSiTCatM97Mlbn13K42N1kPSFE14oN3WFMjtyL4KubhGvQTqYheKl4Qx2bJtMXLQ==}
 
   brace-expansion@5.1.6:
     resolution: {integrity: sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==}
@@ -4431,6 +4571,16 @@ packages:
     resolution: {integrity: sha512-TfySrs/5nm8fQJDcBDuUng3VOUKsd7S+zqvbOTiGXHfxX4wK31ard+hoNuvkicM/2YFzlpDgABOevKSsB4G/FA==}
     engines: {node: '>= 6'}
 
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
     engines: {node: '>= 0.4'}
@@ -5459,6 +5609,183 @@ snapshots:
   '@asamuzakjp/generational-cache@1.0.1': {}
 
   '@asamuzakjp/nwsapi@2.3.9': {}
+
+  '@aws-sdk/client-scheduler@3.1197.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-sesv2@3.1197.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/signature-v4-multi-region': 3.996.53
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/client-sqs@3.1197.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-node': 3.973.2
+      '@aws-sdk/middleware-sdk-sqs': 3.972.54
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/core@3.982.2':
+    dependencies:
+      '@aws-sdk/types': 3.975.2
+      '@aws-sdk/xml-builder': 3.972.45
+      '@aws/lambda-invoke-store': 0.3.0
+      '@smithy/core': 3.43.3
+      '@smithy/signature-v4': 5.7.6
+      '@smithy/types': 4.21.0
+      bowser: 2.15.1
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-env@3.972.91':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-http@3.973.2':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-ini@3.974.2':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-env': 3.972.91
+      '@aws-sdk/credential-provider-http': 3.973.2
+      '@aws-sdk/credential-provider-login': 3.973.2
+      '@aws-sdk/credential-provider-process': 3.972.91
+      '@aws-sdk/credential-provider-sso': 3.974.2
+      '@aws-sdk/credential-provider-web-identity': 3.973.2
+      '@aws-sdk/nested-clients': 3.998.10
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/credential-provider-imds': 4.6.0
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-login@3.973.2':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/nested-clients': 3.998.10
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-node@3.973.2':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/credential-provider-env': 3.972.91
+      '@aws-sdk/credential-provider-http': 3.973.2
+      '@aws-sdk/credential-provider-ini': 3.974.2
+      '@aws-sdk/credential-provider-process': 3.972.91
+      '@aws-sdk/credential-provider-sso': 3.974.2
+      '@aws-sdk/credential-provider-web-identity': 3.973.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/credential-provider-imds': 4.6.0
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-process@3.972.91':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-sso@3.974.2':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/nested-clients': 3.998.10
+      '@aws-sdk/token-providers': 3.1197.0
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/credential-provider-web-identity@3.973.2':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/nested-clients': 3.998.10
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/middleware-sdk-sqs@3.972.54':
+    dependencies:
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/nested-clients@3.998.10':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/signature-v4-multi-region': 3.996.53
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/signature-v4-multi-region@3.996.53':
+    dependencies:
+      '@aws-sdk/types': 3.975.2
+      '@smithy/signature-v4': 5.7.6
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/token-providers@3.1197.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/nested-clients': 3.998.10
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/types@3.975.2':
+    dependencies:
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws-sdk/xml-builder@3.972.45':
+    dependencies:
+      '@smithy/types': 4.21.0
+      tslib: 2.8.1
+
+  '@aws/lambda-invoke-store@0.3.0': {}
 
   '@babel/code-frame@7.29.7':
     dependencies:
@@ -6765,6 +7092,10 @@ snapshots:
 
   '@pinojs/redact@0.4.0': {}
 
+  '@playwright/test@1.66.1':
+    dependencies:
+      playwright: 1.66.1
+
   '@prisma/client@6.3.0(prisma@6.3.0(typescript@5.8.3))(typescript@5.8.3)':
     optionalDependencies:
       prisma: 6.3.0(typescript@5.8.3)
@@ -7556,6 +7887,8 @@ snapshots:
       json-schema-traverse: 0.4.1
       uri-js: 4.4.1
 
+  amqplib@2.4.5: {}
+
   ansi-regex@5.0.1: {}
 
   ansi-styles@4.3.0:
@@ -7717,6 +8050,8 @@ snapshots:
       unpipe: 1.0.0
     transitivePeerDependencies:
       - supports-color
+
+  bowser@2.15.1: {}
 
   brace-expansion@5.1.6:
     dependencies:
@@ -9792,6 +10127,12 @@ snapshots:
       thread-stream: 3.2.0
 
   pirates@4.0.7: {}
+
+  playwright-core@1.66.1: {}
+
+  playwright@1.66.1:
+    dependencies:
+      playwright-core: 1.66.1
 
   possible-typed-array-names@1.1.0: {}
 

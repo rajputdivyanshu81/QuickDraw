@@ -43,6 +43,7 @@ services:
         sync: false
       - key: EMAIL_FROM
         sync: false
+      # Not here: the settings for SES, EventBridge Scheduler and RabbitMQ. They need AWS and apps/worker (docs/decisions/039-background-work.md)
       # The same text as the REMINDER_SECRET of the daily job on GitHub
       - key: REMINDER_SECRET
         sync: false

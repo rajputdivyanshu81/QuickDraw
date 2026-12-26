@@ -15,6 +15,7 @@ QuickDraw is a monorepo with [pnpm](https://pnpm.io) and [Turborepo](https://tur
 | `apps/excelidraw-frontend` | The site. Next.js 15 and React 19. The board is drawn on an HTML canvas. |
 | `apps/http-backend` | The HTTP server, with Express. Rooms, notes, interviews, emails, DSA progress, calls, recordings, AI and running Java and C++. |
 | `apps/ws-backend` | The WebSocket server. Drawing, chat, shared code, interview stages and who is in a call. |
+| `apps/worker` | Sends emails and reminders in the background. Optional, see [Emails](#emails). |
 | `apps/ai-interviewer-agent` | The AI interviewer with voice, on LiveKit. Optional. |
 | `apps/docs` | These docs. |
 | `packages/common` | Types and Zod schemas that the site and the servers share. |
@@ -63,6 +64,8 @@ The page of a DSA problem uses a private room behind it, one for each person and
 
 The HTTP server sends emails through [Brevo](https://www.brevo.com), if it has a key. It may be asleep when a reminder is due, so it hands reminders to Brevo up to 72 hours ahead, and Brevo sends them on time. When the plan changes, the server takes them back. A daily job on GitHub hands over the reminders of interviews that were booked earlier.
 
+With [other settings](/docs/environment#emails-through-aws-and-a-worker), emails go through Amazon SES, reminders wait at AWS, and `apps/worker` sends both.
+
 ## Sleeping servers
 
 On a free plan, the servers can sleep when nobody uses them. Every page of the site calls `/health` on both servers once, which wakes them. Pages wait for a server that is starting and say so.
@@ -93,6 +96,7 @@ Python and TypeScript run in the browser of the person who presses Run, in a wor
 | `Team`, `TeamMember`, `TeamInvite`, `Candidate` | Who interviews together, and the page of each candidate |
 | `DsaProgress`, `DsaSubmission`, `DsaDay` | Marks for DSA problems, the last answers with their code, and the days with a Submit |
 | `EmailUse` | How many emails someone sent on a day |
+| `EmailTask`, `BlockedEmail` | Emails that wait for the worker, encrypted, and hashes of addresses that we do not write to any more |
 | `RoomCall`, `CallRecording` | Calls and the list of their recordings. The files are at Stream. |
 
 ## Limits of this design

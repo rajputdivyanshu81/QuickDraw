@@ -30,7 +30,7 @@ function report(log: CleanLog) {
 }
 
 /** Call it once, after the settings were read. The libraries load in the background. */
-export function startMonitoring(options: { service: 'quickdraw-api' | 'quickdraw-ws' } & Gauges): void {
+export function startMonitoring(options: { service: 'quickdraw-api' | 'quickdraw-ws' | 'quickdraw-worker' } & Gauges): void {
     const { service: name, ...gauges } = options;
     service = name;
     const json = setting('LOG_FORMAT') === 'json';

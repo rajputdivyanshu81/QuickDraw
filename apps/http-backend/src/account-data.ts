@@ -2,6 +2,7 @@ import type { AccountDataPart } from '@repo/common/account';
 import { Prisma, prismaClient } from '@repo/db/client';
 import { NO_NAME } from '@repo/db/user-sync';
 import { HttpError } from './http.js';
+import { blocksOf } from './email.js';
 import { withPictureLink } from './pictures.js';
 import { boardName, isPracticeRoom } from './room-name.js';
 import { verifiedEmails } from './verified-emails.js';
@@ -142,7 +143,10 @@ async function basics(userId: string): Promise<Record<string, unknown[]>> {
         where: { authorId: userId, interview: { room: { adminId: { not: userId } } } },
         select: { body: true, updatedAt: true, interview: { select: { title: true } } }
     });
+    const blocks = await blocksOf(emails);
     return {
+        // Only when there is something to say: we stopped writing to one of their addresses
+        ...(blocks.length && { emailsStopped: blocks }),
         profile: [{ name: profile && profile.name !== NO_NAME ? profile.name : null, email: emails[0] ?? null, otherEmails: emails.slice(1) }],
         teams: teams.map(({ role, createdAt, team }) => ({ name: team.name, role, joinedAt: createdAt })),
         questions,

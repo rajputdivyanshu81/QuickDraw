@@ -5,6 +5,7 @@ import { prismaClient } from '@repo/db/client';
 import { DELETED_ACCOUNT, forgetUser } from '@repo/db/user-sync';
 import { accountData } from './account-data.js';
 import { deleteLogin, personOf, type Person } from './account-login.js';
+import { forgetBlocks } from './email.js';
 import { checkRoomRecordings, deleteRoomRecordings, removeFromCall } from './calls.js';
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { cancelForDeletion, stillPlanned } from './interviews.js';
@@ -104,6 +105,7 @@ async function leaveTeams(userId: string): Promise<void> {
 async function leaveCandidatePages(userId: string, person: Person): Promise<void> {
     // And teams that invited them by email forget the address
     await prismaClient.teamInvite.deleteMany({ where: { email: { in: person.emails } } });
+    await forgetBlocks(person.emails);
     const isTheirs = { OR: [{ email: { in: person.emails } }, { interviews: { some: { room: { members: { some: { userId, role: 'CANDIDATE' as const } } } } } }] };
     const pages = await prismaClient.candidate.findMany({ where: isTheirs, select: { id: true } });
     for (const { id } of pages) {

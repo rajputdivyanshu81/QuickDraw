@@ -11,6 +11,7 @@ import { NO_NAME, holdAccount } from '@repo/db/user-sync';
 import { removeFromCall } from './calls.js';
 import { createCandidatesRouter } from './candidates.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
+import { queueEmail, stopOlderInvites } from './email-tasks.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { takeOutOfTeam } from './leave-team.js';
 import { middleware } from './middleware.js';
@@ -150,6 +151,7 @@ async function emailInvite(inside: InTeam, body: unknown): Promise<TeamPage> {
         throw new HttpError(429, `You have sent ${DAILY_EMAILS} emails today, which is the limit. Make a link and send it yourself, or try again tomorrow.`);
     }
     let inviteId: string | undefined;
+    let isQueued = false;
     try {
         const invite = await createInvite(inside, role, { email, userIds });
         inviteId = invite.id;
@@ -158,23 +160,23 @@ async function emailInvite(inside: InTeam, body: unknown): Promise<TeamPage> {
             prismaClient.user.findUnique({ where: { id: userId }, select: { name: true } })
         ]);
         if (!team) throw new HttpError(404, NOT_FOUND);
-        await sendEmail({
-            to: email,
-            ...teamInvitation({
-                url: `${siteUrl()}/invite/team#${invite.token}`, team: team.name, from: sender && sender.name !== NO_NAME ? sender.name : null,
-                isAdmin: role === 'ADMIN', expiresAt: invite.expiresAt.toISOString(), timeZone
-            })
+        const content = teamInvitation({
+            url: `${siteUrl()}/invite/team#${invite.token}`, team: team.name, from: sender && sender.name !== NO_NAME ? sender.name : null,
+            isAdmin: role === 'ADMIN', expiresAt: invite.expiresAt.toISOString(), timeZone
         });
+        isQueued = await queueEmail({ kind: 'team', to: email, teamId, inviteId, userId, ...content });
+        if (!isQueued) await sendEmail({ to: email, ...content });
     } catch (e) {
         if (e instanceof EmailError) console.error('Could not send a team invitation:', e.message);
         // It may have arrived, so its link stays good
         if (e instanceof EmailError && e.maybeSent) throw new HttpError(502, 'The email service did not answer, so the invitation may not have been sent. Ask them, or make a link and send it yourself.');
         await Promise.all([returnDailyEmail(userId), inviteId && prismaClient.teamInvite.deleteMany({ where: { id: inviteId, usedAt: null } })]);
+        if (e instanceof EmailError && e.never === 'blocked') throw new HttpError(409, 'This address does not take our emails. Check it, or make a link and send it yourself.');
         if (e instanceof EmailError) throw new HttpError(502, 'The invitation could not be sent. Try again later, or make a link and send it yourself.');
         throw e;
     }
     // Only now, so that a failed email does not leave them without a link
-    await prismaClient.teamInvite.deleteMany({ where: { teamId, email, usedAt: null, id: { not: inviteId } } });
+    if (!isQueued) await stopOlderInvites(prismaClient, { teamId, inviteId, to: email });
     return loadTeam(inside);
 }
 

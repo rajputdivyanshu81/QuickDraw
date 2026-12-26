@@ -80,6 +80,8 @@ Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download 
 | [Cloudflare](https://www.cloudflare.com) | The pictures you add to a board (PNG, JPEG, WebP and GIF), without your name | When you add or open a picture, if this copy of QuickDraw has a store for pictures |
 | [Vercel](https://vercel.com) | Page views, without the parts of the address that can hold secrets | When you open a page of the app |
 
+A copy of QuickDraw can use Amazon SES in place of Brevo. SES gets the same, but keeps no reminders. Then QuickDraw remembers for a year which addresses do not exist or complained. It keeps a hash and not the address itself.
+
 If this copy of QuickDraw has no email service, nothing goes to Brevo. Emails never name the problem.
 
 Google Calendar and your email program get the details of an interview only when you press the button for it.

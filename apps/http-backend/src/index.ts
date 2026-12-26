@@ -15,6 +15,8 @@ import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } f
 import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
+import { createEmailEventsRouter } from './email-events.js';
+import { sweepEmails } from './email-tasks.js';
 import { createPicturesRouter, deleteStrayPictures } from './pictures.js';
 import { createRemindersRouter } from './reminders.js';
 import { createRoomsRouter } from './rooms.js';
@@ -244,9 +246,10 @@ app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
 app.use("/pictures", createPicturesRouter());
 app.use("/reminders", createRemindersRouter(async () => {
-    const [accounts, pictures] = await Promise.all([finishDeletions(), deleteStrayPictures(), forgetOldTeamInvites()]);
-    return accounts + pictures;
+    const [accounts, pictures, emails] = await Promise.all([finishDeletions(), deleteStrayPictures(), sweepEmails(), forgetOldTeamInvites()]);
+    return accounts + pictures + emails;
 }));
+app.use("/email-events", createEmailEventsRouter());
 app.use("/teams", createTeamsRouter());
 app.use("/dsa", createDsaRouter());
 app.use(createCallsRouter());

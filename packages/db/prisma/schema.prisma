@@ -170,10 +170,12 @@ model Interview {
   invitedAt      DateTime?
   /// For the dates in our emails: where the person who sent the invitation is.
   timeZone       String?
-  /// The reminders that Brevo is keeping for us
+  /// The reminders that wait somewhere now. "aws-…" waits at EventBridge Scheduler, and every other one at Brevo.
   reminderBatch  String?
   /// Batches that Brevo still has to forget, because the plan changed
   oldReminders   String[]        @default([])
+  /// Which reminders of an "aws-…" batch were sent, or are being sent now. The same one can arrive twice.
+  remindersSent  String[]        @default([])
   /// The team this round belongs to. Empty for an interview without a team.
   teamId         Int?
   /// Who of the team's candidates it is with. Empty again when an admin deletes the candidate.
@@ -198,6 +200,30 @@ model EmailUse {
   user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([userId, day])
+}
+
+/// An email that the worker still has to send. The row goes as soon as it was sent, or given up.
+model EmailTask {
+  id        String    @id @default(uuid())
+  /// Encrypted, because an invitation holds its link
+  body      String
+  createdAt DateTime  @default(now())
+  tries     Int       @default(0)
+  /// Nobody may take it before this: somebody is sending it now, or it failed and has to wait
+  notBefore DateTime  @default(now())
+  /// When its id was last put into RabbitMQ. Empty when that still has to happen.
+  queuedAt  DateTime?
+
+  @@index([notBefore])
+}
+
+/// An address that sent our email back, or complained. We write to it no more.
+model BlockedEmail {
+  /// SHA-256 of the address in small letters, so that nobody can read a list of addresses here
+  hash      String   @id
+  /// bounce or complaint
+  reason    String
+  createdAt DateTime @default(now())
 }
 
 /// A question someone wrote for interviews. It may be an unfinished draft. Private to them, or shared with one team.
