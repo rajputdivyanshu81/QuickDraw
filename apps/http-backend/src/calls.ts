@@ -250,7 +250,11 @@ export async function deleteRoomRecordings(roomId: number): Promise<void> {
     const open = calls.find(call => call.openRoomId !== null);
     if (open) {
         await closeRow(open.id, roomId);
-        await endCall(open.id);
+        await endCall(open.id).catch(async e => {
+            // Open again, or the next try would not know that there is a call to end. A newer call takes its place.
+            await prismaClient.roomCall.updateMany({ where: { id: open.id }, data: { openRoomId: roomId } }).catch(() => {});
+            throw e;
+        });
     }
     for (const file of files) await deleteRecording(file);
 }

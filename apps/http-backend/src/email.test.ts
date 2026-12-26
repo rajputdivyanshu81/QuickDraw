@@ -89,6 +89,7 @@ afterAll(() => { server.close(); brevo.close(); });
 
 beforeEach(() => {
     vi.resetAllMocks();
+    db.user.findMany.mockResolvedValue([]); // accounts whose deletion is not finished
     for (const m of ['log', 'error', 'warn'] as const) vi.spyOn(console, m).mockImplementation(() => {});
     Object.assign(process.env, { BREVO_API_KEY: 'made-up', EMAIL_FROM: 'from@test.dev', REMINDER_SECRET: 'long-secret' });
     [sent, deletes, others, invites, uses, refuse, during] = [[], [], [], [], [], () => 200, null];
@@ -322,6 +323,7 @@ describe('reminders', () => {
 
     it('the address for the daily run needs the secret, and refuses everyone without one', async () => {
         expect((await call('wrong', 'POST', '/reminders/run')).status).toBe(403);
+        expect(db.user.findMany).not.toHaveBeenCalled();
         expect((await call('', 'POST', '/reminders/run')).status).toBe(403);
         process.env.REMINDER_SECRET = '';
         expect((await call('', 'POST', '/reminders/run')).status).toBe(403);

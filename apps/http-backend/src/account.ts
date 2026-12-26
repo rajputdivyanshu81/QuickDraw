@@ -17,9 +17,12 @@ import { forgetPerson, isVideoReady } from './video.js';
 
 /** One request works this long at most. The browser asks again until everything is gone. */
 const WORK_MS = 15_000;
+const MIN_WORK_MS = 5_000;
 const ROOMS_AT_ONCE = 4;
 const ROOMS_PER_LOOK = 40;
 const NOBODY = 'Deleted account';
+/** At the start of the made-up address while the login is not deleted yet. */
+const PENDING = 'pending-';
 
 const isDeleted = async (id: string) =>
     (await prismaClient.user.findUnique({ where: { id }, select: { password: true } }))?.password === DELETED_ACCOUNT;
@@ -66,8 +69,10 @@ async function deleteRecordings(userId: string, until: number): Promise<boolean>
     for (let i = 0; i < calls.length; i += ROOMS_AT_ONCE) {
         await Promise.all(calls.slice(i, i + ROOMS_AT_ONCE).map(({ roomId }) => checkRoomRecordings(roomId))).catch(orNotReady);
     }
+    // However long that took, every request deletes something. Otherwise the next one would start at the same place.
+    const end = Math.max(until, Date.now() + MIN_WORK_MS);
     for (const { roomId } of calls) {
-        if (Date.now() > until) return false;
+        if (Date.now() > end) return false;
         await deleteRoomRecordings(roomId).catch(orNotReady);
     }
     return true;
@@ -172,7 +177,7 @@ async function deleteRest(userId: string): Promise<void> {
         await tx.roomMember.deleteMany({ where: { userId, role: { not: 'CANDIDATE' } } });
         await tx.user.update({
             where: { id: userId },
-            data: { name: NOBODY, email: `${randomUUID()}@deleted.invalid`, photo: null, password: DELETED_ACCOUNT },
+            data: { name: NOBODY, email: `${PENDING}${randomUUID()}@deleted.invalid`, photo: null, password: DELETED_ACCOUNT },
             select: { id: true }
         });
     }, { timeout: 20_000, maxWait: 10_000 });
@@ -203,6 +208,7 @@ async function deleteAccount(userId: string): Promise<DeleteAccountResult> {
     await deleteRest(userId);
     await forgetPerson(userId, NOBODY);
     await deleteLogin(userId);
+    await prismaClient.user.updateMany({ where: { id: userId, password: DELETED_ACCOUNT }, data: { email: `${randomUUID()}@deleted.invalid` } });
     notToldYet.delete(userId);
     return { state: 'done', notTold: [...notTold] };
 }
@@ -216,6 +222,25 @@ function deleteOnce(userId: string) {
         running.set(userId, work);
     }
     return work;
+}
+
+/**
+ * For people who closed the page when only their login, or their name at the video service, was left. The daily
+ * job calls this. Gives back how many are still not finished.
+ */
+export async function finishDeletions(): Promise<number> {
+    const left = await prismaClient.user.findMany({
+        where: { password: DELETED_ACCOUNT, email: { startsWith: PENDING } }, take: 20, select: { id: true }
+    });
+    let failed = 0;
+    for (const { id } of left) {
+        const result = await deleteOnce(id).catch(e => {
+            console.error('Could not finish the deletion of an account:', e instanceof Error ? e.message : e);
+            return null;
+        });
+        if (result?.state !== 'done') failed++;
+    }
+    return failed;
 }
 
 /** Everything here is about the person who asks, and nobody else can be named. */

@@ -30,7 +30,7 @@ vi.mock('./rooms.js', pick('deleteRows'));
 vi.mock('./reminders.js', pick('stopReminders', 'syncReminders', 'syncRemindersLater'));
 vi.mock('./video.js', pick('forgetPerson', 'isVideoReady'));
 
-const { without } = await import('./account.ts');
+const { finishDeletions, without } = await import('./account.ts');
 let server: Server, base: string, who = 0, me: string;
 beforeAll(async () => {
     process.env.CLERK_SECRET_KEY = 'x';
@@ -113,7 +113,7 @@ describe('deleting', () => {
         expect(db.roomMember.deleteMany).toHaveBeenCalledWith({ where: { userId: me, role: { not: 'CANDIDATE' } } });
         const { data } = db.user.update.mock.calls[0]![0];
         expect(data).toMatchObject({ name: 'Deleted account', photo: null });
-        expect(data.email).toMatch(/^[\w-]{36}@deleted\.invalid$/);
+        expect(data.email).toMatch(/^pending-[\w-]{36}@deleted\.invalid$/);
     });
 
     it('takes name and address out of interviews where they were the candidate', async () => {
@@ -215,6 +215,29 @@ describe('deleting', () => {
         expect((await remove()).body.state).toBe('done');
     });
 
+    it('is finished by the daily job when only the login was left', async () => {
+        steps.deleteUser.mockRejectedValueOnce(new Error('down'));
+        expect((await remove()).status).toBe(502);
+        expect(db.user.updateMany).not.toHaveBeenCalled(); // still marked as not finished
+        db.user.findMany.mockResolvedValue([{ id: me }]);
+        steps.deleteUser.mockRejectedValueOnce(new Error('down'));
+        expect(await finishDeletions()).toBe(1);
+        expect(await finishDeletions()).toBe(0);
+        expect(steps.deleteUser).toHaveBeenLastCalledWith(me);
+        expect(db.user.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { password: 'deleted-account', email: { startsWith: 'pending-' } } }));
+        expect(db.user.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: me, password: 'deleted-account' }, data: { email: expect.stringMatching(/^[\w-]{36}@deleted\.invalid$/) } });
+    });
+
+    it('deletes recordings also when checking them took all the time', async () => {
+        const real = Date.now;
+        let late = 0;
+        vi.spyOn(Date, 'now').mockImplementation(() => real() + late);
+        steps.checkRoomRecordings.mockImplementation(async () => { late += 20_000; });
+        await remove();
+        expect(order).toContain('files 2');
+        vi.mocked(Date.now).mockRestore();
+    });
+
     it('runs once for a double click', async () => {
         steps.getUser.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 200, null)));
         const [a, b] = await Promise.all([remove(), remove()]);
@@ -293,7 +316,7 @@ it('leaves a text alone when nothing is known about the person', () => {
 });
 
 describe('the copy of the data', () => {
-    beforeEach(() => { for (const t of Object.values(db)) if ('findMany' in t) t.findMany.mockResolvedValue([]); });
+    beforeEach(() => { for (const t of Object.values(db)) if ('findMany' in t) t.findMany.mockResolvedValue([]); db.$queryRaw.mockResolvedValue([]); });
 
     it('asks only for what is theirs, and leaves out what others wrote', async () => {
         const { status, body } = await call('/account/data');
@@ -311,7 +334,10 @@ describe('the copy of the data', () => {
         const seen: string[] = [];
         for (let next: string | null = 'rooms:0'; next;) {
             seen.push(next);
-            next = (await call(`/account/data?from=${next}`)).body.next;
+            const { status, body } = await call(`/account/data?from=${next}`);
+            expect(status).toBe(200);
+            next = body.next;
+            if (!next) expect(next).toBeNull();
         }
         expect(seen).toEqual(['rooms:0', 'messages:0', 'drawings:0']);
         const [, filter] = db.$queryRaw.mock.calls.at(-1)!;

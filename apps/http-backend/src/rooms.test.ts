@@ -116,6 +116,14 @@ it('deletes the call and its recordings before the board', async () => {
     expect(order).toEqual(['call', 'file', 'file', 'rows']);
 });
 
+it('knows on the next try that the call still has to be ended', async () => {
+    db.roomCall.findMany.mockResolvedValue([{ id: 'c1', openRoomId: 7, recordingsStarted: 0, recordedAt: null }]);
+    video.endCall.mockRejectedValueOnce(new Error('down'));
+    expect((await call('me', '/rooms/7', 'DELETE')).status).toBe(500);
+    expect(db.roomCall.updateMany).toHaveBeenLastCalledWith({ where: { id: 'c1' }, data: { openRoomId: 7 } });
+    expect(order).toEqual([]);
+});
+
 it('waits for a recording that is not finished, and changes nothing', async () => {
     db.roomCall.findMany.mockResolvedValue([{ id: 'c1', openRoomId: 7, recordingsStarted: 1, recordedAt: ago(HOUR) }]);
     expect(await call('me', '/rooms/7', 'DELETE')).toMatchObject({ status: 409, body: { message: expect.stringContaining('not finished') } });

@@ -250,7 +250,7 @@ The `outcome` is `finished`, `compile_error`, `crashed`, `stopped` or `too_much_
 | `GET /health` | Says that the server is awake: `{"status":"ok"}`. No login, and it does not ask the database. The WebSocket server has the same route. |
 | `POST /reminders/run` | Hands the reminders of the next three days to the email service. Send `Authorization: Bearer` with the value of `REMINDER_SECRET`. Returns `checked`, `failed` and `more`. |
 
-The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
+The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. It also deletes the login of accounts where only that was left. Those that failed are counted in `failed` too. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
 
 ## Limits
 
