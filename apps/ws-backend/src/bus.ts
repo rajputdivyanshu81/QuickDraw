@@ -41,6 +41,8 @@ export interface BusEvents {
 /** Connects the drawing servers. With one server there is nothing to connect, and nothing here does anything. */
 export interface Bus {
   readonly on: boolean;
+  /** Connected to Redis now. */
+  readonly up: boolean;
   /**
    * Listens to a room. True when this server did not listen yet when it was called: what was
    * read from the database before may be old by now, so read it again.
@@ -53,7 +55,7 @@ export interface Bus {
   quit(): Promise<void>;
 }
 
-const NO_BUS: Bus = { on: false, open: async () => false, send: () => {}, closeUnused: () => [], quit: async () => {} };
+const NO_BUS: Bus = { on: false, up: false, open: async () => false, send: () => {}, closeUnused: () => [], quit: async () => {} };
 
 /** Someone may still be on the way into a room when its last person leaves. Longer than any join takes. */
 const UNUSED_MS = 3 * 60_000;
@@ -169,6 +171,7 @@ export function createBus(url: string | undefined, events: BusEvents): Bus {
 
   return {
     on: true,
+    get up() { return speaker.status === 'ready' && listener.status === 'ready'; },
     async open(roomId) {
       const known = rooms.get(roomId);
       if (known?.done) {

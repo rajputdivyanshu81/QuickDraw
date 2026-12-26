@@ -33,6 +33,9 @@ function connection(): Redis | null {
     return redis;
 }
 
+/** For the metrics. Only asked when there is a REDIS_URL. */
+export const redisUp = () => connection()?.status === 'ready';
+
 /** null when there is no Redis, or no answer. */
 async function ask<T>(work: (redis: Redis) => Promise<T>): Promise<T | null> {
     const r = connection();

@@ -33,7 +33,7 @@ async function checkLogin(req: CustomRequest, res: Response, next: NextFunction,
         });
 
         if (!decoded || !decoded.sub) {
-            console.error("Auth failed: Invalid token or sub missing. Decoded object:", decoded);
+            console.error("Auth failed: the login has no user id"); // not the login itself, which has their name and email
             res.status(403).json({
                 message: "Unauthorized"
             });
@@ -45,11 +45,8 @@ async function checkLogin(req: CustomRequest, res: Response, next: NextFunction,
 
         user = { id: decoded.sub, email, name };
     } catch (err: any) {
-        console.error("Auth error details:", {
-            message: err.message,
-            stack: err.stack,
-            reason: err.reason, // Clerk specific sometimes
-        });
+        // Why, and not the message: whoever checks a login may repeat it there
+        console.error("Auth error details:", err?.reason ?? err?.name);
         res.status(403).json({
             message: "Unauthorized"
         });

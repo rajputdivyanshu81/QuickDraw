@@ -23,6 +23,7 @@ Each app has an example file called `.env.example`. Copy it to `.env` and fill i
 | `NEXT_PUBLIC_HTTP_BACKEND` | In production | Address of the HTTP server. Without it: `http://localhost:3001` |
 | `NEXT_PUBLIC_WS_URL` | In production | Address of the WebSocket server. Without it: `ws://localhost:8080`. The older name `NEXT_PUBLIC_WS_BACKEND` still works |
 | `NEXT_PUBLIC_DOCS_URL` | No | Address of your own docs. Without it, links go to the public docs. |
+| `NEXT_PUBLIC_SENTRY_DSN` | No | Sends reports of errors on the site to [Sentry](https://sentry.io). Without it, nothing is sent. |
 
 These values are read when the site is built. Build again after you change one.
 
@@ -58,6 +59,20 @@ Without `BREVO_API_KEY` or `EMAIL_FROM`, the app does not offer emails, and ever
 | `DATABASE_URL` | Yes | The same database as the HTTP server |
 | `PORT` | No | Port of the server. Without it: 8080 |
 | `NODE_ENV` | No | `pnpm dev` sets it to `development`. Then expired logins work for 10 minutes instead of 2. Never use that value on a server. |
+
+### Monitoring
+
+For both servers, and all optional. Without a setting, that part is off: nothing is sent, and no port is opened.
+
+| Name | What it is for |
+| --- | --- |
+| `METRICS_PORT` | Prometheus reads `/metrics` on this port. Keep it inside your network, and never the same as `PORT`. |
+| `SENTRY_DSN` | Sends error reports to [Sentry](https://sentry.io). `SENTRY_ENVIRONMENT` and `SENTRY_RELEASE` say where they come from. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces to an OpenTelemetry collector, such as `http://localhost:4318`. |
+| `OTEL_TRACES_SAMPLER_ARG` | Which part of the requests is traced, from 0 to 1. Without it: 0.05 |
+| `LOG_FORMAT` | `json` writes one JSON object for each line. Without it: plain text |
+
+On a server, keys, tokens, email addresses, names, code and what people typed are kept out of all of these. With `NODE_ENV=development` and without `LOG_FORMAT=json`, the console shows everything.
 
 ## AI interviewer with voice
 

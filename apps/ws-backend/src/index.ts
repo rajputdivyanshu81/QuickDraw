@@ -10,8 +10,11 @@ import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
+import { nameWork, startMonitoring, stopMonitoring, watchMessage } from '@repo/monitoring';
 import { createBus, type BusMessage, type Person } from './bus';
 import { CodeRooms } from './code-rooms';
+
+startMonitoring({ service: 'quickdraw-ws', connections: () => wss.clients.size, rooms: () => inRoom.size, redisUp: () => bus.up });
 
 const port = Number(process.env.PORT) || 8080;
 // Plain HTTP is only for /health: the site and the daytime bot call it to wake the server. No database, no details.
@@ -164,7 +167,7 @@ export function shutdown(): Promise<void> {
   return stopping;
 }
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => void shutdown().finally(() => process.exit(0)));
+  process.once(signal, () => void shutdown().finally(stopMonitoring).finally(() => process.exit(0)));
 }
 
 const interviewState = {
@@ -501,15 +504,15 @@ async function checkUser(token: string): Promise<Login | null> {
     const decoded = await verifyToken(token, {
       secretKey: secretKey,
       clockSkewInMs: loginLeewayMs(),
+      authorizedParties: loginSites(),
     });
     return {
       userId: decoded.sub,
-      authorizedParties: loginSites(),
       email: (decoded as any).email || (decoded as any).email_address || `${decoded.sub}@clerk.com`,
       name: (decoded as any).name || (decoded as any).first_name || null
     };
   } catch (e: any) {
-    console.error("WS Auth Failed:", e.message || e);
+    console.error("WS Auth Failed:", e?.reason ?? e?.name); // not the message, which may repeat the login
     // console.log("Token start:", token.substring(0, 10) + "..."); // Optional debug
     return null;
   }
@@ -700,6 +703,7 @@ function connected(ws: WebSocket, login: Login, name: string) {
         }
         return;
       }
+      nameWork(result.data.type);
       await processMessage(result.data);
     } catch (e) {
       console.error("Error processing WS message:", e);
@@ -710,7 +714,7 @@ function connected(ws: WebSocket, login: Login, name: string) {
 
   // Messages are handled side by side, so a change can arrive while its new shape is still being saved
   const saving = new Set<Promise<unknown>>();
-  ws.on('message', handleMessage);
+  ws.on('message', data => void watchMessage(() => handleMessage(data)));
 
   async function processMessage(event: ClientMessage) {
     if (event.type === "join_room") {
@@ -756,7 +760,8 @@ function connected(ws: WebSocket, login: Login, name: string) {
     // Nothing below runs for a room this connection was not let into.
     const access = await accessFor(event.roomId);
     if (!access) {
-      console.warn(`Ignored ${event.type} from ${userId}: not in room ${event.roomId}`);
+      // In quotes, so that the log leaves it out: it can be a name that somebody chose
+      console.warn(`Ignored ${event.type} from ${userId}: not in room "${event.roomId}"`);
       return;
     }
     const { roomId } = access;

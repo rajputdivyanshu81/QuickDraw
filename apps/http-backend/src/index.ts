@@ -24,11 +24,16 @@ import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
 import { createRunCodeRouter } from './run-code.js';
 import { userIdOf } from './http.js';
-import { limitOf } from './shared.js';
+import { limitOf, redisUp } from './shared.js';
+import { startMonitoring } from '@repo/monitoring';
+import { answerBroken, watchRequests } from './monitoring.js';
+import { stopOnSignal } from './stop.js';
 
 dotenv.config();
+startMonitoring({ service: 'quickdraw-api', redisUp });
 
 export const app: express.Express = express();
+watchRequests(app);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cors());
@@ -523,10 +528,11 @@ app.post("/api/livekit/token", middleware, tokenRateLimiter, async (req: Request
 });
 
 app.use(createReviewRouter());
+app.use(answerBroken);
 
 const PORT = process.env.PORT || 3001;
 if (process.env.NODE_ENV !== "test") {
-    app.listen(PORT, () => {
+    stopOnSignal(app.listen(PORT, () => {
         console.log(`Server is running on port ${PORT}`);
-    });
+    }));
 }

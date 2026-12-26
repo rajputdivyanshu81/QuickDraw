@@ -25,6 +25,7 @@
     "@anthropic-ai/sdk": "1.25.0",
     "@clerk/backend": "^2.33.5",
     "@repo/db": "workspace:*",
+    "@repo/monitoring": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@stream-io/node-sdk": "^0.9.11",
     "@types/cors": "^2.8.17",

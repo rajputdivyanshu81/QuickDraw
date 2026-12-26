@@ -27,6 +27,7 @@
     "@livekit/components-styles": "^1.2.0",
     "@react-three/fiber": "^9.8.2",
     "@repo/common": "workspace:*",
+    "@repo/monitoring": "workspace:*",
     "@repo/ui": "workspace:*",
     "@stream-io/video-react-sdk": "^1.48.1",
     "@vercel/analytics": "^2.0.1",

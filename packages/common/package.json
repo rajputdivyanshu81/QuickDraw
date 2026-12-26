@@ -10,6 +10,7 @@
     "./ai": "./src/ai.ts",
     "./board": "./src/board.ts",
     "./call": "./src/call.ts",
+    "./clean": "./src/clean.ts",
     "./dsa": "./src/dsa.ts",
     "./invitation": "./src/invitation.ts",
     "./run": "./src/run.ts",
