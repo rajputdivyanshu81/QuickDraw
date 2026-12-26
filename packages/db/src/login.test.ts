@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { loginLeewayMs } from './login';
+import { loginLeewayMs, loginSites } from './login';
 
 it.each([
     ['development', 10],
@@ -19,4 +19,10 @@ it('is short when nobody set NODE_ENV', () => {
     } finally {
         process.env.NODE_ENV = before;
     }
+});
+
+it('takes logins from every site until some are named', () => {
+    expect(loginSites(undefined)).toBeUndefined();
+    expect(loginSites(' , ')).toBeUndefined();
+    expect(loginSites(' https://a.example/, https://b.example ')).toEqual(['https://a.example', 'https://b.example']);
 });

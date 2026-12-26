@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { prismaClient } from '@repo/db/client';
-import { loginLeewayMs } from '@repo/db/login';
+import { loginLeewayMs, loginSites } from '@repo/db/login';
 import { AccountDeletedError, syncUser } from '@repo/db/user-sync';
 
 interface CustomRequest extends Request {
@@ -29,6 +29,7 @@ async function checkLogin(req: CustomRequest, res: Response, next: NextFunction,
         const decoded = await verifyToken(jwt, {
             secretKey: process.env.CLERK_SECRET_KEY,
             clockSkewInMs: loginLeewayMs(),
+            authorizedParties: loginSites(),
         });
 
         if (!decoded || !decoded.sub) {

@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { prismaClient } from '@repo/db/client';
 import { accessTo, getRoomAccess, parseRoomKey, type RoomAccess } from '@repo/db/access';
-import { loginLeewayMs } from '@repo/db/login';
+import { loginLeewayMs, loginSites } from '@repo/db/login';
 import { newShareKey } from '@repo/db/share-key';
 import { AccountDeletedError, DELETED_ACCOUNT, holdAccount, syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
@@ -504,6 +504,7 @@ async function checkUser(token: string): Promise<Login | null> {
     });
     return {
       userId: decoded.sub,
+      authorizedParties: loginSites(),
       email: (decoded as any).email || (decoded as any).email_address || `${decoded.sub}@clerk.com`,
       name: (decoded as any).name || (decoded as any).first_name || null
     };
