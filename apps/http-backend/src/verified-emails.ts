@@ -41,7 +41,9 @@ export async function verifiedEmails(userId: string): Promise<string[] | null> {
         .sort((a, b) => Number(b.id === user.primaryEmailAddressId) - Number(a.id === user.primaryEmailAddressId))
         .filter(({ verification }) => verification?.status === 'verified')
         .map(({ emailAddress }) => emailAddress.toLowerCase());
-    if (known.size >= MAX_USERS) known.clear();
+    // As in user-sync.ts: only the oldest
+    known.delete(userId);
+    if (known.size >= MAX_USERS) known.delete(known.keys().next().value!);
     known.set(userId, { at: Date.now(), emails });
     return emails;
 }

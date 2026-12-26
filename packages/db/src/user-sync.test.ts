@@ -111,3 +111,17 @@ it('tries again when the other server made the user at the same moment, but not 
     await expect(syncUser(d, { id: 't', email: 'g@x', name: 'H' })).rejects.toBe(taken);
     expect(d.user.upsert).toHaveBeenCalledTimes(3);
 });
+
+it('forgets only the oldest when there are too many', async () => {
+    const upsert = vi.fn(async ({ create }: { create: { name: string } }) => ({ name: create.name }));
+    const lookUpName = vi.fn(async () => ({ fullName: 'Someone', username: null }));
+    const login = (id: string) => syncUser({ user: { upsert } } as never, { id, email: `${id}@example.com`, name: null }, lookUpName);
+    for (let i = 0; i < 10_000; i++) await login(`many_${i}`);
+    await login('one more');
+    lookUpName.mockClear();
+    await login('many_9999');
+    await login('many_1');
+    expect(lookUpName).not.toHaveBeenCalled();
+    await login('many_0');
+    expect(lookUpName).toHaveBeenCalledOnce();
+});
