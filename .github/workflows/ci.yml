@@ -96,3 +96,7 @@ jobs:
       # With a real Redis the tests of what happens when it goes away are skipped, so once more with a pretended one
       - name: Test without Redis
         run: pnpm --filter ws-backend exec vitest run src/two-servers.test.ts
+
+      # The load tests themselves never run here. This compares the code that their people type with the real Yjs.
+      - name: Check the load tests
+        run: node --test apps/load-tests/checks.test.mjs
