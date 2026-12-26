@@ -3,7 +3,8 @@ import type { Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_RUN_CODE_CHARS, MAX_RUN_INPUT_CHARS, MAX_RUN_OUTPUT_CHARS, type RunCode } from '@repo/common/run';
 
-vi.mock('@repo/db/client', () => ({ prismaClient: { user: { upsert: vi.fn(), findUnique: vi.fn() } } }));
+const db = vi.hoisted(() => ({ findInterview: vi.fn() }));
+vi.mock('@repo/db/client', () => ({ prismaClient: { user: { upsert: vi.fn(), findUnique: vi.fn() }, interview: { findFirst: db.findInterview } } }));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t, email: `${t}@mail.test`, name: `Name ${t}` }; },
     createClerkClient: () => ({ users: { getUser: async () => ({ emailAddresses: [] }) } })
@@ -42,6 +43,8 @@ beforeEach(() => {
     logged = '';
     // Most tests are about one service. Without the setting there are two.
     process.env.CODE_RUNNER_URL = URL_OF_SERVICE;
+    delete process.env.CODE_RUNNER_SECRET;
+    db.findInterview.mockReset().mockResolvedValue(null);
     service.mockReset().mockImplementation(async () => reply(answer()));
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => String(url).startsWith(base) ? realFetch(url, init) : service(url, init));
     vi.spyOn(console, 'error').mockImplementation((...args) => { logged += args.map(String).join(' '); });
@@ -344,5 +347,107 @@ describe('the queue', () => {
     it('does not start for someone who left before', async () => {
         await expect(run(AbortSignal.abort())).rejects.toMatchObject({ status: 499 });
         expect(service).not.toHaveBeenCalled();
+    });
+});
+
+describe('our own service', () => {
+    beforeEach(() => {
+        process.env.CODE_RUNNER_URL = 'https://runner.test/run';
+        process.env.CODE_RUNNER_SECRET = ' shared-secret ';
+    });
+    const runAs = (userId: string, signal = new AbortController().signal) => runCode(RUN, signal, userId);
+    /** Programs that end when told to, by the number in which they reached the service. */
+    function holdRuns() {
+        const finish: (() => void)[] = [];
+        service.mockImplementation(() => new Promise(resolve => finish.push(() => resolve(reply(answer())))));
+        return finish;
+    }
+    const inInterview = (...ids: string[]) => db.findInterview.mockImplementation(async ({ where }) => ids.includes(where.room.OR[0].adminId) ? { id: 1 } : null);
+    async function finishAll(finish: (() => void)[], runs: Promise<unknown>[]) {
+        for (let i = 0; i < runs.length; i++) {
+            await vi.waitFor(() => expect(finish.length).toBeGreaterThan(i));
+            finish[i]!();
+        }
+        await Promise.all(runs);
+    }
+
+    it('gets the secret, and the same request as Wandbox', async () => {
+        service.mockResolvedValue(reply(answer({ program_output: '3\n' })));
+        expect(await post()).toEqual({ status: 200, body: { outcome: 'finished', output: '3\n', errors: '' } });
+        const [url, init] = service.mock.calls[0]!;
+        expect(url).toBe('https://runner.test/run');
+        expect(init.headers).toMatchObject({ Authorization: 'Bearer shared-secret' });
+        expect(JSON.parse(init.body as string)).toMatchObject({ compiler: 'gcc-13.2.0', code: RUN.code, stdin: RUN.input });
+        expect(JSON.stringify([url, init])).not.toContain(user);
+    });
+
+    it('never passes the code on to the public ones', async () => {
+        service.mockResolvedValue(reply({ message: 'Wrong secret' }, 401));
+        expect((await post()).status).toBe(502);
+        expect(service).toHaveBeenCalledTimes(1);
+        expect(logged).toContain('runner.test 401');
+        expect(logged).not.toContain('shared-secret');
+
+        delete process.env.CODE_RUNNER_URL;
+        expect(await post()).toEqual({ status: 502, body: { message: NOT_ANSWERING.message } });
+        expect(service).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not tell the secret to anyone else', async () => {
+        delete process.env.CODE_RUNNER_SECRET;
+        await post();
+        expect(service.mock.calls[0]![1].headers).not.toHaveProperty('Authorization');
+    });
+
+    it('runs 20 at once, and does not look for interviews before that', async () => {
+        const finish = holdRuns();
+        const runs = Array.from({ length: 21 }, (_, i) => runAs(`p${i}`));
+        await vi.waitFor(() => expect(db.findInterview).toHaveBeenCalledTimes(1));
+        expect(finish).toHaveLength(20);
+        await finishAll(finish, runs);
+    });
+
+    it('does not let an interview wait behind practice', async () => {
+        inInterview('candidate', 'interviewer');
+        const finish = holdRuns();
+        const practice = Array.from({ length: 60 }, (_, i) => runAs(`p${i}`));
+        await vi.waitFor(() => expect(db.findInterview).toHaveBeenCalledTimes(40));
+        await expect(runAs('one-too-many')).rejects.toMatchObject(BUSY);
+        expect(finish).toHaveLength(20);
+
+        const interview = [runAs('candidate'), runAs('interviewer')];
+        await vi.waitFor(() => expect(finish).toHaveLength(22));
+        // Practice does not get the places that were kept for interviews
+        finish[0]!();
+        finish[1]!();
+        await Promise.all(practice.slice(0, 2));
+        expect(finish).toHaveLength(22);
+        finish[2]!();
+        await vi.waitFor(() => expect(finish).toHaveLength(23));
+        finish.splice(0, 3);
+        await finishAll(finish, [...practice.slice(3), ...interview]);
+    });
+
+    it('lets an interview go first when even its places are taken', async () => {
+        inInterview(...Array.from({ length: 12 }, (_, i) => `i${i}`));
+        const finish = holdRuns();
+        const order: string[] = [];
+        const first = Array.from({ length: 20 }, (_, i) => runAs(`p${i}`));
+        const late = [runAs('late').then(() => order.push('late'))];
+        await vi.waitFor(() => expect(db.findInterview).toHaveBeenCalledTimes(1));
+        const interviews = Array.from({ length: 12 }, (_, i) => runAs(`i${i}`).then(() => order.push(`i${i}`)));
+        await vi.waitFor(() => expect(finish).toHaveLength(30));
+        await vi.waitFor(() => expect(db.findInterview).toHaveBeenCalledTimes(13));
+        await finishAll(finish, [...first, ...interviews, ...late]);
+        expect(order.at(-1)).toBe('late');
+        expect(order.indexOf('i10')).toBeLessThan(order.indexOf('i11'));
+    });
+
+    it('still runs programs when the database does not answer', async () => {
+        db.findInterview.mockRejectedValue(new Error('no database'));
+        const finish = holdRuns();
+        const runs = Array.from({ length: 21 }, (_, i) => runAs(`p${i}`));
+        await finishAll(finish, runs);
+        expect(logged).toContain('Could not look for an interview');
     });
 });

@@ -1,0 +1,6 @@
+# Everything stays out, and only what the image needs comes in
+*
+!src/*.ts
+!java/*.java
+!package.json
+**/*.test.ts

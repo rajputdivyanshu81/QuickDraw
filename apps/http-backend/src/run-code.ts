@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { MAX_RUN_OUTPUT_CHARS, RunCodeSchema, type RunCode, type RunResult, type ServerRunLanguage } from '@repo/common/run';
+import { prismaClient } from '@repo/db/client';
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { limitOf } from './shared.js';
@@ -14,10 +15,13 @@ const EXPLORER_TIMEOUT_MS = 28_000;
 const WANDBOX_TIMEOUT_MS = 45_000;
 /** Wandbox cuts what a program prints at 128 KB, but sends it twice and can need 6 bytes for one character. */
 const MAX_ANSWER_BYTES = 2_000_000;
-// All users share this server's address at the services, so it must not send many at once.
-const MAX_RUNNING = 4;
+/** How many programs run at once, how many wait, and how many more may run for people who are in an interview. */
+interface Places { running: number; waiting: number; forInterviews: number }
+/** All users share this server's address at the services, so it must not send many at once. */
+const SHARED: Places = { running: 4, waiting: 12, forInterviews: 0 };
+/** Our own service starts a machine for each program, up to 5 in a second. */
+const OWN: Places = { running: 20, waiting: 40, forInterviews: 10 };
 const MAX_RUNNING_EACH = 2;
-const MAX_WAITING = 12;
 const MAX_WAIT_MS = 20_000;
 
 const SEGFAULT = 'The program touched memory it may not use.';
@@ -56,37 +60,45 @@ const callerLeft = () => new HttpError(499, 'The request was cancelled.');
 const notAnswering = () => new HttpError(502, 'The service that runs Java and C++ is not answering. Try again in a minute.');
 
 let running = 0;
-const waiting: (() => void)[] = [];
+const waiting: { enter: () => void; isUrgent: boolean }[] = [];
 
 /** Waits for one of the places at the service. Whoever gets one must give it back. */
-async function takePlace(caller: AbortSignal): Promise<void> {
+async function takePlace(caller: AbortSignal, places: Places, isInInterview: () => Promise<boolean>): Promise<void> {
     if (caller.aborted) throw callerLeft();
-    if (running < MAX_RUNNING) {
+    // Asked only when it makes a difference
+    const isUrgent = running >= places.running && places.forInterviews > 0 && await isInInterview();
+    if (caller.aborted) throw callerLeft();
+    if (running < places.running + (isUrgent ? places.forInterviews : 0)) {
         running++;
         return;
     }
-    if (waiting.length >= MAX_WAITING) throw busy();
+    if (!isUrgent && waiting.length >= places.waiting) throw busy();
     await new Promise<void>((resolve, reject) => {
         const settle = (finish: () => void) => {
             clearTimeout(timer);
             caller.removeEventListener('abort', onLeave);
             finish();
         };
-        const enter = () => settle(resolve);
+        const waiter = { enter: () => settle(resolve), isUrgent };
         const giveUp = (error: HttpError) => {
-            waiting.splice(waiting.indexOf(enter), 1);
+            waiting.splice(waiting.indexOf(waiter), 1);
             settle(() => reject(error));
         };
         const onLeave = () => giveUp(callerLeft());
         const timer = setTimeout(() => giveUp(busy()), MAX_WAIT_MS);
         caller.addEventListener('abort', onLeave);
-        waiting.push(enter);
+        // Before all who practise, and behind the others in interviews
+        const firstPractice = waiting.findIndex((other) => !other.isUrgent);
+        if (isUrgent && firstPractice >= 0) waiting.splice(firstPractice, 0, waiter);
+        else waiting.push(waiter);
     });
 }
 
-function givePlaceBack() {
-    const next = waiting.shift();
-    if (next) next();
+function givePlaceBack(places: Places) {
+    // The places for interviews are not passed on to people who practise
+    const isKept = running > places.running && !waiting[0]?.isUrgent;
+    const next = isKept ? undefined : waiting.shift();
+    if (next) next.enter();
     else running--;
 }
 
@@ -105,7 +117,7 @@ async function readText(response: globalThis.Response): Promise<string> {
 }
 
 /** Sends the request and reads the answer with `read`, which throws when it is not a usable one. */
-async function ask<T>(url: string, body: object, timeout: number, caller: AbortSignal, read: (answer: unknown) => T): Promise<T> {
+async function ask<T>(url: string, body: object, timeout: number, caller: AbortSignal, read: (answer: unknown) => T, secret?: string): Promise<T> {
     const request = new AbortController();
     const stop = () => request.abort();
     const timer = setTimeout(stop, timeout);
@@ -114,7 +126,7 @@ async function ask<T>(url: string, body: object, timeout: number, caller: AbortS
     try {
         const response = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'code-runner' },
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'code-runner', ...(secret && { Authorization: `Bearer ${secret}` }) },
             body: JSON.stringify(body),
             redirect: 'error',
             signal: request.signal
@@ -138,8 +150,9 @@ async function ask<T>(url: string, body: object, timeout: number, caller: AbortS
 const cut = (outcome: RunResult['outcome'], output: string, errors: string): RunResult =>
     ({ outcome, output: output.slice(0, MAX_RUN_OUTPUT_CHARS), errors: errors.slice(0, MAX_RUN_OUTPUT_CHARS) });
 
-const askWandbox = (url: string, { language, code, input }: RunCode, caller: AbortSignal): Promise<RunResult> =>
-    ask(url, { ...WANDBOX_COMPILERS[language], code, stdin: input }, WANDBOX_TIMEOUT_MS, caller, (answer) => readWandbox(AnswerSchema.parse(answer)));
+/** `secret` is for our own service, which speaks the same language (apps/code-runner). */
+const askWandbox = (url: string, { language, code, input }: RunCode, caller: AbortSignal, secret?: string): Promise<RunResult> =>
+    ask(url, { ...WANDBOX_COMPILERS[language], code, stdin: input }, WANDBOX_TIMEOUT_MS, caller, (answer) => readWandbox(AnswerSchema.parse(answer)), secret);
 
 function readWandbox({ status, compiler_error, program_output, program_error }: Answer): RunResult {
     const result = (outcome: RunResult['outcome'], errors = program_error) => cut(outcome, program_output, errors);
@@ -197,22 +210,47 @@ function readExplorer(language: ServerRunLanguage, answer: z.infer<typeof Explor
     return cut('crashed', output, errors || `The program ended with code ${answer.code}.`);
 }
 
-/** Runs a Java or C++ program at an outside service. Throws only HttpError. */
-export async function runCode(run: RunCode, caller: AbortSignal): Promise<RunResult> {
+/** Is this person in a company interview that is going on now? Asked here, because the browser could say anything. */
+async function isInInterview(userId: string): Promise<boolean> {
+    try {
+        return await prismaClient.interview.findFirst({
+            where: {
+                startedAt: { gt: new Date(Date.now() - 24 * 60 * 60_000) },
+                endedAt: null,
+                cancelledAt: null,
+                room: { visibility: 'PRIVATE', OR: [{ adminId: userId }, { members: { some: { userId } } }] }
+            },
+            select: { id: true }
+        }) !== null;
+    } catch (e) {
+        console.error('Could not look for an interview:', e instanceof Error ? e.name : typeof e);
+        return false;
+    }
+}
+
+/** Runs a Java or C++ program at an outside service, or at our own. Throws only HttpError. */
+export async function runCode(run: RunCode, caller: AbortSignal, userId = ''): Promise<RunResult> {
     // Read here, because the settings are loaded after this file
     const url = process.env.CODE_RUNNER_URL?.trim();
+    const secret = process.env.CODE_RUNNER_SECRET?.trim();
     if (url === 'off') {
         throw new HttpError(501, 'Java and C++ cannot be run on this server. Python and TypeScript still work.');
     }
-    await takePlace(caller);
+    if (secret && !url) {
+        // Somebody wanted our own service. The code must not go to the public ones instead.
+        console.error('CODE_RUNNER_SECRET is set, but not CODE_RUNNER_URL');
+        throw notAnswering();
+    }
+    const places = secret ? OWN : SHARED;
+    await takePlace(caller, places, () => isInInterview(userId));
     try {
-        if (url) return await askWandbox(url, run, caller);
+        if (url) return await askWandbox(url, run, caller, secret);
         return await askExplorer(run, caller).catch((e) => {
             if (caller.aborted) throw e;
             return askWandbox(WANDBOX_URL, run, caller);
         });
     } finally {
-        givePlaceBack();
+        givePlaceBack(places);
     }
 }
 
@@ -246,7 +284,7 @@ export function createRunCodeRouter(): Router {
         if (mine >= MAX_RUNNING_EACH) throw new HttpError(429, 'Your other programs are still running. Stop one or wait until it ends.');
         active.set(userId, mine + 1);
         try {
-            return await runCode(run, callerSignal(res));
+            return await runCode(run, callerSignal(res), userId);
         } finally {
             const left = active.get(userId)! - 1;
             if (left) active.set(userId, left);

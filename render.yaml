@@ -35,6 +35,9 @@ services:
       # Optional. Empty uses Compiler Explorer and Wandbox for Java and C++, and off turns them off
       - key: CODE_RUNNER_URL
         sync: false
+      # Only for our own service (apps/code-runner)
+      - key: CODE_RUNNER_SECRET
+        sync: false
       # Optional. Without the first two, nothing about email is offered
       - key: BREVO_API_KEY
         sync: false
