@@ -70,7 +70,7 @@ wss.on('close', () => { clearInterval(heartbeat); clearInterval(recheckTimer); s
 /** `finished`: a candidate after the interview. Their access to the scorecard and recordings stays. */
 type Entry = RoomAccess | { status: 'finished' };
 
-const codeRooms = new CodeRooms(prismaClient, (roomId, message) => bus.send(roomId, message));
+const codeRooms = new CodeRooms(prismaClient, tellOthers);
 
 /** When the work locks (ms), for interviews a candidate has open. After that they may only look. */
 const workLocks = new Map<number, number>();
@@ -88,7 +88,7 @@ function setWorkLock(roomId: number, at: number | null) {
 /** After the interview changed. The candidate may be on another server. */
 function changeWorkLock(roomId: number, at: Date | null) {
   setWorkLock(roomId, at?.getTime() ?? null);
-  bus.send(roomId, { kind: 'lock', at: at?.getTime() ?? null });
+  tellOthers(roomId, { kind: 'lock', at: at?.getTime() ?? null });
 }
 
 /** Connections whose login is still being checked. The WebSocket server does not know them yet. */
@@ -142,7 +142,7 @@ export async function recheckBusyRooms() {
 }
 /** For when the sharing changed: also asks the other servers to look. */
 async function recheckEverywhere(roomId: number) {
-  bus.send(roomId, { kind: 'recheck' });
+  tellOthers(roomId, { kind: 'recheck' });
   await recheckRooms([roomId]);
 }
 const recheckTimer = setInterval(() => void recheckBusyRooms(), RECHECK_MS);
@@ -157,6 +157,8 @@ export function shutdown(): Promise<void> {
     for (const socket of waiting) socket.destroy();
     for (const client of wss.clients) client.close(1001);
     await Promise.race([codeRooms.flush(), new Promise(done => setTimeout(done, 10000).unref())]);
+    // Otherwise the others would count our people for another minute
+    for (const roomId of inRoom.keys()) bus.send(roomId, { kind: 'people', people: [] });
     await bus.quit();
   })();
   return stopping;
@@ -185,7 +187,7 @@ function sendHere(roomId: number, payload: Record<string, unknown>, except?: Web
 /** Sends to everyone in the room, on every server. */
 function broadcast(roomId: number, payload: Record<string, unknown>, except?: WebSocket, exceptUserId?: string) {
   sendHere(roomId, payload, except, exceptUserId);
-  bus.send(roomId, { kind: 'event', payload, exceptUserId });
+  tellOthers(roomId, { kind: 'event', payload, exceptUserId });
 }
 
 /** For what is old a moment later. Not sent to other servers when nobody is in the room there. */
@@ -205,7 +207,7 @@ const LONG_DRAWING = 256 * 1024;
 function broadcastDrawing(roomId: number, type: 'chat' | 'update_shape', chatId: number, message: string, payload: Record<string, unknown>) {
   if (message.length <= LONG_DRAWING) return broadcast(roomId, { type, ...payload });
   sendHere(roomId, { type, ...payload });
-  bus.send(roomId, { kind: 'stored', type, chatId });
+  tellOthers(roomId, { kind: 'stored', type, chatId });
 }
 
 /** The people in the room on this server. Someone with two windows counts once. */
@@ -246,7 +248,7 @@ function changePeople(roomId: number, change: () => void): boolean {
   const before = look();
   change();
   const after = look();
-  if (after.here !== before.here) bus.send(roomId, { kind: 'people', people: peopleHere(roomId) });
+  if (after.here !== before.here) tellOthers(roomId, { kind: 'people', people: peopleHere(roomId) });
   const callChanged = after.call !== before.call;
   if (callChanged) sendHere(roomId, { type: "call_people", people: peopleInCall(roomId) });
   if (after.all !== before.all) tellHowMany(roomId, windowsIn(roomId));
@@ -291,23 +293,29 @@ function fromOtherServer(roomId: number | null, from: string, message: BusMessag
     void closeAccount(message.userId).catch(e => console.warn("Could not close a deleted account:", e?.code ?? e));
     return;
   }
+  if (message.kind === 'missed') return answerWhoMissed(message.since, message.rooms);
+  if (message.kind === 'happened') {
+    for (const id of message.rooms) if (missedIn.has(id)) reconnectSoon(id);
+    return;
+  }
   if (roomId === null) return;
   switch (message.kind) {
-    case 'event':
+    case 'event': {
       busyRooms.add(roomId); // our people get to see it, so whether they still may counts here too
-      sendHere(roomId, message.payload, undefined, message.exceptUserId);
+      const tell = () => sendHere(roomId, message.payload, undefined, message.exceptUserId);
+      if (reading.has(roomId)) afterReading(roomId, tell);
+      else tell();
       return;
+    }
     case 'stored':
       busyRooms.add(roomId);
-      if (inRoom.has(roomId)) void sendStored(roomId, message.type, message.chatId);
+      if (inRoom.has(roomId)) afterReading(roomId, () => sendStored(roomId, message.type, message.chatId));
       return;
     case 'hello':
       if (inRoom.has(roomId)) bus.send(roomId, { kind: 'people', people: peopleHere(roomId) });
-      if (message.missed) reconnectSoon(roomId);
       return;
     case 'people':
       setElsewhere(roomId, from, message.people);
-      if (message.people.length && missedIn.has(roomId)) reconnectSoon(roomId);
       return;
     case 'lock':
       setWorkLock(roomId, message.at);
@@ -319,8 +327,18 @@ function fromOtherServer(roomId: number | null, from: string, message: BusMessag
       });
       return;
     default:
+      busyRooms.add(roomId);
       codeRooms.fromOtherServer(roomId, message);
   }
+}
+
+/** Rooms where a long drawing is being read. What comes after it waits, or a picture could appear after it was erased. */
+const reading = new Map<number, Promise<void>>();
+function afterReading(roomId: number, work: () => void | Promise<void>) {
+  const done = (reading.get(roomId) ?? Promise.resolve()).then(work).finally(() => {
+    if (reading.get(roomId) === done) reading.delete(roomId);
+  });
+  reading.set(roomId, done);
 }
 
 async function sendStored(roomId: number, type: 'chat' | 'update_shape', chatId: number) {
@@ -334,26 +352,59 @@ async function sendStored(roomId: number, type: 'chat' | 'update_shape', chatId:
   }
 }
 
-/** Rooms where we may have missed something of another server, until we know if there is one. */
+/** When this server last told the others something about a room, also if everyone has left it since. */
+const toldAt = new Map<number, number>();
+const TOLD_MS = 60 * 60_000;
+/** The clocks of two servers are never quite the same, and a message takes a moment. */
+const SLACK_MS = 10_000;
+
+function tellOthers(roomId: number, message: BusMessage) {
+  if (!bus.on) return;
+  toldAt.set(roomId, Date.now());
+  bus.send(roomId, message);
+}
+
+/** Rooms where people are here, or where we told the others something after `since`. */
+const happenedSince = (since: number, roomId: number) => inRoom.has(roomId) || (toldAt.get(roomId) ?? 0) >= since - SLACK_MS;
+
+/** Rooms where we may have missed something of another server, until one says that it did something there. */
 const missedIn = new Set<number>();
 const MISSED_MS = 30_000;
+let forgetMissed: NodeJS.Timeout | undefined;
 /** Not everyone at the same moment. */
 const SPREAD_MS = 3_000;
 
 /** Redis was away. Drawings were saved all the time, so in rooms that are open on two servers a reload of the board mends it. */
-function catchUpWithOthers() {
-  for (const roomId of [...inRoom.keys()]) {
-    missedIn.add(roomId);
-    bus.send(roomId, { kind: 'hello', missed: true });
+function catchUpWithOthers(since: number) {
+  const rooms = [...new Set([...inRoom.keys(), ...toldAt.keys()])].filter(roomId => happenedSince(since, roomId));
+  if (!rooms.length) return;
+  for (const roomId of inRoom.keys()) missedIn.add(roomId);
+  bus.send(null, { kind: 'missed', since, rooms });
+  // An empty list too: they may still count someone who has left
+  for (const roomId of rooms) bus.send(roomId, { kind: 'people', people: peopleHere(roomId) });
+  // The others may not remember that far back
+  const tooLong = Date.now() - since > TOLD_MS;
+  for (const roomId of [...missedIn]) if (tooLong || elsewhere.has(roomId)) reconnectSoon(roomId);
+  clearTimeout(forgetMissed);
+  forgetMissed = setTimeout(() => missedIn.clear(), MISSED_MS).unref();
+}
+
+/** Another server was cut off. Each of us may have missed what the other did. */
+function answerWhoMissed(since: number, rooms: number[]) {
+  const shared = rooms.filter(roomId => happenedSince(since, roomId));
+  if (!shared.length) return;
+  bus.send(null, { kind: 'happened', rooms: shared });
+  for (const roomId of shared) {
     bus.send(roomId, { kind: 'people', people: peopleHere(roomId) });
-    if (elsewhere.has(roomId)) reconnectSoon(roomId);
+    if (inRoom.has(roomId)) reconnectSoon(roomId);
   }
-  setTimeout(() => missedIn.clear(), MISSED_MS).unref();
 }
 
 /** Browsers connect again by themselves after this, and then read the whole board and the code again. */
 function reconnectSoon(roomId: number) {
   missedIn.delete(roomId);
+  // The code is in our memory. If not all windows are closed at the same moment, it would stay as old as it is.
+  void codeRooms.refresh(roomId).catch(e => console.warn("Could not read the code of a room again:", e?.code ?? e));
   for (const { ws } of windowsIn(roomId)) setTimeout(() => ws.close(1012), Math.random() * SPREAD_MS).unref();
 }
 
@@ -366,7 +417,11 @@ export function announcePeople(now = Date.now()) {
     for (const [server, { at }] of [...servers]) if (now - at > GONE_MS) setElsewhere(roomId, server);
     if (inRoom.has(roomId)) bus.send(roomId, { kind: 'people', people: peopleHere(roomId) });
   }
-  for (const roomId of bus.closeUnused(id => inRoom.has(id))) elsewhere.delete(roomId);
+  for (const roomId of bus.closeUnused(id => inRoom.has(id))) {
+    elsewhere.delete(roomId);
+    workLocks.delete(roomId);
+  }
+  for (const [roomId, at] of toldAt) if (now - at > TOLD_MS) toldAt.delete(roomId);
 }
 if (bus.on) setInterval(() => announcePeople(), ANNOUNCE_MS).unref();
 

@@ -10,8 +10,8 @@ export type BusMessage =
   | { kind: 'event', payload: Record<string, unknown>, exceptUserId?: string }
   /** A drawing that is too long for Redis. The others read it from the database. */
   | { kind: 'stored', type: 'chat' | 'update_shape', chatId: number }
-  /** The first person of this server came in. `missed`: this server heard nothing for a while. */
-  | { kind: 'hello', missed?: boolean }
+  /** The first person of this server came in. */
+  | { kind: 'hello' }
   | { kind: 'people', people: Person[] }
   /** When the work of the candidate locks (ms). */
   | { kind: 'lock', at: number | null }
@@ -21,14 +21,21 @@ export type BusMessage =
   | { kind: 'code_cursor', clientId: number, clock: number, update: string | null }
   /** Someone opened the code here, and wants what was not saved yet. */
   | { kind: 'code_ask', stateVector: string }
-  /** To all servers, not about a room. */
-  | { kind: 'account', userId: string };
+  /** To all servers: an account was deleted. */
+  | { kind: 'account', userId: string }
+  /**
+   * To all servers: since `since` (ms) this server may not have heard the others, nor they this one.
+   * `rooms`: those it has open, and those where it said something in that time.
+   */
+  | { kind: 'missed', since: number, rooms: number[] }
+  /** The answer: rooms where something happened here meanwhile, or where people still are. */
+  | { kind: 'happened', rooms: number[] };
 
 export interface BusEvents {
   /** `roomId` is null for a message to all servers. */
   message(roomId: number | null, from: string, message: BusMessage): void;
-  /** The connection was lost and is back. Messages of that time are gone. */
-  missed(): void;
+  /** The connection was lost and is back. Messages since `since` (ms) may be gone, in both directions. */
+  missed(since: number): void;
 }
 
 /** Connects the drawing servers. With one server there is nothing to connect, and nothing here does anything. */
@@ -52,6 +59,8 @@ const NO_BUS: Bus = { on: false, open: async () => false, send: () => {}, closeU
 const UNUSED_MS = 3 * 60_000;
 /** Without Redis the boards go on, so nobody waits long for it. */
 const ANSWER_MS = 3_000;
+/** A connection can hang without closing. Then only an answer that does not come shows it. */
+const PING_MS = 10_000;
 const ALL = 'quickdraw:all';
 const PREFIX = 'quickdraw:room:';
 
@@ -76,15 +85,33 @@ export function createBus(url: string | undefined, events: BusEvents): Bus {
   const rooms = new Map<number, Listening>();
   let stopped = false;
   let missed = false;
+  /** When both connections last answered. */
+  let fineAt = Date.now();
 
   function listen(roomId: number): Listening {
     const entry: Listening = { ready: Promise.resolve(), done: false, usedAt: Date.now() };
     rooms.set(roomId, entry);
+    if (listener.status !== 'ready') {
+      // ioredis would send it too early, and then cannot finish connecting. `catchUp` listens to it.
+      missed = true;
+      return entry;
+    }
     entry.ready = listener.subscribe(PREFIX + roomId).then(
       () => { entry.done = true; },
       () => { missed = true; } // `catchUp` listens to it again
     );
     return entry;
+  }
+
+  /** Ends a connection that does not answer. It connects again by itself, and 'close' says that something was missed. */
+  async function answers(connection: Redis): Promise<boolean> {
+    try {
+      await connection.ping();
+      return true;
+    } catch {
+      if (!stopped && connection.status === 'ready') connection.disconnect(true);
+      return false;
+    }
   }
 
   /** Both connections work again: listens to everything, and only then says that something was missed. */
@@ -93,11 +120,15 @@ export function createBus(url: string | undefined, events: BusEvents): Bus {
     if (stopped || catchingUp || speaker.status !== 'ready' || listener.status !== 'ready') return;
     catchingUp = true;
     try {
-      await listener.subscribe(ALL, ...[...rooms.keys()].map(roomId => PREFIX + roomId));
-      for (const entry of rooms.values()) entry.done = true;
+      if (!await answers(speaker)) return;
+      const all = [...rooms];
+      await listener.subscribe(ALL, ...all.map(([roomId]) => PREFIX + roomId));
+      for (const [, entry] of all) entry.done = true;
       if (missed) {
         missed = false;
-        events.missed();
+        const since = fineAt;
+        fineAt = Date.now();
+        events.missed(since);
       }
     } catch (e) {
       missed = true;
@@ -107,6 +138,12 @@ export function createBus(url: string | undefined, events: BusEvents): Bus {
     }
   }
   const retry = setInterval(() => { if (missed) void catchUp(); }, 5_000).unref();
+  const pings = setInterval(async () => {
+    if (speaker.status !== 'ready' || listener.status !== 'ready') return;
+    const asked = Date.now();
+    const both = await Promise.all([answers(speaker), answers(listener)]);
+    if (both.every(Boolean) && !missed) fineAt = asked;
+  }, PING_MS).unref();
 
   for (const connection of [speaker, listener]) {
     connection.on('ready', () => void catchUp());
@@ -156,10 +193,11 @@ export function createBus(url: string | undefined, events: BusEvents): Bus {
     },
     async quit() {
       if (stopped) return;
-      // What was just sent, such as that everyone here has left, goes first
-      await speaker.quit().catch(() => {});
       stopped = true;
       clearInterval(retry);
+      clearInterval(pings);
+      // What was just sent, such as that everyone here has left, goes first
+      await speaker.quit().catch(() => {});
       speaker.disconnect();
       listener.disconnect();
     }

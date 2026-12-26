@@ -45,6 +45,10 @@ interface CodeRoom {
   dirty: boolean;
   dirtySince: number;
   timer?: NodeJS.Timeout;
+  /** Runs while there are edits that another server should save. */
+  looking?: NodeJS.Timeout;
+  /** Such edits came in after `looking` started. */
+  moreFromOthers: boolean;
   saving?: Promise<void>;
   failures: number;
 }
@@ -66,6 +70,9 @@ const CursorState = z.object({
   }),
   cursor: z.object({ anchor: position, head: position }).nullish()
 }).strict().nullable();
+
+/** The server that got an edit from a browser saves it, within 10 seconds. Later than that, we look if it did. */
+const OTHERS_SAVE_MS = 15_000;
 
 /** Marks what came from another server: it is not sent back, and that server saves it. */
 const OTHER_SERVER = Symbol('other server');
@@ -279,9 +286,19 @@ export class CodeRooms {
     }
   }
 
+  /** After we did not hear the other servers for a while: takes in what they and the database have. */
+  async refresh(roomId: number) {
+    const room = this.rooms.get(roomId);
+    if (!room?.loaded) return;
+    this.ask(room);
+    const row = await this.db.codeDocument.findUnique({ where: { roomId } });
+    if (row && this.rooms.get(roomId) === room) this.merge(room, row.state, OTHER_SERVER);
+  }
+
   /** Saves everything that is not saved yet. */
   async flush() {
     await Promise.all([...this.rooms.values()].map(async room => {
+      if (room.looking) await this.lookIfSaved(room, Y.encodeStateAsUpdate(room.doc));
       for (let tries = 0; tries < 3; tries++) {
         await room.saving;
         if (!room.dirty) return;
@@ -303,6 +320,7 @@ export class CodeRooms {
       savedAt: null,
       dirty: false,
       dirtySince: 0,
+      moreFromOthers: false,
       failures: 0
     };
     room.loading = this.load(room);
@@ -324,7 +342,7 @@ export class CodeRooms {
     room.doc.on('update', (update: Uint8Array, origin: unknown) => {
       const text = toBase64(update);
       sendToRoom(room, { type: 'code_update', update: text }, origin);
-      if (origin === OTHER_SERVER) return;
+      if (origin === OTHER_SERVER) return this.lookLater(room);
       this.markDirty(room);
       this.share(room.roomId, { kind: 'code', update: text });
     });
@@ -333,9 +351,46 @@ export class CodeRooms {
     if (room.clients.size === 0) this.settle(room);
   }
 
-  private merge(room: CodeRoom, state: Uint8Array) {
+  /**
+   * The server that has to save an edit may stop before it does. Its browser sees that we have the edit and
+   * does not send it again, so we would hold the only copy.
+   */
+  private lookLater(room: CodeRoom) {
+    if (room.looking) {
+      room.moreFromOthers = true;
+      return;
+    }
+    room.moreFromOthers = false;
+    const state = Y.encodeStateAsUpdate(room.doc);
+    room.looking = setTimeout(() => void this.lookIfSaved(room, state), OTHERS_SAVE_MS);
+  }
+
+  /** Saves the code if the database does not have all of `state`. Never rejects. */
+  private async lookIfSaved(room: CodeRoom, state: Uint8Array) {
+    clearTimeout(room.looking);
+    let saved = false;
+    try {
+      const row = await this.db.codeDocument.findUnique({ where: { roomId: room.roomId } });
+      if (row) {
+        const stored = newDoc(row.state);
+        saved = true;
+        stored.on('update', () => { saved = false; }); // only when there is something new in it
+        Y.applyUpdate(stored, state);
+        stored.destroy();
+      }
+    } catch (error) {
+      console.error(`Could not look if the code of room ${room.roomId} is saved:`, error);
+    }
+    if (this.rooms.get(room.roomId) !== room) return;
+    room.looking = undefined;
+    if (!saved) this.markDirty(room);
+    else if (room.moreFromOthers) this.lookLater(room);
+    this.settle(room);
+  }
+
+  private merge(room: CodeRoom, state: Uint8Array, origin?: unknown) {
     Y.applyUpdate(room.trial, state);
-    Y.applyUpdate(room.doc, state);
+    Y.applyUpdate(room.doc, state, origin);
     room.size = Y.encodeStateAsUpdate(room.doc).length;
   }
 
@@ -405,13 +460,14 @@ export class CodeRooms {
       } else if (!room.timer) {
         this.schedule(room, SAVE_DELAY_MS);
       }
-    } else if (room.clients.size === 0) {
+    } else if (room.clients.size === 0 && !room.looking) {
       this.close(room);
     }
   }
 
   private close(room: CodeRoom) {
     clearTimeout(room.timer);
+    clearTimeout(room.looking);
     if (this.rooms.get(room.roomId) === room) this.rooms.delete(room.roomId);
     room.doc.destroy();
     room.trial.destroy();

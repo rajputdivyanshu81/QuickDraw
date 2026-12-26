@@ -28,8 +28,13 @@ vi.mock('ioredis', async original => {
             hub.sent.push({ channel, ...JSON.parse(text) });
             for (const c of hub.clients) if (c.channels.has(channel)) setImmediate(() => c.emit('message', channel, text));
         }
+        async ping() { await this.answer(); }
         async quit() { await this.answer(); }
-        disconnect() { hub.clients.delete(this); }
+        disconnect(again?: boolean) {
+            if (!again) return void hub.clients.delete(this);
+            this.lost();
+            setImmediate(() => { if (hub.up) this.connected(); });
+        }
     }
     return { Redis };
 });
@@ -127,7 +132,9 @@ beforeEach(async () => {
     Object.assign(db.data, {
         rooms: [
             { id: 1, slug: 'open', adminId: 'owner', visibility: 'LINK', shareKey: null, members: [] },
-            { id: 2, slug: 'secret', adminId: 'owner', visibility: 'PRIVATE', shareKey: null, members: [{ userId: 'cand', role: 'CANDIDATE' }] }
+            { id: 2, slug: 'secret', adminId: 'owner', visibility: 'PRIVATE', shareKey: null, members: [{ userId: 'cand', role: 'CANDIDATE' }] },
+            // A server keeps shared code a little longer than its people, and what it did in a room, so some tests have their own room
+            ...[11, 12, 13, 14, 15].map(id => ({ id, slug: `code-${id}`, adminId: 'owner', visibility: 'LINK', shareKey: null, members: [] }))
         ],
         chats: [], interview: null
     });
@@ -200,6 +207,22 @@ describe('one room on two servers', () => {
     });
 });
 
+it('a big picture that is erased at once does not come back', async () => {
+    const a = await join(0, 'owner'), b = await join(1, 'friend');
+    const read = vi.spyOn(db.client.chat, 'findUnique').mockImplementation(async ({ where }: any) => {
+        const row = db.data.chats.find(c => c.id === where.id);
+        await pause(150);
+        return row;
+    });
+    a.send(draw('pic', { data: 'x'.repeat(300_000) }));
+    await until(() => expect(read).toHaveBeenCalled());
+    a.send({ type: 'delete_shape', roomId: '1', shapeId: 'pic' });
+    await until(() => expect(b.last('delete_shape')).toBeDefined());
+    await pause(200);
+    read.mockRestore();
+    expect(b.got.filter(m => m.type === 'chat' || m.type === 'delete_shape').at(-1).type).toBe('delete_shape');
+});
+
 describe('who may do what, over two servers', () => {
     it('finishing the interview locks the candidate on the other server', async () => {
         db.data.interview = { roomId: 2, stage: 'CODING', stageEndsAt: null, startedAt: new Date(Date.now() - 1000), endedAt: null, cancelledAt: null, pausedSeconds: null };
@@ -243,47 +266,67 @@ describe('who may do what, over two servers', () => {
     });
 });
 
-describe('shared code on two servers', () => {
-    const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
-    const from = (t: string) => new Uint8Array(Buffer.from(t, 'base64'));
-    /** What the code editor in a browser does. */
-    async function editor(c: Client) {
-        const doc = new Y.Doc();
-        c.ws.on('message', d => {
-            const m = JSON.parse(d.toString());
-            if (m.type === 'code_sync' || m.type === 'code_update') Y.applyUpdate(doc, from(m.update), 'server');
-        });
-        doc.on('update', (u: Uint8Array, origin: unknown) => { if (origin !== 'server') c.send({ type: 'code_update', roomId: '1', update: b64(u) }); });
-        c.send({ type: 'code_sync', roomId: '1', stateVector: b64(Y.encodeStateVector(doc)) });
-        await until(() => expect(c.last('code_sync')).toBeDefined());
-        const text = () => (doc.getMap('files').get('starter') as Y.Map<unknown>).get('text') as Y.Text;
-        return { doc, text };
-    }
+const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
+const from = (t: string) => new Uint8Array(Buffer.from(t, 'base64'));
+/** What the code editor in a browser does. */
+async function editor(c: Client, roomId: string) {
+    const doc = new Y.Doc();
+    c.ws.on('message', d => {
+        const m = JSON.parse(d.toString());
+        if (m.type === 'code_sync' || m.type === 'code_update') Y.applyUpdate(doc, from(m.update), 'server');
+    });
+    doc.on('update', (u: Uint8Array, origin: unknown) => { if (origin !== 'server') c.send({ type: 'code_update', roomId, update: b64(u) }); });
+    c.send({ type: 'code_sync', roomId, stateVector: b64(Y.encodeStateVector(doc)) });
+    await until(() => expect(c.last('code_sync')).toBeDefined());
+    const text = () => (doc.getMap('files').get('starter') as Y.Map<unknown>).get('text') as Y.Text;
+    return { doc, text };
+}
+const savedCode = (roomId: number) => {
+    const d = new Y.Doc();
+    Y.applyUpdate(d, db.data.code.get(roomId).state);
+    return ((d.getMap('files').get('starter') as Y.Map<unknown>).get('text') as Y.Text).toString();
+};
 
+describe('shared code on two servers', () => {
     it('both type at once and end with the same text, which is saved whole', async () => {
-        const a = await join(0, 'owner'), b = await join(1, 'friend');
-        const one = await editor(a), two = await editor(b);
+        const a = await join(0, 'owner', '11'), b = await join(1, 'friend', '11');
+        const one = await editor(a, '11'), two = await editor(b, '11');
         for (let i = 0; i < 20; i++) { one.text().insert(0, 'A'); two.text().insert(0, 'B'); await pause(3); }
         await until(() => {
             expect(one.text().toString()).toBe(two.text().toString());
             expect(one.text().toString().match(/^[AB]+/)![0]).toHaveLength(40);
         });
-        const saved = () => { const d = new Y.Doc(); Y.applyUpdate(d, db.data.code.get(1).state); return ((d.getMap('files').get('starter') as Y.Map<unknown>).get('text') as Y.Text).toString(); };
-        await until(() => expect(saved()).toBe(one.text().toString()));
+        await until(() => expect(savedCode(11)).toBe(one.text().toString()));
     });
 
     it('someone who opens the code later gets edits that are not saved yet', async () => {
-        const one = await editor(await join(0, 'owner'));
-        await until(() => expect(db.data.code.has(1)).toBe(true));
+        const one = await editor(await join(0, 'owner', '12'), '12');
+        await until(() => expect(db.data.code.has(12)).toBe(true));
         one.text().insert(0, 'new ');
-        const two = await editor(await join(1, 'friend'));
+        const two = await editor(await join(1, 'friend', '12'), '12');
         await until(() => expect(two.text().toString()).toMatch(/^new /));
+    });
+
+    it('someone who was removed gets no more code, also when the message about it was lost', async () => {
+        const room = db.data.rooms.find(r => r.id === 13);
+        Object.assign(room, { visibility: 'PRIVATE', members: [{ userId: 'friend', role: 'EDITOR' }] });
+        const a = await join(0, 'owner', '13'), b = await join(1, 'friend', '13');
+        const one = await editor(a, '13');
+        await editor(b, '13');
+        await servers[1].recheckBusyRooms();
+        room.members = [];
+        one.text().insert(0, 'x');
+        await pause();
+        await servers[1].recheckBusyRooms();
+        await until(() => expect(b.last('room_denied')).toMatchObject({ reason: 'denied' }));
     });
 });
 
 describe.skipIf(process.env.REDIS_TEST_URL)('when Redis goes away', () => {
     const drop = () => { hub.up = false; hub.clients.forEach(c => c.lost()); };
     const back = () => { hub.up = true; hub.clients.forEach(c => c.connected()); };
+    /** The two connections of one server. */
+    const of = (server: 0 | 1) => [...hub.clients].slice(server * 2, server * 2 + 2);
 
     it('drawing goes on, and rooms on two servers connect again afterwards', async () => {
         const a = await join(0, 'owner'), b = await join(1, 'friend'), alone = await join(0, 'solo', '2').catch(() => null);
@@ -300,10 +343,67 @@ describe.skipIf(process.env.REDIS_TEST_URL)('when Redis goes away', () => {
     });
 
     it('a room that is open on one server only stays connected', async () => {
-        const a = await join(0, 'owner');
+        const a = await join(0, 'owner', '15');
         drop(); back();
         await pause(3300);
         expect(a.closedWith).toBeUndefined();
+    });
+
+    it('a drawing of someone who left before Redis was back is not forgotten', async () => {
+        const a = await join(0, 'owner'), b = await join(1, 'friend');
+        await until(() => expect(b.last('room_people')?.others).toBe(1));
+        of(0).forEach(c => c.lost());
+        a.send(draw('during'));
+        await until(() => expect(a.last('chat')).toBeDefined());
+        a.ws.close();
+        await pause();
+        of(0).forEach(c => c.connected());
+        await until(() => expect(b.last('room_people').others).toBe(0));
+        await until(() => expect(b.closedWith).toBe(1012));
+    });
+
+    it.each([[0, 1], [1, 0]] as const)('nor of someone who came and left while both servers were cut off (%i is back first)', async (one, other) => {
+        const b = await join(1, 'friend');
+        drop();
+        const a = await join(0, 'owner');
+        a.send(draw('during'));
+        await until(() => expect(a.last('chat')).toBeDefined());
+        a.ws.close();
+        await pause();
+        hub.up = true;
+        of(one).forEach(c => c.connected());
+        await pause();
+        of(other).forEach(c => c.connected());
+        await until(() => expect(b.closedWith).toBe(1012));
+    });
+
+    it('shared code is up to date afterwards, although one window stays open', async () => {
+        const a = await join(0, 'owner', '14'), b = await join(1, 'friend', '14');
+        const one = await editor(a, '14'), two = await editor(b, '14');
+        await until(() => expect(db.data.code.has(14)).toBe(true));
+        drop();
+        one.text().insert(0, 'during ');
+        await pause();
+        expect(two.text().toString()).not.toMatch(/^during/);
+        const late = vi.spyOn(Math, 'random').mockReturnValue(0.99);
+        back();
+        await until(() => expect(two.text().toString()).toMatch(/^during /));
+        expect(b.closedWith).toBeUndefined();
+        late.mockRestore();
+    });
+
+    it('a connection that does not answer is replaced, once', async () => {
+        const a = await join(0, 'owner'), b = await join(1, 'friend');
+        const [speaker] = of(0);
+        const { publish, ping } = speaker;
+        speaker.publish = speaker.ping = async () => { await pause(50); throw new Error('Command timed out'); };
+        const disconnect = vi.spyOn(speaker, 'disconnect').mockImplementation(() => { Object.assign(speaker, { publish, ping }); speaker.lost(); setImmediate(() => speaker.connected()); });
+        a.send(draw('during'));
+        await until(() => { expect(a.closedWith).toBe(1012); expect(b.closedWith).toBe(1012); });
+        expect(disconnect).toHaveBeenCalledOnce();
+        const again = await join(0, 'owner');
+        await pause(3300);
+        expect(again.closedWith).toBeUndefined();
     });
 });
 
@@ -313,4 +413,13 @@ it('a server that stopped without a goodbye is forgotten', async () => {
     await until(() => expect(a.last('room_people')?.others).toBe(1));
     servers[0].announcePeople(Date.now() + 71_000);
     await until(() => expect(a.last('room_people').others).toBe(0));
+});
+
+// Last: it closes the first server
+it('a server that stops says goodbye for its people', async () => {
+    const b = await join(1, 'friend'), a = await join(0, 'owner');
+    a.send({ type: 'call_presence', roomId: '1', inCall: true });
+    await until(() => expect(b.last('call_people')?.people).toHaveLength(1));
+    void servers[0].shutdown();
+    await until(() => { expect(b.last('room_people').others).toBe(0); expect(b.last('call_people').people).toEqual([]); });
 });
