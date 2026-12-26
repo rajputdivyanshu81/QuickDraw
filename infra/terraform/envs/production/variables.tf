@@ -75,3 +75,15 @@ variable "deletion_protection" {
   type        = bool
   default     = true
 }
+
+variable "messaging" {
+  description = "Emails through SES, reminders and RabbitMQ. All off without it. Explained in modules/platform/variables.tf."
+  type = object({
+    ses_domain   = optional(string)
+    api_hostname = optional(string)
+    reminders    = optional(bool, false)
+    rabbitmq     = optional(bool, false)
+    alarm_email  = optional(string)
+  })
+  default = {}
+}

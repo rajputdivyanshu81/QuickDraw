@@ -107,11 +107,12 @@ data "aws_iam_policy_document" "plan_deny" {
     resources = ["*"]
   }
   statement {
-    # Not the state of cloudflare: the secret of Turnstile is in it
+    # Not the state of cloudflare: the secret of Turnstile is in it. The password of RabbitMQ is in the state of an
+    # environment that has it. A plan needs that state, and the password is of no use outside of the network.
     sid           = "NoFilesExceptTheStateOfAws"
     effect        = "Deny"
     actions       = ["s3:GetObject", "s3:GetObjectVersion"]
-    not_resources = [for part in ["bootstrap", "staging", "production"] : "${aws_s3_bucket.state.arn}/${part}/*"]
+    not_resources = [for part in ["bootstrap", "staging", "production", "code-runner"] : "${aws_s3_bucket.state.arn}/${part}/*"]
   }
 }
 

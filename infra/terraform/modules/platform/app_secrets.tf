@@ -2,11 +2,11 @@
 # (see the README), so no value is ever in the state of Terraform.
 #
 # External Secrets logs in with the role of the app whose settings it fetches. So a mistake in one app cannot show
-# the settings of another. These roles may do nothing else: no app calls AWS today. Rights for SES, SNS or
-# EventBridge will be added to http-backend later.
+# the settings of another. These roles may do nothing else. What the servers themselves may do at AWS (send emails,
+# take reminders) is in messaging.tf, with other roles.
 
 locals {
-  apps = {
+  apps = merge({
     http-backend         = { namespace = "quickdraw", service_account = "http-backend" }
     ws-backend           = { namespace = "quickdraw", service_account = "ws-backend" }
     ai-interviewer-agent = { namespace = "quickdraw", service_account = "ai-interviewer-agent" }
@@ -14,7 +14,9 @@ locals {
     migrations           = { namespace = "quickdraw", service_account = "migrations" }
     gateway              = { namespace = "envoy-gateway-system", service_account = "gateway-secrets" }
     monitoring           = { namespace = "monitoring", service_account = "monitoring-secrets" }
-  }
+    }, local.worker ? {
+    worker = { namespace = "quickdraw", service_account = "worker" }
+  } : {})
 }
 
 resource "aws_secretsmanager_secret" "app" {

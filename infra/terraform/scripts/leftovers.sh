@@ -49,8 +49,16 @@ for region in $REGIONS; do
   ask "Kept backups of deleted databases" rds describe-db-instance-automated-backups --query 'DBInstanceAutomatedBackups[?Status==`retained`].[DBInstanceIdentifier]'
   ask "Redis / Valkey" elasticache describe-replication-groups --query 'ReplicationGroups[].[ReplicationGroupId,CacheNodeType]'
   ask "Copies of Redis / Valkey" elasticache describe-snapshots --query 'Snapshots[].SnapshotName'
+  ask "RabbitMQ (Amazon MQ, about 94 USD a month)" mq list-brokers --query 'BrokerSummaries[].[BrokerName,HostInstanceType,BrokerState]'
   ask "Backups in AWS Backup" backup list-backup-vaults --query 'BackupVaultList[?NumberOfRecoveryPoints>`0`].[BackupVaultName,NumberOfRecoveryPoints]'
   ask "Secrets (0.40 USD a month each)" secretsmanager list-secrets --query 'SecretList[].Name'
+  ask "Alarms (0.10 USD a month each)" cloudwatch describe-alarms --query 'MetricAlarms[].AlarmName'
+  ask "Functions (paid by use, and some have an open address)" lambda list-functions --query 'Functions[].FunctionName'
+  # Only where our code runner is. Hyderabad may not have MicroVMs, and would look like an error.
+  if [ "$region" = ap-south-1 ]; then
+    ask "Images of MicroVMs (0.09 USD per GB a month, for each version)" lambda-microvms list-microvm-images --query 'items[].[name,state]'
+    ask "MicroVMs" lambda-microvms list-microvms --query 'items[?state!=`TERMINATED`].[microvmId,state]'
+  fi
   ask "Logs with something in them" logs describe-log-groups --query 'logGroups[?storedBytes>`0`].[logGroupName,storedBytes]'
   ask "Images (0.10 USD per GB a month)" ecr describe-repositories --query 'repositories[].repositoryName'
   ask "GuardDuty" guardduty list-detectors --query 'DetectorIds[]'

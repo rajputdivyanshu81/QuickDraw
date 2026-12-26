@@ -54,8 +54,13 @@ module "eks" {
     vpc-cni = {
       most_recent    = false
       before_compute = true # nodes are not ready without a network
-      # Without this a t4g.medium runs only 17 pods
-      configuration_values = jsonencode({ env = { ENABLE_PREFIX_DELEGATION = "true", WARM_PREFIX_TARGET = "1" } })
+      configuration_values = jsonencode({
+        # Without this the network rules of infra/helm do nothing, and nobody notices. A text and not a true:
+        # https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html
+        enableNetworkPolicy = "true"
+        # Without this a t4g.medium runs only 17 pods
+        env = { ENABLE_PREFIX_DELEGATION = "true", WARM_PREFIX_TARGET = "1" }
+      })
     }
     eks-pod-identity-agent = { most_recent = false, before_compute = true }
     kube-proxy             = { most_recent = false }

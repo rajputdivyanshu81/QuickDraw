@@ -66,7 +66,7 @@ It builds its walls itself, and Docker forbids that by default. It does not star
 ATTACK_URL=http://localhost:8080/run CODE_RUNNER_SECRET=choose-one pnpm --filter code-runner test attacks
 ```
 
-For AWS, `pnpm --filter code-runner pack:dispatcher` makes the folder of the Lambda function. It needs `RUNNER_IMAGE_ARN`, `CLOSED_CONNECTOR_ARN` and `CODE_RUNNER_SECRET`. The MicroVM image needs `HOOK_PORT=9000`, the hooks `ready` and `validate` on that port, and `additionalOsCapabilities: ["ALL"]`, which are rights inside of the machine only.
+For AWS, `pnpm --filter code-runner pack:dispatcher` makes the folder of the Lambda function, and `infra/terraform/code-runner` everything else. The function needs `RUNNER_IMAGE_ARN`, `CLOSED_CONNECTOR_ARN` and `CODE_RUNNER_SECRET`. A small wrapper, `with-secret.mjs`, fetches the secret from Secrets Manager when the function starts, so it is not in its settings. The function may also pass on any network connector of the account (`lambda:PassNetworkConnector`): AWS asks for this right to start a machine, and it cannot be narrowed to one. The MicroVM image needs `HOOK_PORT=9000`, the hooks `ready` and `validate` on that port, and `additionalOsCapabilities: ["ALL"]`, which are rights inside of the machine only.
 
 ## Consequences
 - **What was tried.** All attacks in `test/attacks.test.ts` were run against the real runner with its real walls, on Linux on a laptop, with the GCC of the image and the Java 21 of Ubuntu instead of Temurin. A strange program found no keys, no network and nobody else there, and after each attack the next program was fine.

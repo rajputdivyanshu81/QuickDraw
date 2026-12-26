@@ -14,5 +14,7 @@ environments = {
     argocd_hostname  = "argocd.example.com"
     # kubectl get gateway -n envoy-gateway-system
     # load_balancer_hostname = "k8s-....elb.ap-south-1.amazonaws.com"
+    # Only with emails through SES, three lines: terraform output platform, under email_dns
+    # email_dns = { "abc._domainkey.mail.example.com" = "abc.dkim.amazonses.com" }
   }
 }

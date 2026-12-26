@@ -27,11 +27,12 @@ resource "aws_s3_bucket_public_access_block" "observability" {
   restrict_public_buckets = true
 }
 
+# Not our own key: Loki and Tempo ask for it so often that this would cost money
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "observability" {
   for_each = aws_s3_bucket.observability
   bucket   = each.value.id
   rule {
-    # Not our own key: Loki and Tempo ask for it so often that this would cost money
     apply_server_side_encryption_by_default {
       sse_algorithm = "AES256"
     }

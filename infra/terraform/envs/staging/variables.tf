@@ -16,3 +16,15 @@ variable "cluster_api_allowed_cidrs" {
   description = "Your own address, as x.x.x.x/32. When it changes, kubectl stops working until you apply again."
   type        = list(string)
 }
+
+variable "messaging" {
+  description = "Emails through SES, reminders and RabbitMQ. All off without it. Explained in modules/platform/variables.tf."
+  type = object({
+    ses_domain   = optional(string)
+    api_hostname = optional(string)
+    reminders    = optional(bool, false)
+    rabbitmq     = optional(bool, false)
+    alarm_email  = optional(string)
+  })
+  default = {}
+}

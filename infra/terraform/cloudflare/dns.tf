@@ -28,6 +28,19 @@ resource "cloudflare_dns_record" "app" {
   comment = "quickdraw, made by terraform"
 }
 
+# Not through Cloudflare, which would answer in place of Amazon. Gmail and others read these to see that an email is ours.
+resource "cloudflare_dns_record" "email" {
+  for_each = local.has_zone ? merge([for env in var.environments : env.email_dns]...) : {}
+
+  zone_id = var.zone_id
+  type    = "CNAME"
+  name    = each.key
+  content = each.value
+  proxied = false
+  ttl     = 1
+  comment = "quickdraw, made by terraform"
+}
+
 # strict: Cloudflare checks the certificate of Envoy, so nobody in between can read along
 resource "cloudflare_zone_setting" "this" {
   for_each = local.has_zone && var.manage_zone_settings ? {

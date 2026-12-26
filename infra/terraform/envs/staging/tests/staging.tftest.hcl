@@ -36,8 +36,22 @@ run "staging_can_be_destroyed" {
 run "staging_is_small" {
   assert {
     condition = module.platform.size == {
-      zones = 2, nat_gateways = 1, database_standby = false, database_copies = 0, cache_nodes = 1
+      zones = 2, nat_gateways = 1, database_standby = false, database_copies = 0, cache_nodes = 1, rabbitmq_nodes = 0
     }
     error_message = "Staging got bigger. Check the cost table before you change this."
+  }
+}
+
+# The list of settings is written down here and in the module. Both have to know the same ones.
+run "emails_and_reminders_can_be_turned_on" {
+  variables {
+    messaging = { ses_domain = "mail.example.com", api_hostname = "api.example.com", reminders = true, rabbitmq = true, alarm_email = "owner@example.com" }
+  }
+  assert {
+    condition = (
+      module.platform.size.rabbitmq_nodes == 1 && length(module.platform.email_dns) == 3
+      && contains(keys(module.platform.app_settings.http-backend), "EMAIL_EVENTS_TOPIC_ARN") && contains(keys(module.platform.app_settings.worker), "REMINDER_QUEUE_URL")
+    )
+    error_message = "A setting does not reach the module."
   }
 }

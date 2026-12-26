@@ -14,7 +14,7 @@ variables {
 run "full_survives_a_zone" {
   assert {
     condition = module.platform.size == {
-      zones = 3, nat_gateways = 3, database_standby = true, database_copies = 0, cache_nodes = 2
+      zones = 3, nat_gateways = 3, database_standby = true, database_copies = 0, cache_nodes = 2, rabbitmq_nodes = 0
     }
     error_message = "Something has no standby."
   }

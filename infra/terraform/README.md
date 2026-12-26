@@ -44,9 +44,22 @@ A month has 730 hours. Your own numbers will differ: this counts what runs, and 
 Staging for four hours costs about **1.40 USD**, so 100 USD are about 70 such sessions. **Production costs the same
 at night, also when nobody is there.** For a project without paying users, staging by the hour is the version that fits.
 
-**Karpenter may start far more than the table counts.** Its limits are in `infra/argocd/platform/karpenter-nodes`: 12 processors
-in staging, 48 in production plus 32 on Spot. 48 processors as t3a.large are 24 machines, 1.18 an hour or 864 a month, and
-other types cost more. Lower these limits: they are the only real brake.
+**Karpenter may start more than the table counts.** Its limits are in `infra/argocd/platform/karpenter-nodes`: 6 processors on Spot
+in staging, 16 in production plus 4 on Spot. 16 processors as t3a.large are 8 machines, 0.39 an hour or 288 a month, and
+other types cost more. These limits are the only real brake, so think before you raise them.
+
+**Off, and not in the table.** Each part costs this from the hour it is turned on:
+
+| Part | USD per month | By use |
+|---|---|---|
+| `ses_domain`: emails through SES | 0.30 (3 alarms) | 0.10 per 1,000 emails |
+| `reminders`: EventBridge Scheduler and SQS | 0.70 (3 alarms, 1 secret) | 14 million reminders and 1 million requests to the queue a month are free, then 1.05 and 0.40 per million |
+| `rabbitmq`: Amazon MQ, one mq.m7g.medium | **95.09** (71.39 the machine, 22.80 its 200 GB disk, 0.90 for 1 alarm and 2 secrets) | - |
+| All three | 95.69, or 0.13 an hour | |
+| `code-runner`: our own Java and C++ | 0.40 (1 secret), and 0.09 per GB for each version of its image | about 0.002 for each program ([ADR 040](../../docs/decisions/040-own-code-runner.md)) |
+
+RabbitMQ costs that also when nobody sends an email. There is nothing smaller: AWS no longer makes mq.t3.micro. Three machines
+in place of one would be 214 without their disks. Reminders and SES work without it.
 
 Comes on top, by use:
 
@@ -58,10 +71,12 @@ Comes on top, by use:
 - Copy of the backups in Hyderabad (full only): 0.086 per GB for the way there.
 - GuardDuty (off): 30 days free, then 1.10 per GB of network data and 4.40 per million events.
 - CloudTrail (on): the first copy of management events is free, only its files in S3 cost something.
+- Emails about alarms: the first 1,000 a month are free. Messages from SES to the API: the first 100,000.
 - Budgets with emails are [free](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/).
 
 **Not found:** the price of Spot machines in Mumbai (it changes all the time; staging uses them, so it should be cheaper
-than in the table), what AWS Backup itself takes for normal RDS copies (the table uses the price of RDS), and how tax
+than in the table), what AWS Backup itself takes for normal RDS copies (the table uses the price of RDS), if RabbitMQ pays for
+all 200 GB of its disk or only for what is on it (the table counts all), how big a version of the runner's image is, and how tax
 is counted when credits pay.
 
 **Cloudflare: 0 USD** for what is in here, on the free plan. [Pictures](https://developers.cloudflare.com/r2/pricing/): 10 GB,
@@ -88,7 +103,13 @@ AmazonEC2 (200 MB: nodes, disks, NAT),
 [AWSCloudTrail](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSCloudTrail/current/ap-south-1/index.csv),
 [AmazonGuardDuty](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonGuardDuty/current/ap-south-1/index.csv),
 [AWSBackup](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSBackup/current/ap-south-1/index.csv),
-[AWSDataTransfer](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/ap-south-1/index.csv)
+[AWSDataTransfer](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/ap-south-1/index.csv),
+[AmazonMQ](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonMQ/current/ap-south-1/index.csv) (2026-09-11),
+[AmazonSES](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSES/current/ap-south-1/index.csv) (2026-12-18),
+[AmazonSNS](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSNS/current/ap-south-1/index.csv) (2026-12-15),
+[AWSQueueService](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSQueueService/current/ap-south-1/index.csv) (2026-12-10),
+[AWSEvents](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSEvents/current/ap-south-1/index.csv) (2026-12-10, reminders),
+[AWSLambda](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSLambda/current/ap-south-1/index.csv) (2026-12-10, also MicroVMs)
 </details>
 
 ## What is where
@@ -99,14 +120,16 @@ AmazonEC2 (200 MB: nodes, disks, NAT),
 | `cloudflare` | Picture buckets, Turnstile, addresses, firewall, login for Grafana and Argo CD | Second, and again when the load balancer has its address |
 | `envs/staging` | Small and quick to delete | For a session |
 | `envs/production` | Lean by default. `-var-file=full.tfvars`: three zones, each with a standby | When people need it |
-| `modules/platform` | What both environments are made of: network, Kubernetes, database, Valkey, secrets, backups | Not on its own |
+| `modules/platform` | What both environments are made of: network, Kubernetes, database, Valkey, secrets, backups. Turned off: emails, reminders, RabbitMQ (`messaging.tf`) | Not on its own |
+| `code-runner` | A closed network and a small function that run Java and C++ of people, one for all environments | Only if you want your own in place of the free public ones |
+| `scripts` | What Terraform cannot do: look for leftovers, and make the image of the code runner | |
 | `testing` | Made-up answers of AWS for the tests | |
 
 Images, the audit log and GuardDuty are in `bootstrap` because an account has them once. In staging, a delete would take
 away the images of production.
 
-Kafka or Amazon MQ, SES, SNS and EventBridge come later: as `modules/platform/messaging.tf`, with rights for the role
-`http-backend` in `app_secrets.tf`.
+A server can have two roles. The one in `app_secrets.tf` is for External Secrets, which reads its settings. The one in `messaging.tf` is
+for the server itself, and is there only when it has something to do at AWS. EKS gives it to the server by the name of its service account.
 
 ## Before the first time
 
@@ -182,7 +205,7 @@ cp backend.hcl.example backend.hcl
 terraform init -backend-config=backend.hcl
 terraform plan -out=staging.tfplan               # production, full: add -var-file=full.tfvars
 terraform apply staging.tfplan
-terraform output platform                        # what infra/helm asks for
+terraform output platform                        # names, addresses and settings, nothing secret
 aws eks update-kubeconfig --region ap-south-1 --name quickdraw-staging
 ```
 
@@ -226,6 +249,7 @@ next session, in a password manager for example.
 | `quickdraw/<env>/ai-interviewer-agent` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPGRAM_API_KEY` |
 | `quickdraw/<env>/gateway` | `TLS_CRT`, `TLS_KEY`, `ORIGIN_PULL_CA` |
 | `quickdraw/<env>/monitoring` | `ALERT_WEBHOOK_URL`, only if you want messages about alerts in Slack |
+| `quickdraw/<env>/worker` | Only there with `reminders` or `rabbitmq`: `DATABASE_USER`, `DATABASE_PASSWORD` (quickdraw_app), `CLERK_SECRET_KEY`, and the settings of [Emails and reminders](#emails-reminders-and-rabbitmq) |
 
 ```bash
 # Terraform made the password of Valkey. Copy REDIS_URL from here. It is new after every destroy.
@@ -235,9 +259,103 @@ aws secretsmanager put-secret-value --secret-id quickdraw/staging/http-backend -
 
 ### 6. Argo CD and Helm, then the addresses
 
-`terraform output platform` has what they ask for: account, VPC, roles, address of the database. Put it into the values of
-`infra/argocd` and `infra/helm`. The VPC gets a new id after every destroy, the others stay the same. When the load balancer has an address (`kubectl get gateway -A`), put it into `load_balancer_hostname` in
-`cloudflare/terraform.tfvars` and apply there again.
+[infra/README.md](../README.md) says how. Of all this it needs only two things: the number of your account and the address of the
+database. All other names follow from them, so nothing has to be changed after a destroy. When the load balancer has an address
+(`kubectl get gateway -A`), put it into `load_balancer_hostname` in `cloudflare/terraform.tfvars` and apply there again.
+
+## Emails, reminders and RabbitMQ
+
+All three are off. Why there are three, and what the servers do with them, is in [ADR 039](../../docs/decisions/039-background-work.md). Each is a line in
+`messaging` in `terraform.tfvars` of the environment, and works without the others. In this order:
+
+1. Set `messaging` as in `terraform.tfvars.example`, still without `api_hostname`, and apply. AWS sends an email to `alarm_email`. Click on
+   its link, or no alarm ever reaches you.
+2. Only for SES, and before the others:
+   - The domain needs three records, or SES sends nothing. `terraform output platform` shows them under `email_dns`. Put them into
+     `cloudflare/terraform.tfvars` and apply there. Some minutes later this says `true`:
+     `aws sesv2 get-email-identity --region ap-south-1 --email-identity mail-staging.example.com --query VerifiedForSendingStatus`
+   - An account can have a domain only once, so staging needs another one than production.
+   - **A new account may only write to addresses that it has confirmed.** Ask for more in the console, SES > Account dashboard > *Request
+     production access*. AWS wants to know what you send and what you do with bounces. Until they say yes, stop here and keep Brevo.
+   - Put `EMAIL_EVENTS_TOPIC_ARN` into the secret `http-backend` (`terraform output platform`, under `app_settings`), and wait until the API runs with it.
+     Then set `api_hostname` and apply again. AWS asks the API once if it wants to hear of emails that come back, and the API answers by
+     itself. If this fails after five minutes, AWS did not reach `https://<api_hostname>/email-events`.
+   - Only now `app_settings` also has `EMAIL_PROVIDER`, which makes the servers use SES. **Do not set it earlier**: bounces would be lost, and AWS
+     stops an account with too many. Try it with `success@simulator.amazonses.com` and `bounce@simulator.amazonses.com`.
+3. `app_settings` shows what each server needs, with the right names. Put it into the secrets `http-backend` and `worker`, because it names your
+   account. With SES, `EMAIL_FROM` has to be an address of the new domain. `RABBITMQ_URL` is in `quickdraw/<env>/rabbitmq`. `EMAIL_TASK_SECRET` you make up,
+   the same for both.
+4. Turn on the worker, and then its part of the API: [infra/README.md](../README.md#emails-in-the-background).
+
+When an alarm comes, look into the queue that it names. AWS deletes everything there after 14 days.
+
+- `...-reminders-dead`: the log of the worker says why. SQS > the queue > *Start DLQ redrive* tries them again.
+- `...-scheduler-dead`: each message says in its attributes why it did not reach the queue. AWS cannot send these again by itself. Copy the text into a
+  new message in `...-reminders`.
+- `...-email-events-dead`: the API did not hear that an address is bad. **These messages hold addresses of people.** AWS cannot send them again either.
+
+RabbitMQ gives no numbers for a single queue at AWS, so its alarm looks at all of them together: something has waited for half an hour. Either no
+worker runs, or an email was given up, and then the log of the worker says why. RabbitMQ keeps its number for 14 days. **As long as one is there,
+the alarm stays red and says nothing about new ones.** The web page of RabbitMQ cannot be reached: only the port for messages is open, and only from the nodes.
+
+To turn a part off, first take its settings away from the servers. **Turning off `reminders` deletes all reminders that wait**, and `terraform destroy` too.
+
+## Our own code runner
+
+Java and C++ of people go to free public services, until this is there. Read [ADR 040](../../docs/decisions/040-own-code-runner.md) first. **Nothing of it was tried on AWS.**
+
+1. In `bootstrap`, apply once more, if `quickdraw/code-runner` is not in ECR yet.
+2. Build the image and push it. AWS can only read layers with gzip, which is what Docker does by itself.
+
+   ```bash
+   repository=<account>.dkr.ecr.ap-south-1.amazonaws.com/quickdraw/code-runner
+   aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin "${repository%%/*}"
+   docker build --platform linux/amd64 --provenance=false -t "$repository:<commit>" apps/code-runner
+   docker push "$repository:<commit>"
+   aws ecr describe-images --region ap-south-1 --repository-name quickdraw/code-runner --image-ids imageTag=<commit> --query 'imageDetails[0].imageDigest' --output text
+   ```
+
+3. A new account may run only few functions at once, and AWS keeps 100 of them for others. This number has to be 130 or more:
+   `aws lambda get-account-settings --region ap-south-1 --query AccountLimit.ConcurrentExecutions`. If not, ask for more under Service Quotas >
+   AWS Lambda, or set a lower `programs_at_once`.
+4. Terraform. The digest from step 2 is `runner_digest`.
+
+   ```bash
+   pnpm --filter code-runner pack:dispatcher
+   cd infra/terraform/code-runner
+   cp terraform.tfvars.example terraform.tfvars
+   cp backend.hcl.example backend.hcl
+   terraform init -backend-config=backend.hcl
+   terraform apply
+   ```
+
+5. The image of the machines. **This script was never run against AWS**, only against a made-up one. Why it is not in Terraform is in `image.tf`.
+
+   ```bash
+   bash ../scripts/runner-image.sh
+   ```
+
+6. Attack it before strangers do. All attacks have to fail:
+
+   ```bash
+   export CODE_RUNNER_SECRET=$(aws secretsmanager get-secret-value --region ap-south-1 --secret-id quickdraw/code-runner --query SecretString --output text)
+   ATTACK_URL=$(terraform output -raw code_runner_url) pnpm --filter code-runner test attacks
+   ```
+
+7. Give the API `CODE_RUNNER_URL` (`terraform output -raw code_runner_url`) and `CODE_RUNNER_SECRET`.
+
+Every month: steps 2, 4 and 5 again, for the fixes of Ubuntu, Java and AWS. For a new secret, raise `secret_version`, apply, and copy it to the API.
+In between, Java and C++ do not work.
+
+**Everybody can call the address.** Without the secret nothing starts, but each call costs a little: up to 200 USD a month if somebody does
+it day and night. `terraform apply -var programs_at_once=0` closes the door.
+
+To delete it, first the image, which Terraform does not know:
+
+```bash
+aws lambda-microvms delete-microvm-image --region ap-south-1 --image-identifier "$(terraform output -raw image_arn)"
+terraform destroy
+```
 
 ## Delete staging
 
@@ -266,10 +384,12 @@ terraform destroy
 bash ../../scripts/leftovers.sh
 ```
 
-Then remove `load_balancer_hostname` of staging in `cloudflare` and apply. Otherwise your address points to nothing.
+Then remove `load_balancer_hostname` and `email_dns` of staging in `cloudflare` and apply. Otherwise your address points to nothing. The next
+staging gets other `email_dns`, and a new password for RabbitMQ.
 
 `leftovers.sh` only looks. It asks AWS for each kind of thing that costs money, in Mumbai and Hyderabad. After staging alone,
-these are fine: the repositories, and the buckets `quickdraw-tfstate-...` and `quickdraw-cloudtrail-...` of `bootstrap`. Look at Billing
+these are fine: the repositories, the buckets `quickdraw-tfstate-...` and `quickdraw-cloudtrail-...` of `bootstrap`, and everything that is called
+`quickdraw-code-runner`, if you have it. Look at Billing
 > Bills again two days later: the numbers of AWS come late.
 
 The logs `/aws/eks/quickdraw-staging/cluster` sometimes come back, because the cluster writes a last line. Then delete them by hand:
@@ -295,7 +415,7 @@ It is protected on purpose.
 
 ## Delete everything
 
-1. Destroy the environments, then `cloudflare`. The picture bucket of production has to be emptied by hand.
+1. Destroy the environments, `code-runner` (its image first, see there), then `cloudflare`. The picture bucket of production has to be emptied by hand.
 2. In `bootstrap`: `terraform apply -var delete_images_on_destroy=true`.
 3. Take the memory out of the bucket: delete `backend.tf`, then `terraform init -migrate-state`.
 4. In the S3 console, *Empty* the bucket `quickdraw-tfstate-...`. This cannot be undone.

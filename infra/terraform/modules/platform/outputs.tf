@@ -17,12 +17,11 @@ output "region" {
 }
 
 output "vpc_id" {
-  description = "The load balancer controller needs it as a setting: pods cannot ask the node."
-  value       = module.vpc.vpc_id
+  value = module.vpc.vpc_id
 }
 
 output "data_subnet_cidrs" {
-  description = "Where the database and the cache live: network.databaseCidrs and network.redisCidrs of the chart."
+  description = "Where the database, the cache and RabbitMQ live: databaseCidrs, redisCidrs and rabbitmqCidrs under network in the chart."
   value       = module.vpc.intra_subnets_cidr_blocks
 }
 
@@ -40,7 +39,7 @@ output "karpenter" {
 }
 
 output "app_role_arns" {
-  description = "secrets.roleArns and secrets.roleArn of the charts, and receiverRoleArn of the alerts."
+  description = "Only to look at: infra/argocd makes these from the number of the account."
   value       = { for app, role in aws_iam_role.app : app => role.arn }
 }
 
@@ -52,6 +51,7 @@ output "platform_role_arns" {
     karpenter                    = module.karpenter.iam_role_arn
     loki                         = module.pod_identity_observability["loki"].iam_role_arn
     tempo                        = module.pod_identity_observability["tempo"].iam_role_arn
+    apps                         = { for app, role in module.pod_identity_apps : app => role.iam_role_arn }
   }
 }
 
@@ -63,7 +63,30 @@ output "secret_names" {
   value = merge(
     { for app, secret in aws_secretsmanager_secret.app : app => secret.name },
     { redis = aws_secretsmanager_secret.redis.name },
+    { for secret in aws_secretsmanager_secret.rabbitmq : "rabbitmq" => secret.name },
   )
+}
+
+output "app_settings" {
+  description = "For the secrets of http-backend and worker (or config in the chart), once you want to use these parts. Empty: turned off."
+  value = {
+    http-backend = merge(local.ses_settings, { for topic in aws_sns_topic.email_events : "EMAIL_EVENTS_TOPIC_ARN" => topic.arn }, local.reminders ? {
+      AWS_REGION              = var.region
+      REMINDER_SCHEDULE_GROUP = aws_scheduler_schedule_group.reminders[0].name
+      REMINDER_QUEUE_ARN      = aws_sqs_queue.reminders[0].arn
+      REMINDER_DEAD_QUEUE_ARN = aws_sqs_queue.dead["scheduler"].arn
+      REMINDER_ROLE_ARN       = aws_iam_role.scheduler[0].arn
+    } : {})
+    worker = local.worker ? merge(local.ses_settings, local.reminders ? {
+      AWS_REGION         = var.region
+      REMINDER_QUEUE_URL = aws_sqs_queue.reminders[0].url
+    } : {}) : {}
+  }
+}
+
+output "email_dns" {
+  description = "email_dns of this environment in cloudflare/terraform.tfvars. SES sends nothing before these three records are there."
+  value       = { for token in flatten(aws_sesv2_email_identity.this[*].dkim_signing_attributes[*].tokens) : "${token}._domainkey.${var.messaging.ses_domain}" => "${token}.dkim.amazonses.com" }
 }
 
 output "database" {
@@ -99,5 +122,6 @@ output "size" {
     database_standby = aws_db_instance.this.multi_az
     database_copies  = length(aws_db_instance.replica)
     cache_nodes      = aws_elasticache_replication_group.this.num_cache_clusters
+    rabbitmq_nodes   = length(aws_mq_broker.this)
   }
 }

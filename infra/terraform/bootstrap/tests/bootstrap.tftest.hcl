@@ -86,6 +86,15 @@ run "github_logins_are_exact" {
   }
 }
 
+run "names_agreed_with_helm" {
+  assert {
+    condition = toset([for r in aws_ecr_repository.app : r.name]) == toset([
+      for app in ["http-backend", "ws-backend", "ai-interviewer-agent", "migrate", "worker", "code-runner"] : "quickdraw/${app}"
+    ])
+    error_message = "infra/helm and the code runner take their images from these repositories."
+  }
+}
+
 run "nobody_skips_the_limit" {
   command = plan
   variables {

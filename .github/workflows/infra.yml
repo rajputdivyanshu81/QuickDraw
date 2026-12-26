@@ -70,7 +70,7 @@ jobs:
           # The provider of AWS has 800 MB, so it is downloaded once and not for each folder
           export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/providers"
           mkdir "$TF_PLUGIN_CACHE_DIR"
-          for folder in bootstrap cloudflare modules/platform envs/staging envs/production; do
+          for folder in bootstrap cloudflare code-runner modules/platform envs/staging envs/production; do
             echo "::group::$folder"
             terraform -chdir="infra/terraform/$folder" init -backend=false
             terraform -chdir="infra/terraform/$folder" validate

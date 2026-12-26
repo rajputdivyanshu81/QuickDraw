@@ -71,6 +71,13 @@ run "names_agreed_with_helm" {
   }
 }
 
+run "network_rules_are_followed" {
+  assert {
+    condition     = jsondecode(module.eks.cluster_addons["vpc-cni"].configuration_values).enableNetworkPolicy == "true"
+    error_message = "The network rules of infra/helm do nothing, and Kubernetes does not say so. It has to be a text."
+  }
+}
+
 # RDS cannot make read replicas of a PostgreSQL whose password it keeps itself
 run "read_replicas_change_who_keeps_the_password" {
   variables {

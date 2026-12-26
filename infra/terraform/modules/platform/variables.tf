@@ -159,3 +159,39 @@ variable "daily_backup" {
     copy_days   = optional(number, 14)
   })
 }
+
+# ---- Emails, reminders and RabbitMQ ----
+
+variable "messaging" {
+  description = "Work in the background (messaging.tf). Without this there is nothing of it, and it costs nothing."
+  type = object({
+    # Turns on emails through Amazon SES. Each environment needs a domain of its own, for example mail-staging.example.com
+    ses_domain = optional(string)
+    # Where SES reports emails that came back. Only when the API already runs with EMAIL_EVENTS_TOPIC_ARN, see the README
+    api_hostname = optional(string)
+    # EventBridge Scheduler and a queue, in place of somebody who calls the API every hour
+    reminders = optional(bool, false)
+    # Amazon MQ: about 94 USD a month
+    rabbitmq = optional(bool, false)
+    # Who hears that an email or a reminder was given up
+    alarm_email = optional(string)
+  })
+  default = {}
+
+  validation {
+    condition     = alltrue([for host in [var.messaging.ses_domain, var.messaging.api_hostname] : host == null || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", host))])
+    error_message = "Write domains like mail.example.com: small letters, no https:// and no /."
+  }
+  validation {
+    condition     = var.messaging.api_hostname == null || var.messaging.ses_domain != null
+    error_message = "api_hostname does nothing without ses_domain."
+  }
+  validation {
+    condition = (
+      var.messaging.alarm_email == null
+      ? var.messaging.ses_domain == null && !var.messaging.reminders && !var.messaging.rabbitmq
+      : can(regex("^[^@ ]+@[^@ ]+\\.[^@ ]+$", var.messaging.alarm_email))
+    )
+    error_message = "Set alarm_email to an email address. Otherwise emails get lost and nobody hears of it."
+  }
+}

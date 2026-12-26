@@ -72,12 +72,28 @@ run "only_what_has_a_load_balancer_gets_an_address" {
   }
 }
 
+run "emails_can_be_checked" {
+  variables {
+    environments = {
+      production = { site_origins = ["https://example.com"], email_dns = { "a._domainkey.mail.example.com" = "a.dkim.amazonses.com" } }
+      staging    = { site_origins = ["https://staging.example.com"], email_dns = { "b._domainkey.mail-staging.example.com" = "b.dkim.amazonses.com" } }
+    }
+  }
+  assert {
+    condition = { for record in cloudflare_dns_record.email : record.name => "${record.type} ${record.content} ${record.proxied}" } == {
+      "a._domainkey.mail.example.com"         = "CNAME a.dkim.amazonses.com false"
+      "b._domainkey.mail-staging.example.com" = "CNAME b.dkim.amazonses.com false"
+    }
+    error_message = "SES cannot see that the domain is ours. Behind the proxy of Cloudflare nobody can."
+  }
+}
+
 run "works_without_a_domain" {
   variables {
     zone_id = null
   }
   assert {
-    condition     = length(cloudflare_dns_record.app) == 0 && length(cloudflare_ruleset.custom) == 0 && length(cloudflare_r2_bucket.pictures) == 2
+    condition     = length(cloudflare_dns_record.app) == 0 && length(cloudflare_dns_record.email) == 0 && length(cloudflare_ruleset.custom) == 0 && length(cloudflare_r2_bucket.pictures) == 2
     error_message = "Without a domain only the buckets and Turnstile should be made."
   }
 }

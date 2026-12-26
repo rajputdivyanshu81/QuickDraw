@@ -12,10 +12,11 @@ resource "aws_s3_bucket_versioning" "state" {
   }
 }
 
+# The key of S3 itself is free. An own KMS key costs 1 USD a month.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
   bucket = aws_s3_bucket.state.id
   rule {
-    # The key of S3 itself is free. An own KMS key costs 1 USD a month.
     apply_server_side_encryption_by_default {
       sse_algorithm = "AES256"
     }

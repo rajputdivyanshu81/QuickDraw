@@ -26,4 +26,5 @@ module "platform" {
   database     = { instance_class = "db.t4g.micro", max_storage_gib = 30 }
   cache        = { node_type = "cache.t4g.micro" }
   daily_backup = { enabled = false }
+  messaging    = var.messaging
 }

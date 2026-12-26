@@ -23,6 +23,8 @@ resource "aws_s3_bucket" "trail" {
   force_destroy = true # AWS writes into it all the time, so it is never empty on its own
 }
 
+# Private, and encrypted by S3 itself. An own key costs 1 USD a month and changes little.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "trail" {
   count  = var.enable_cloudtrail ? 1 : 0
   bucket = aws_s3_bucket.trail[0].id
@@ -118,7 +120,8 @@ resource "aws_s3_bucket_policy" "trail" {
   depends_on = [aws_s3_bucket_public_access_block.trail]
 }
 
-# Only management events, once: that copy is free. Data events and a second trail are not.
+# Only management events, once: that copy is free. Data events and a second trail are not. No own key, as for the bucket.
+#trivy:ignore:AWS-0015
 resource "aws_cloudtrail" "account" {
   count                         = var.enable_cloudtrail ? 1 : 0
   name                          = local.trail_name

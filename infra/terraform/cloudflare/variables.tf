@@ -27,6 +27,8 @@ variable "environments" {
     argocd_hostname  = optional(string)
     # The address that AWS gave the load balancer. Leave it out while there is none.
     load_balancer_hostname = optional(string)
+    # Only with emails through SES: terraform output platform, in the environment. The proof that the domain is ours.
+    email_dns = optional(map(string), {})
   }))
 
   validation {

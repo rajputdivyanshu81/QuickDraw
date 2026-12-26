@@ -1,5 +1,5 @@
 # One role for each program of the platform that talks to AWS. The names of the service accounts are agreed with
-# infra/helm. The roles of the apps are in app_secrets.tf.
+# infra/helm. The roles of our own servers are in app_secrets.tf and messaging.tf.
 
 module "pod_identity_load_balancer" {
   source  = "terraform-aws-modules/eks-pod-identity/aws"

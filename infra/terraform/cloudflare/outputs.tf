@@ -13,7 +13,7 @@ output "turnstile_site_key" {
   value       = cloudflare_turnstile_widget.site.sitekey
 }
 
-# The one secret that is in the state of Terraform: Cloudflare gives it back with the widget. That is why the
+# The one secret that is in this state: Cloudflare gives it back with the widget. That is why the
 # bucket of the state is private.
 output "turnstile_secret" {
   description = "For the API. terraform output -raw turnstile_secret"

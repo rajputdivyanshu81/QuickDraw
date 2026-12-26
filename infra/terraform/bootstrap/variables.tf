@@ -98,8 +98,12 @@ variable "plan_from" {
 # ---- Images ----
 
 variable "image_repositories" {
-  type    = set(string)
-  default = ["quickdraw/http-backend", "quickdraw/ws-backend", "quickdraw/ai-interviewer-agent", "quickdraw/migrate"]
+  description = "worker and code-runner stay empty, and cost nothing, until somebody uses them."
+  type        = set(string)
+  default = [
+    "quickdraw/http-backend", "quickdraw/ws-backend", "quickdraw/ai-interviewer-agent", "quickdraw/migrate",
+    "quickdraw/worker", "quickdraw/code-runner",
+  ]
 }
 
 variable "images_to_keep" {

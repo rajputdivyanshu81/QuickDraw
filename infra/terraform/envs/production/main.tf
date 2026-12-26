@@ -19,4 +19,5 @@ module "platform" {
   database     = var.database
   cache        = var.cache
   daily_backup = var.daily_backup
+  messaging    = var.messaging
 }

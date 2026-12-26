@@ -58,3 +58,18 @@ mock_resource "aws_launch_template" {
 mock_data "aws_eks_addon_version" {
   defaults = { version = "v1.0.0-eksbuild.1" }
 }
+mock_resource "aws_sns_topic" {
+  defaults = { arn = "arn:aws:sns:ap-south-1:123456789012:made-up" }
+}
+mock_resource "aws_scheduler_schedule_group" {
+  defaults = { arn = "arn:aws:scheduler:ap-south-1:123456789012:schedule-group/made-up" }
+}
+mock_resource "aws_sesv2_configuration_set" {
+  defaults = { arn = "arn:aws:ses:ap-south-1:123456789012:configuration-set/made-up" }
+}
+mock_resource "aws_sesv2_email_identity" {
+  defaults = { arn = "arn:aws:ses:ap-south-1:123456789012:identity/made-up", dkim_signing_attributes = { tokens = ["one", "two", "three"] } }
+}
+mock_resource "aws_mq_broker" {
+  defaults = { instances = [{ endpoints = ["amqps://b-made-up.mq.ap-south-1.on.aws:5671"] }] }
+}
