@@ -1,7 +1,7 @@
 # ADR 049: Releases, Room for 10,000 People, Linkerd and Chaos Mesh
 
 ## Status
-Accepted, and off until the two variables for AWS are set on GitHub. No image has been pushed yet. Nothing uses the numbers for 10,000 people. Linkerd and Chaos Mesh are off, and Linkerd should stay off for now.
+Accepted, and off until the variable `AWS_REGION` is set on GitHub. No image has been pushed yet. Nothing uses the numbers for 10,000 people. Linkerd and Chaos Mesh are off, and Linkerd should stay off for now.
 
 ## Context
 Nothing could be released to AWS: the images were built and checked on GitHub, and then thrown away (ADR 044). The chart takes one tag for all servers, the commit that they were built from. ECR refuses to change a tag that it has.
@@ -123,7 +123,7 @@ Staging has one drawing server when it is quiet, so there everybody waits for th
 - **Build again from the cache in the second job.** No files to keep, but when the cache is gone it pushes something that nobody checked.
 
 ## Consequences
-- **The number of the AWS account can be read in the log** once the repository is public, because GitHub writes variables into it. The rest of the log hides it. The number opens nothing by itself. To hide it everywhere, make it a secret with the same name, and write `secrets.` in place of `vars.` in the job that pushes. The conditions can only look at `AWS_REGION` then.
+- **The number of the AWS account is a secret on GitHub**, although it opens nothing by itself. Everybody can read the log of a public repository, and GitHub hides secrets there and not variables. A condition of a job cannot look at a secret, so `AWS_REGION` alone switches the workflows on. When the number is missing then, or was made a variable by mistake, they stop and say so.
 - While the repository is private, the free plan of GitHub counts the kept files: about 1 GB for a day, each time.
 - After a push AWS also scans each image. Nobody is told what it finds.
 - With the Redis that production starts with, the goal of 1,000 people is fine, and the room for 4,000 is not there: it needs a larger one from about 1,500 on.

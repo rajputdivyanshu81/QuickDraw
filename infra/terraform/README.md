@@ -172,10 +172,10 @@ terraform init -migrate-state
 
 Check that the three budgets are there before you go on: Billing > Budgets.
 
-Now GitHub may put images into ECR, and needs to know where. Settings > Secrets and variables > Actions > *Variables*: `AWS_ACCOUNT_ID` with your 12 numbers,
-and `AWS_REGION` with `ap-south-1`. No key is needed. Then Actions > *Publish images* > *Run workflow*, on `main`. It takes all six images and shows their tag
-and digests at the end. From then on each change of a server on `main` does this by itself. To stop it, delete one of the two variables.
-The log of a public repository can be read by everybody, and GitHub writes variables into it, so the number of your account can be seen there.
+Now GitHub may put images into ECR, and needs to know where. Settings > Secrets and variables > Actions. First under *Secrets*:
+`AWS_ACCOUNT_ID` with your 12 numbers. Then under *Variables*: `AWS_REGION` with `ap-south-1`, which switches it on. No key is needed. Then Actions >
+*Publish images* > *Run workflow*, on `main`. It takes all six images and shows their tag and digests at the end. From then on each change of a server on `main` does this by itself. To stop it, delete the variable.
+Everybody can read the log of a public repository. GitHub hides secrets in it and not variables, so the number has to be a secret.
 
 ### 2. cloudflare: buckets and Turnstile
 

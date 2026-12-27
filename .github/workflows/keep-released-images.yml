@@ -1,6 +1,6 @@
 # Gives the images that production uses a second tag, so that ECR does not delete them together with the old ones
 # (infra/terraform/bootstrap/ecr.tf, docs/decisions/049-release-and-growth.md).
-# Does nothing until the two variables of publish-images.yml are set, and like there: NEVER ADD pull_request HERE.
+# Does nothing until the variable AWS_REGION is set (publish-images.yml), and like there: NEVER ADD pull_request HERE.
 name: Keep released images
 
 on:
@@ -15,20 +15,28 @@ permissions:
 jobs:
   keep:
     name: Keep what production uses
-    if: ${{ github.ref == 'refs/heads/main' && vars.AWS_ACCOUNT_ID != '' && vars.AWS_REGION != '' }}
+    if: ${{ github.ref == 'refs/heads/main' && vars.AWS_REGION != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       id-token: write
     steps:
+      # GitHub hides a secret in the log, but not a variable
+      - name: Is the number of the AWS account there, and hidden?
+        env:
+          ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: |
+          if [ -z "$ACCOUNT" ]; then echo "::error::AWS_ACCOUNT_ID is missing. It has to be a secret of the repository, not a variable."; exit 1; fi
+          echo "::add-mask::$ACCOUNT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/quickdraw-github-image-push
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/quickdraw-github-image-push
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
 
