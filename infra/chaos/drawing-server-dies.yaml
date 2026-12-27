@@ -1,0 +1,14 @@
+# A drawing server is gone from one moment to the next.
+#
+# HAS TO STAY TRUE: only what was drawn in its last moment is lost, everybody is back within seconds, and after 70 seconds
+# nobody is still shown who has left (docs/decisions/038-several-servers.md).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata: { name: drawing-server-dies, namespace: quickdraw }
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: [quickdraw]
+    labelSelectors: { app.kubernetes.io/name: ws-backend }
+  gracePeriod: 0
