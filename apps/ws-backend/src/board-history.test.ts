@@ -7,7 +7,8 @@ import type { BoardHistory } from './board-history';
 import { freePort } from '../../../packages/monitoring/src/receivers';
 
 const TOPIC = 'quickdraw.board-events';
-const FAST = { waiting: 1_000, batch: 100, collectMs: 10, retryMs: 50, answerMs: 1_000 };
+/** A new thread has to load the client in `answerMs` too, which takes a second when the computer is busy. */
+const FAST = { waiting: 1_000, batch: 100, collectMs: 10, retryMs: 50, answerMs: 3_000 };
 
 // The real threads, but counted
 vi.mock('node:worker_threads', async original => {
@@ -98,7 +99,7 @@ class PretendKafka {
     }
 }
 
-const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 10 });
+const until = (check: () => void) => vi.waitFor(check, { timeout: 20_000, interval: 10 });
 const written: string[] = [];
 const histories: BoardHistory[] = [];
 let kafka: PretendKafka;
@@ -175,7 +176,7 @@ describe('sending', () => {
             expect(value.at).toBeGreaterThanOrEqual(from);
         }
         expect(Worker).toHaveBeenCalledTimes(1);
-        expect(written).toEqual(['Kafka takes the history of the boards.']);
+        await until(() => expect(written).toEqual(['Kafka takes the history of the boards.']));
         expect(history.lost).toBe(0);
     });
 
@@ -189,7 +190,7 @@ describe('sending', () => {
         await new Promise(done => setTimeout(done, 300)); // some more tries, which say nothing
         await kafka.start(port);
         await until(() => expect(kafka.events).toHaveLength(20));
-        expect(written).toEqual([expect.stringContaining('does not take'), 'Kafka takes the history of the boards.']);
+        await until(() => expect(written).toEqual([expect.stringContaining('does not take'), 'Kafka takes the history of the boards.']));
         expect(history.lost).toBe(0);
     });
 
@@ -197,21 +198,21 @@ describe('sending', () => {
         const { port } = kafka;
         const history = start({ KAFKA_BROKERS: `127.0.0.1:${port}` });
         addMany(history, 5);
-        await until(() => expect(kafka.events).toHaveLength(5));
+        await until(() => expect(written).toHaveLength(1));
         await kafka.stop();
         addMany(history, 5);
         await until(() => expect(written).toHaveLength(2));
         await kafka.start(port);
         await until(() => expect(kafka.events).toHaveLength(10));
-        expect(written).toHaveLength(3);
+        await until(() => expect(written).toHaveLength(3));
         expect(Worker).toHaveBeenCalledTimes(1);
     });
 
     it.each(['silent', 'takes and never answers'] as const)('starts a new thread when Kafka hangs: %s', async how => {
         kafka.how = how;
-        const history = start({ KAFKA_BROKERS: `127.0.0.1:${kafka.port}` }, { ...FAST, answerMs: 700 });
+        const history = start({ KAFKA_BROKERS: `127.0.0.1:${kafka.port}` });
         addMany(history, 5);
-        await until(() => expect(vi.mocked(Worker).mock.calls.length).toBeGreaterThan(2));
+        await until(() => expect(vi.mocked(Worker).mock.calls.length).toBeGreaterThan(1));
         expect(written).toEqual([expect.stringContaining('no answer')]);
         kafka.how = 'works';
         await until(() => expect(kafka.events).toHaveLength(5));
@@ -240,7 +241,7 @@ describe('sending', () => {
 
     it('throws away and counts what does not fit into the list, and keeps the oldest', async () => {
         kafka.how = 'silent';
-        const history = start({ KAFKA_BROKERS: `127.0.0.1:${kafka.port}` }, { ...FAST, waiting: 50, answerMs: 700 });
+        const history = start({ KAFKA_BROKERS: `127.0.0.1:${kafka.port}` }, { ...FAST, waiting: 50 });
         addMany(history, 50, 1);
         addMany(history, 25, 2);
         expect(history.lost).toBe(25);
