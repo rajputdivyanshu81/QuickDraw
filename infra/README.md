@@ -68,8 +68,8 @@ off at first. An empty secret counts as broken, and Argo CD then stops in front 
 In `helm/quickdraw/values-staging.yaml`:
 
 - `hosts`: your addresses for the API and the drawing server.
-- `image.tag`: the commit that the images were built from. They must be in ECR as `quickdraw/http-backend`, `quickdraw/ws-backend`,
-  `quickdraw/ai-interviewer-agent` and `quickdraw/migrate`, and with the worker also `quickdraw/worker`. **No workflow puts them there yet.** Until then, build and push them by hand, for `linux/amd64`.
+- `image.tag`: the commit that the images were built from, all 40 letters and numbers of it. [Publish images](../.github/workflows/publish-images.yml) puts them into ECR
+  after each change of a server on `main`, once GitHub knows your account ([how](terraform/README.md#1-bootstrap-first-the-emails-about-money)). Its page on GitHub shows the tag.
 - `config`: what is not secret. The names are explained in `apps/*/.env.example`.
 - `network`: only if you changed the network in Terraform (`data_subnet_cidrs`).
 
@@ -133,8 +133,9 @@ that you gave to Cloudflare for origin pulls. So before `origin_pulls = true` in
 
 ## A new version
 
-1. Images are built from a commit on `main` and pushed to ECR.
-2. A pull request changes `image.tag` in `helm/quickdraw/values-staging.yaml`, later in `values-production.yaml`.
+1. GitHub builds the images from a commit on `main`, starts and scans them, and pushes them to ECR (`Publish images` under Actions). A commit that changes no server gets none.
+2. A pull request changes `image.tag` in `helm/quickdraw/values-staging.yaml`, later in `values-production.yaml`. ECR keeps the newest 50 of each, so do not
+   let production fall further behind than that.
 3. Argo CD first changes the tables. If that fails, it stops, and the old version goes on.
 4. **The API** gives 5%, 25% and 50% of the requests to the new version, for five minutes each. **The drawing server** changes one server after another.
 5. If too many requests fail or are slow, everything goes back by itself. You see it in the alert `QuickDrawUpdateStopped`.

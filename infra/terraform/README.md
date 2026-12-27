@@ -172,6 +172,11 @@ terraform init -migrate-state
 
 Check that the three budgets are there before you go on: Billing > Budgets.
 
+Now GitHub may put images into ECR, and needs to know where. Settings > Secrets and variables > Actions > *Variables*: `AWS_ACCOUNT_ID` with your 12 numbers,
+and `AWS_REGION` with `ap-south-1`. No key is needed. Then Actions > *Publish images* > *Run workflow*, on `main`. It takes all six images and shows their tag
+and digests at the end. From then on each change of a server on `main` does this by itself. To stop it, delete one of the two variables.
+The log of a public repository can be read by everybody, and GitHub writes variables into it, so the number of your account can be seen there.
+
 ### 2. cloudflare: buckets and Turnstile
 
 Make an API token in the dashboard with these rights, and nothing else: Workers R2 Storage, Turnstile, and Access: Apps
@@ -305,7 +310,8 @@ To turn a part off, first take its settings away from the servers. **Turning off
 Java and C++ of people go to free public services, until this is there. Read [ADR 040](../../docs/decisions/040-own-code-runner.md) first. **Nothing of it was tried on AWS.**
 
 1. In `bootstrap`, apply once more, if `quickdraw/code-runner` is not in ECR yet.
-2. Build the image and push it. AWS can only read layers with gzip, which is what Docker does by itself.
+2. The image comes from GitHub: Actions > *Publish images* > *Run workflow*, with *Build everything again* for the newest fixes. At the end it shows the digest of
+   `quickdraw/code-runner`. By hand it goes like this. AWS can only read layers with gzip, which is what Docker does by itself.
 
    ```bash
    repository=<account>.dkr.ecr.ap-south-1.amazonaws.com/quickdraw/code-runner

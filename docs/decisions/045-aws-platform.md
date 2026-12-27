@@ -37,7 +37,7 @@ On Render there is one drawing server and one API. An update disconnects everybo
 - **What was checked, all without an account:** Terraform with made-up answers of AWS, all charts against the real descriptions of their fields, the alerts, and the real Envoy and log collector.
 - **What nobody has seen yet:** whether AWS accepts it all, how long it takes, and whether the numbers for memory and scaling are right. The first run in staging shows it, and then the load tests (ADR 046).
 - Kubernetes costs money at night too, also when nobody is there. `infra/terraform/README.md` has the prices.
-- No workflow puts images into ECR yet, and the images are only for `linux/amd64`.
+- The images are only for `linux/amd64`. The workflow that puts them into ECR came later (ADR 049).
 - The numbers of the voice interviewer are not measured.
 - While the repository is private, Argo CD needs a key to read it.
 - A new setting in an `.env.example` also has to be in the chart. A check fails when it is forgotten.

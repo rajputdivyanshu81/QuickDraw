@@ -1,19 +1,33 @@
-# Builds the images of the servers, starts each one, and looks for known holes. Nothing is published.
+# Builds the images of the servers, starts each one, and looks for known holes. Nothing is published here:
+# publish-images.yml calls this on main, and then pushes what it left behind.
 name: Images
 
 on:
   pull_request:
     branches: ["main"]
-  push:
-    branches: ["main"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      keep:
+        description: Keep the finished images for a day, so that another job can push them
+        type: boolean
+        default: false
+      fresh:
+        description: Take nothing from an earlier build
+        type: boolean
+        default: false
+    outputs:
+      apps:
+        description: Which images were built, as a list
+        value: ${{ jobs.changes.outputs.apps }}
 
 permissions:
   contents: read
 
+# On main each commit counts for itself. The next one may change nothing here, and then nobody would build the first.
 concurrency:
-  group: images-${{ github.ref }}
-  cancel-in-progress: true
+  group: images-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The digest as well: a tag can be moved to something else
@@ -35,7 +49,7 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" "$TRIVY" fs /repo --scanners secret,misconfig \
             --tf-exclude-downloaded-modules --severity CRITICAL,HIGH --exit-code 1
 
-  # Most pull requests change only the site. Building every image for those would use up our free minutes.
+  # Most changes are only for the site. Building every image for those would use up our free minutes.
   changes:
     name: See which images can have changed
     runs-on: ubuntu-latest
@@ -45,15 +59,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2 # with the commit before, to compare
+          fetch-depth: 0 # with the commits before, to compare
           persist-credentials: false
 
       - id: changed
         env:
-          EVENT: ${{ github.event_name }}
+          # What main was before. Empty when somebody started this by hand.
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: |
           # Also yes when git cannot tell
-          changed() { [ "$EVENT" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- "$@"; }
+          changed() { ! git diff --quiet "${BEFORE:-unknown}" HEAD -- "$@"; }
           apps=()
           if changed .github/workflows/images.yml .github/scripts/check-image.sh Dockerfile .dockerignore \
             package.json pnpm-lock.yaml pnpm-workspace.yaml packages \
@@ -91,6 +106,9 @@ jobs:
           tags: ${{ matrix.app }}:check
           load: true
           push: false
+          # Without the extra entry about its origin. AWS wants one plain image for the code runner.
+          provenance: false
+          no-cache: ${{ inputs.fresh || false }}
           cache-from: type=gha,scope=${{ matrix.app }}
           # Only main writes it. Pull requests read it, and do not fill the 10 GB that we have.
           cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,mode=max,scope={0}', matrix.app) || '' }}
@@ -139,3 +157,13 @@ jobs:
               --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 || code=1
           done
           exit $code
+
+      # The same files that were just started and scanned, and only when all of that went well
+      - name: Keep them for the job that pushes
+        if: inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.app }}
+          path: ${{ runner.temp }}/images/*.tar
+          if-no-files-found: error
+          retention-days: 1
