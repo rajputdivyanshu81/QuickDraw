@@ -17,7 +17,7 @@ Nothing reads this history yet. So it must not cost anything: no drawing may wai
 
 **The room number is the key**, so all events of a board are in one partition. Events from one server are in order. Two servers that write about the same board at the same moment are only about in order, and `at` is the clock of each server.
 
-**Kept for 30 days, then gone.** Kafka only deletes whole files, and never the one it writes to. So a file is closed after a day at the latest, and an event is gone after 31 days. When there is so much that the disk could fill up, the oldest go earlier.
+**Kept for 30 days, then gone.** Kafka only deletes whole files, once the newest event in them is old enough. A file holds one day at most, so an event is gone after 31 days. When there is so much that the disk could fill up, the oldest go earlier.
 
 ### Deleting an account
 **There is nothing to delete in Kafka, but the events are not anonymous.** While a board exists, our database knows whose it is. Who has both can see when a board was used, and that is about a person. That is why the time is short.
@@ -53,7 +53,7 @@ The privacy page does not mention this history. It needs a sentence before the o
 It is a young project with a release every week. That is one more reason for the thread and for the exact version.
 
 ### The broker on AWS
-**Amazon MSK with the smallest standard brokers, one in each zone**, in `infra/terraform/modules/platform/kafka.tf`, behind `kafka = false`.
+**Amazon MSK with the smallest standard brokers, one in each zone**, in `infra/terraform/modules/platform/kafka.tf`, off until `kafka = { enabled = true }`.
 
 - **MSK Serverless** has nothing to size, but only lets in who logs in with IAM. The drawing server would need a role and AWS code that signs, only for that. We would also have to make the topic from a program.
 - **MSK Express** is made for much more: its smallest machine is several times larger.

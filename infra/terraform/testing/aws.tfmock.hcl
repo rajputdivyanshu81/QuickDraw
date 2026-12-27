@@ -73,3 +73,9 @@ mock_resource "aws_sesv2_email_identity" {
 mock_resource "aws_mq_broker" {
   defaults = { instances = [{ endpoints = ["amqps://b-made-up.mq.ap-south-1.on.aws:5671"] }] }
 }
+mock_resource "aws_msk_cluster" {
+  defaults = {
+    arn                          = "arn:aws:kafka:ap-south-1:123456789012:cluster/made-up/00000000-0000-0000-0000-000000000000-1"
+    bootstrap_brokers_sasl_scram = "b-1.made-up.kafka.ap-south-1.amazonaws.com:9096,b-2.made-up.kafka.ap-south-1.amazonaws.com:9096"
+  }
+}

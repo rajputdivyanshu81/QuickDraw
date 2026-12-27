@@ -27,4 +27,5 @@ module "platform" {
   cache        = { node_type = "cache.t4g.micro" }
   daily_backup = { enabled = false }
   messaging    = var.messaging
+  kafka        = var.kafka
 }

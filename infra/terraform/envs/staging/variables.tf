@@ -28,3 +28,12 @@ variable "messaging" {
   })
   default = {}
 }
+
+variable "kafka" {
+  description = "A history of the boards in Amazon MSK. Off without it. Explained in modules/platform/variables.tf."
+  type = object({
+    enabled          = optional(bool, false)
+    password_version = optional(number, 1)
+  })
+  default = {}
+}
