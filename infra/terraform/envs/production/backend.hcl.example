@@ -1,2 +1,2 @@
-# Copy to backend.hcl. The name is: terraform -chdir=../../bootstrap output -raw state_bucket
+# Copy to backend.hcl and put in the number of your AWS account.
 bucket = "quickdraw-tfstate-<your account number>"

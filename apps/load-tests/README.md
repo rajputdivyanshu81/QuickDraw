@@ -71,7 +71,15 @@ k6 run --no-usage-report \
 - **The guard:** the scripts only run against your own computer, or a host that `TEST_SYSTEM` names in full. They never run against `onrender.com` and `vercel.app`, whatever the settings say. They cannot know that a name of your own leads to the live app, so look twice at what you write there.
 - **Where k6 runs:** on a machine of its own, near the servers but never on the same machines. When `k6_late_ms` fails, that machine is too small. Then use several, each with its own part: `--execution-segment 0:1/2` and `--execution-segment 1/2:1`, both with `--execution-segment-sequence 0,1/2,1`. The parts share one file of logins without using a login twice.
 - **The limits of the gateway** (`rateLimits` in the chart) count for each address, and all these people come from one. Without higher limits in the test system, you measure the limit. For the API, `turned_away` shows it.
-- **Only a test system with an empty database of its own**, with a name that starts with `load` (`database.name` in the chart). Each run leaves its boards and people there.
+- **Cloudflare has a limit of its own**, but only for the API: 300 requests in 10 seconds from one address (`requests_per_10_seconds` in `infra/terraform/cloudflare`). Raise it for the test, and set it back afterwards: it holds for the whole domain, so also for a live app there.
+- **Only a test system with an empty database of its own**, with a name that starts with `load` (`database.name` in the chart). Each run leaves its boards and people there. On AWS, make it before you change `database.name`, and change `secretsRevision` in the same commit, or the servers go on asking for the old one. To make it, log in to PostgreSQL as in [step 4 of the Terraform guide](../../infra/terraform/README.md#4-users-in-the-database). When the two users are there, run these lines, and then once more the four lines from `ALTER SCHEMA` on:
+
+  ```sql
+  CREATE DATABASE load_test;
+  \connect load_test
+  GRANT CREATE ON DATABASE load_test TO quickdraw_owner;
+  ```
+
 - To load both servers at once, start `drawing.js` and `api.js` at the same time with the same file of logins. It needs enough for both together.
 
 ### Test logins

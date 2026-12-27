@@ -42,6 +42,24 @@ run "staging_is_small" {
   }
 }
 
+run "versions_stay_as_they_are" {
+  assert {
+    condition     = module.platform.versions == { kubernetes = "1.36", postgresql = "17" }
+    error_message = "Another version by default. That changes what is already running."
+  }
+}
+
+run "versions_can_be_chosen" {
+  variables {
+    kubernetes_version     = "1.35"
+    database_major_version = "16"
+  }
+  assert {
+    condition     = module.platform.versions == { kubernetes = "1.35", postgresql = "16" }
+    error_message = "A version does not reach the module."
+  }
+}
+
 # The list of settings is written down here and in the module. Both have to know the same ones.
 run "emails_and_reminders_can_be_turned_on" {
   variables {

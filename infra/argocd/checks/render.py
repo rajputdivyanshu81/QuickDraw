@@ -171,7 +171,7 @@ chart = yaml.safe_load((chart_of(app['spec']['sources'][0]) / 'values.yaml').rea
 path = out / 'quickdraw-all.values'
 path.write_text(yaml.safe_dump({
     'config': {server: {name: value or 'turned-on' for name, value in settings.items()} for server, settings in chart['config'].items()},
-    'worker': {'enabled': True}, 'network': {'rabbitmqCidrs': ['10.0.0.0/24']},
+    'aiInterviewerAgent': {'enabled': True}, 'worker': {'enabled': True}, 'network': {'rabbitmqCidrs': ['10.0.0.0/24']},
 }), encoding='utf8')
 text = render(app, '--values', path)
 (out / 'quickdraw-all.yaml').write_text(text, encoding='utf8')
