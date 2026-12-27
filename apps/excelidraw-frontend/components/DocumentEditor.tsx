@@ -17,6 +17,7 @@ const STYLES = [
 
 const EMPTY = "<div><br></div>";
 const POLL_MS = 2500;
+const RETRY_MS = 5000;
 
 export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = false, template }: {
     roomId: string;
@@ -36,6 +37,8 @@ export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = f
     const [isSaving, setIsSaving] = useState(false);
     const [saveFailed, setSaveFailed] = useState(false);
     const [saved, setSaved] = useState(false);
+    /** Goes up when a save failed that can work later. */
+    const [tries, setTries] = useState(0);
     const editorRef = useRef<HTMLDivElement>(null);
     const lastPushedContent = useRef("");
     /** Typed here and not saved yet. Nothing from the server may replace it. */
@@ -117,13 +120,16 @@ export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = f
             } catch (e) {
                 console.error("Failed to save document", e);
                 setSaveFailed(true);
+                // The server or its database is away for a moment. What it refused would be refused again.
+                const status = (e as { response?: { status: number } }).response?.status;
+                if (status === undefined || status >= 500) setTries(n => n + 1);
             } finally {
                 setIsSaving(false);
             }
-        }, 1000); // 1s debounce
+        }, saveFailed ? RETRY_MS : 1000); // 1s debounce
 
         return () => clearTimeout(timeoutId);
-    }, [content, roomId, getToken]);
+    }, [content, roomId, getToken, tries]);
 
     const handleInput = () => {
         if (editorRef.current) {

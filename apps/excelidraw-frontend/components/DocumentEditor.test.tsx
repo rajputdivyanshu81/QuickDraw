@@ -62,6 +62,22 @@ it("saves what was typed, and shows what others typed", async () => {
     expect(notes().innerHTML).toBe("<p>theirs</p>");
 });
 
+it("saves again by itself when the server was away, but not what it refused", async () => {
+    await show();
+    http.put.mockRejectedValueOnce(new Error("away")).mockRejectedValueOnce({ response: { status: 500 } });
+    await type("<p>mine</p>");
+    await wait(1000);
+    expect(server).toBe("<p>saved</p>");
+    await wait(6_000);
+    await wait(6_000);
+    expect(server).toBe("<p>mine</p>");
+    http.put.mockClear();
+    http.put.mockRejectedValue({ response: { status: 403 } });
+    await type("<p>more</p>");
+    await wait(30_000);
+    expect(http.put).toHaveBeenCalledTimes(1);
+});
+
 it.each([0, 1200])("keeps what was typed while an older answer was on its way, %i ms later", async (late) => {
     await show();
     server = "<p>theirs</p>";
