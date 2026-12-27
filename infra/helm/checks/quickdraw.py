@@ -2,7 +2,9 @@
 network rules that the network of AWS understands in another way.
 
     quickdraw.py <quickdraw.yaml or quickdraw-all.yaml from render.py>
+    quickdraw.py <quickdraw-10000.yaml from render.py> infra/argocd/apps/values-10000.yaml
 """
+import functools
 import pathlib
 import re
 import sys
@@ -124,21 +126,25 @@ for workload in workloads:
                 wrong.append(f'{name} could ask the machine for its AWS keys')
 
 # ---- 3. The alerts and the dashboard use numbers of the chart, which are written down there a second time ----
-def values(chart):
+parts = yaml.safe_load(open(sys.argv[2], encoding='utf8'))['parts'] if len(sys.argv) > 2 else {}
+
+
+def values(chart, part):
     """The values of a chart for this environment, as far as this check needs them."""
     def merge(a, b):
         return {**a, **{k: merge(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v for k, v in b.items()}}
     environment = named('ConfigMap', 'ws-backend')['data']['SENTRY_ENVIRONMENT']
-    return merge(*(yaml.safe_load((chart / name).read_text(encoding='utf8')) for name in ('values.yaml', f'values-{environment}.yaml')))
+    files = (yaml.safe_load((chart / name).read_text(encoding='utf8')) for name in ('values.yaml', f'values-{environment}.yaml'))
+    return functools.reduce(merge, [*files, parts.get(part, {}).get('values', {})])
 
 
-chart, monitoring = values(repo / 'infra/helm/quickdraw'), repo / 'infra/argocd/platform/monitoring'
+chart, monitoring = values(repo / 'infra/helm/quickdraw', 'quickdraw'), repo / 'infra/argocd/platform/monitoring'
 api, ws = chart['httpBackend'], chart['wsBackend']
 same = {
     'wsConnections': ws['maxConnections'], 'wsMaxServers': ws['maxReplicas'], 'wsMessageP95Seconds': ws['canary']['maxP95MessageSeconds'],
     'apiP95Seconds': api['canary']['maxP95Seconds'], 'slowRoutes': api['canary']['slowRoutes'],
 }
-limits = values(monitoring)['limits']
+limits = values(monitoring, 'monitoring-config')['limits']
 for name in sorted(set(same) | set(limits)):
     if same.get(name) != limits.get(name):
         wrong.append(f'limits.{name} of the alerts is {limits.get(name)}, and in infra/helm/quickdraw it is {same.get(name)}')

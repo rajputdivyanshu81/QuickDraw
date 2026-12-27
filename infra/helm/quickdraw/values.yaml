@@ -157,6 +157,7 @@ wsBackend:
   terminationSeconds: 90
   canary:
     # One server at a time: each step moves only the people of that server.
+    maxSurge: 1
     steps:
       - setWeight: 10
       - pause: { duration: 10m }

@@ -22,9 +22,9 @@ spec:
     matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
   strategy:
     canary:
-      # One new server first, and only then one old server stops. Its people connect again by themselves.
+      # A new server first, and only then an old one stops. Its people connect again by themselves.
       # No weights at the gateway: they would only count for new connections, which are few.
-      maxSurge: 1
+      maxSurge: {{ $v.canary.maxSurge }}
       maxUnavailable: 0
       steps: {{- toYaml $v.canary.steps | nindent 8 }}
       analysis:

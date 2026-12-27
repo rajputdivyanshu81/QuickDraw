@@ -45,6 +45,7 @@ kubeconform -strict -summary -n 16 -skip CustomResourceDefinition -kubernetes-ve
 step "Do the servers get what they need?"
 "$PYTHON" infra/helm/checks/quickdraw.py "$all/quickdraw.yaml"
 "$PYTHON" infra/helm/checks/quickdraw.py "$all/quickdraw-all.yaml"
+"$PYTHON" infra/helm/checks/quickdraw.py "$all/quickdraw-10000.yaml" infra/argocd/apps/values-10000.yaml
 
 step "Is anything unsafe in our own parts?"
 mkdir "$out/own"

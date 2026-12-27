@@ -1,5 +1,6 @@
 {{/*
 What only this cluster knows: names that terraform gives out. Everything else is in the values of each part.
+`values` of a part go below it (values-10000.yaml).
 The names have to be the same as in infra/terraform/modules/platform. The programs of the platform have no roles
 here: Pod Identity links them to their service accounts by itself.
 */}}
@@ -38,5 +39,5 @@ here: Pod Identity links them to their service accounts by itself.
   "secrets" (dict "region" $v.region "roleArns" $roles)
   "database" (dict "host" (required "databaseHost is missing, see infra/README.md" (trimPrefix "DATABASE_HOST" $v.databaseHost))) }}
 {{- end }}
-{{- toYaml $values }}
+{{- toYaml (mergeOverwrite (deepCopy (.part.values | default dict)) $values) }}
 {{- end }}

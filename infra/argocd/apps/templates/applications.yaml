@@ -1,7 +1,7 @@
 {{- $env := required "environment is missing" .Values.environment }}
 {{- range $name, $part := .Values.parts }}
 {{- if ne (toString $part.enabled) "false" }}
-{{- $cluster := include "apps.clusterValues" (dict "root" $ "name" $name) }}
+{{- $cluster := include "apps.clusterValues" (dict "root" $ "name" $name "part" $part) }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application

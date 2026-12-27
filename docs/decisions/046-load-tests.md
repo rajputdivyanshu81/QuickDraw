@@ -27,7 +27,7 @@ The settings in the chart say how many people one server carries and when a new 
 ## Consequences
 - **What was tried.** All on one laptop, with two copies of each server and up to 200 people. This shows that the scripts work and what gets lost, but not how many people a server on AWS carries. The `steady` and `long` runs were never started.
 - They found that a server that stopped lost the drawings of its last moment. That is fixed (ADR 038).
-- The numbers in the chart stay guesses until the runs in `apps/load-tests/README.md` are done on AWS. With today's numbers there is room for 4,000 people on boards, so for 10,000 the chart needs more.
+- The numbers in the chart stay guesses until the runs in `apps/load-tests/README.md` are done on AWS. With today's numbers there is room for 4,000 people on boards, so for 10,000 the chart needs more (ADR 049).
 - Since ADR 049 the chart can give the test key to the servers of staging. Production refuses it.
 - When the site sends something new or more often, `lib/habits.js` has to follow. Nothing checks that.
 - When the live app moves to its own domain, this domain has to be added in `lib/address.js`.

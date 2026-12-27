@@ -4,8 +4,8 @@ and fills in our values.
     render.py <environment> <new folder>
 
 Then it checks that every project allows what its applications make. Argo CD would only say so during the update.
-In the folder: one file for each application, quickdraw-all.yaml with the parts and settings that are off today, and
-schemas/ made from the CRDs of exactly these versions.
+In the folder: one file for each application, quickdraw-all.yaml with the parts and settings that are off today,
+<part>-10000.yaml for each part that values-10000.yaml changes, and schemas/ made from the CRDs of exactly these versions.
 """
 import copy
 import json
@@ -150,7 +150,13 @@ for name in root['source']['helm']['valueFiles']:
     args += ['--values', repo / root['source']['path'] / name]
 for p in root['source']['helm']['parameters']:
     args += ['--set-string', f'{p["name"]}={mine[p["value"]]}']
-own = documents(helm('template', 'root', repo / root['source']['path'], '--namespace', root['destination']['namespace'], *args))
+
+
+def root_objects(*more):
+    return documents(helm('template', 'root', repo / root['source']['path'], '--namespace', root['destination']['namespace'], *args, *more))
+
+
+own = root_objects()
 (out / 'apps.yaml').write_text(yaml.safe_dump_all(own), encoding='utf8')
 projects = {p['metadata']['name']: p for p in own if p['kind'] == 'AppProject'}
 apps = sorted((a for a in own if a['kind'] == 'Application'), key=lambda a: int(a['metadata']['annotations']['argocd.argoproj.io/sync-wave']))
@@ -171,6 +177,16 @@ for app in apps:
                 cluster_kinds.add(item['spec']['names']['kind'])
     made.append((app, items))
     print(f'{app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]:>3} {app["metadata"]["name"]}: {len(items)} objects', flush=True)
+# With the numbers for 10,000 people
+path = repo / root['source']['path'] / 'values-10000.yaml'
+changed = yaml.safe_load(path.read_text(encoding='utf8'))['parts']
+for app in root_objects('--values', path):
+    name = app['metadata']['name']
+    if app['kind'] == 'Application' and name in changed:
+        text = render(app)
+        (out / f'{name}-10000.yaml').write_text(text, encoding='utf8')
+        made.append((app, documents(text)))
+        print(f'  - {name} for 10,000 people: {len(made[-1][1])} objects', flush=True)
 # Our own chart once more with everything turned on, so that a part that is off today works on the day when we need it
 app = next(a for a in apps if a['metadata']['name'] == 'quickdraw')
 chart = yaml.safe_load((chart_of(app['spec']['sources'][0]) / 'values.yaml').read_text(encoding='utf8'))
