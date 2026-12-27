@@ -4,11 +4,11 @@ name: Infra
 on:
   pull_request:
     branches: ["main"]
-    # The names of the settings too: a new one also has to reach the servers in the cluster
-    paths: ["infra/**", ".github/workflows/infra.yml", "apps/*/.env.example"]
+    # The names of the settings too: a new one also has to reach the servers in the cluster. The last one is copied into the chart.
+    paths: ["infra/**", ".github/workflows/infra.yml", "apps/*/.env.example", "apps/load-tests/login/test-key.mjs"]
   push:
     branches: ["main"]
-    paths: ["infra/**", ".github/workflows/infra.yml", "apps/*/.env.example"]
+    paths: ["infra/**", ".github/workflows/infra.yml", "apps/*/.env.example", "apps/load-tests/login/test-key.mjs"]
   workflow_dispatch:
 
 permissions:

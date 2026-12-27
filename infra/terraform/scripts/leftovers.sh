@@ -50,6 +50,7 @@ for region in $REGIONS; do
   ask "Redis / Valkey" elasticache describe-replication-groups --query 'ReplicationGroups[].[ReplicationGroupId,CacheNodeType]'
   ask "Copies of Redis / Valkey" elasticache describe-snapshots --query 'Snapshots[].SnapshotName'
   ask "RabbitMQ (Amazon MQ, about 94 USD a month)" mq list-brokers --query 'BrokerSummaries[].[BrokerName,HostInstanceType,BrokerState]'
+  ask "Kafka (Amazon MSK, paid by the hour)" kafka list-clusters-v2 --query 'ClusterInfoList[].[ClusterName,ClusterType,State]'
   ask "Backups in AWS Backup" backup list-backup-vaults --query 'BackupVaultList[?NumberOfRecoveryPoints>`0`].[BackupVaultName,NumberOfRecoveryPoints]'
   ask "Secrets (0.40 USD a month each)" secretsmanager list-secrets --query 'SecretList[].Name'
   ask "Alarms (0.10 USD a month each)" cloudwatch describe-alarms --query 'MetricAlarms[].AlarmName'

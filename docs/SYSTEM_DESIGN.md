@@ -30,11 +30,12 @@ Pointers and the laser are sent at most 20 times a second and never saved.
 - **Several servers.** With `REDIS_URL` set, a room can be open on more than one drawing server. Redis carries the messages between them and counts the limits of the API. It never holds the only copy of anything.
 - **A server that stops** first waits for the drawings that are on their way (ADR 038).
 - **Database.** Every search for the drawings of a board uses an index. Pictures can be kept in a store like Cloudflare R2 instead of the database (ADR 042).
-- **Later.** Copies of the database for reading, and `Chat` in parts, when the load tests show that they are needed. The tests are in [apps/load-tests](../apps/load-tests/README.md).
+- **Ready and off.** A read-only copy of the database for large downloads, never for questions about who may enter (ADR 047). A history of the boards in Kafka, with room number, kind of change and time (ADR 048). Linkerd and Chaos Mesh (ADR 049).
+- **Later.** `Chat` in parts, when it no longer fits into the memory of the database. On the way to 10,000 people Redis limits us first: the pointers of a room should be sent together. The tests are in [apps/load-tests](../apps/load-tests/README.md).
 
 ## Where it runs
 
-Now the site is on Vercel, the two servers are on Render and the database is on Neon. Everything for a larger setup on AWS and Cloudflare is written down in [infra](../infra/README.md). It runs the same code with other settings.
+Now the site is on Vercel, the two servers are on Render and the database is on Neon. Everything for a larger setup on AWS and Cloudflare is written down in [infra](../infra/README.md). It runs the same code with other settings. GitHub builds and checks the images of the servers, and puts them into the image store of AWS once it knows the account.
 
 ## Security
 

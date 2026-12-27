@@ -31,13 +31,13 @@ On Render there is one drawing server and one API. An update disconnects everybo
 - **ECS or App Runner.** Less to look after. But Argo Rollouts, KEDA and Envoy Gateway need Kubernetes, and the owner wants to learn and show that.
 - **Everything in Terraform, also what runs in the cluster.** One tool less. But Terraform changes things only when somebody runs it, and does not notice when something is different later.
 - **An AWS load balancer that reads requests (ALB) and no Envoy.** It cannot leave the login out of its log.
-- **A service mesh (Linkerd) from the start.** It encrypts between the servers. It comes with the step for 10,000 people, together with Kafka and read replicas.
+- **A service mesh (Linkerd) from the start.** It encrypts between the servers. It comes with the step for 10,000 people, together with Kafka and read replicas (ADR 049).
 
 ## Consequences
 - **What was checked, all without an account:** Terraform with made-up answers of AWS, all charts against the real descriptions of their fields, the alerts, and the real Envoy and log collector.
 - **What nobody has seen yet:** whether AWS accepts it all, how long it takes, and whether the numbers for memory and scaling are right. The first run in staging shows it, and then the load tests (ADR 046).
 - Kubernetes costs money at night too, also when nobody is there. `infra/terraform/README.md` has the prices.
-- No workflow puts images into ECR yet, and the images are only for `linux/amd64`.
+- The images are only for `linux/amd64`. The workflow that puts them into ECR came later (ADR 049).
 - The numbers of the voice interviewer are not measured.
 - While the repository is private, Argo CD needs a key to read it.
 - A new setting in an `.env.example` also has to be in the chart. A check fails when it is forgotten.

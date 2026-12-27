@@ -92,7 +92,23 @@ The servers ask Clerk for the public key that logins are signed with, and then c
 
 A real login does not work there, and these logins work nowhere else. `test-key.mjs` ends the server when the name of its database does not start with `load`, so it cannot run beside the real data by mistake. Treat `logins.json` like a password all the same: whoever has it can use the test system.
 
-The chart in `infra/helm` has no place for this ConfigMap yet.
+In the cluster of staging, the chart in `infra/helm` does all this. Production refuses it.
+
+1. Make a database next to the usual one, as `quickdraw_admin` ([how to get in](../../infra/terraform/README.md#4-users-in-the-database)):
+   `CREATE DATABASE load_test OWNER quickdraw_owner;`, then `\c load_test`, and the three lines from there that begin with `GRANT USAGE` and `ALTER DEFAULT PRIVILEGES`.
+2. On a branch of its own ([how](../../infra/README.md#a-new-version)), in `infra/helm/quickdraw/values-staging.yaml`:
+
+   ```yaml
+   database: { name: load_test }
+   loadTest:
+     publicKey: '{"kty":"RSA", ...}'   # the whole text of public-key.json, which is no secret. logins.json is one.
+   rateLimits:                         # all these people come from one address
+     api: { requests: 1000000, unit: Minute }
+     ws: { requests: 1000000, unit: Minute }
+   ```
+
+3. Wait until the update is over. New logins need a new key, and with it the servers start again.
+4. Afterwards go back to `main`, and `DROP DATABASE load_test;`.
 
 The logins have a name in them, so the servers do not look it up. With real people each copy asks Clerk for a name once in 10 minutes for each person. That is not measured.
 

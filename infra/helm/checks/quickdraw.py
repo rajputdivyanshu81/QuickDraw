@@ -2,7 +2,9 @@
 network rules that the network of AWS understands in another way.
 
     quickdraw.py <quickdraw.yaml or quickdraw-all.yaml from render.py>
+    quickdraw.py <quickdraw-10000.yaml from render.py> infra/argocd/apps/values-10000.yaml
 """
+import functools
 import pathlib
 import re
 import sys
@@ -22,7 +24,7 @@ SECRETS = {
         'R2_SECRET_ACCESS_KEY', 'BREVO_API_KEY', 'REMINDER_SECRET', 'SENTRY_DSN',
         'RABBITMQ_URL', 'EMAIL_TASK_SECRET', 'CODE_RUNNER_SECRET',
     },
-    'ws-backend': {'REDIS_URL', 'CLERK_SECRET_KEY', 'SENTRY_DSN'},
+    'ws-backend': {'REDIS_URL', 'CLERK_SECRET_KEY', 'SENTRY_DSN', 'KAFKA_PASSWORD'},
     'ai-interviewer-agent': {'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'DEEPGRAM_API_KEY'},
     'worker': {'CLERK_SECRET_KEY', 'BREVO_API_KEY', 'RABBITMQ_URL', 'EMAIL_TASK_SECRET', 'SENTRY_DSN'},
 }
@@ -54,6 +56,14 @@ for app in running:
     if secret['target'].get('template', {}).get('mergePolicy') == 'Replace' or 'extract' not in secret['dataFrom'][0] \
             or {'secretRef': {'name': app}} not in container['envFrom']:
         wrong.append(f'{app} does not get everything that is in its secret, such as SENTRY_DSN')
+
+# PgBouncer knows a database only by the names in its settings
+databases = re.findall(r'^(\w+) = host=', named('ConfigMap', 'pgbouncer')['data']['pgbouncer.ini'], re.M)
+for app in running:
+    for name, address in named('ExternalSecret', app)['spec']['target'].get('template', {}).get('data', {}).items():
+        asked = re.search(r'@pgbouncer:6432/(\w+)', address)
+        if asked and asked[1] not in databases:
+            wrong.append(f'{name} of {app} asks PgBouncer for {asked[1]}, which it does not know')
 
 # After `secretsRevision` changed, a secret has to be fetched again before the servers that use it start again
 for secret in items:
@@ -124,26 +134,49 @@ for workload in workloads:
                 wrong.append(f'{name} could ask the machine for its AWS keys')
 
 # ---- 3. The alerts and the dashboard use numbers of the chart, which are written down there a second time ----
-def values(chart):
+parts = yaml.safe_load(open(sys.argv[2], encoding='utf8'))['parts'] if len(sys.argv) > 2 else {}
+
+
+def values(chart, part):
     """The values of a chart for this environment, as far as this check needs them."""
     def merge(a, b):
         return {**a, **{k: merge(a[k], v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v for k, v in b.items()}}
     environment = named('ConfigMap', 'ws-backend')['data']['SENTRY_ENVIRONMENT']
-    return merge(*(yaml.safe_load((chart / name).read_text(encoding='utf8')) for name in ('values.yaml', f'values-{environment}.yaml')))
+    files = (yaml.safe_load((chart / name).read_text(encoding='utf8')) for name in ('values.yaml', f'values-{environment}.yaml'))
+    return functools.reduce(merge, [*files, parts.get(part, {}).get('values', {})])
 
 
-chart, monitoring = values(repo / 'infra/helm/quickdraw'), repo / 'infra/argocd/platform/monitoring'
+chart, monitoring = values(repo / 'infra/helm/quickdraw', 'quickdraw'), repo / 'infra/argocd/platform/monitoring'
 api, ws = chart['httpBackend'], chart['wsBackend']
 same = {
     'wsConnections': ws['maxConnections'], 'wsMaxServers': ws['maxReplicas'], 'wsMessageP95Seconds': ws['canary']['maxP95MessageSeconds'],
     'apiP95Seconds': api['canary']['maxP95Seconds'], 'slowRoutes': api['canary']['slowRoutes'],
 }
-limits = values(monitoring)['limits']
+limits = values(monitoring, 'monitoring-config')['limits']
 for name in sorted(set(same) | set(limits)):
     if same.get(name) != limits.get(name):
         wrong.append(f'limits.{name} of the alerts is {limits.get(name)}, and in infra/helm/quickdraw it is {same.get(name)}')
 if api['canary']['slowRoutes'] not in (monitoring / 'files/quickdraw.json').read_text(encoding='utf8'):
     wrong.append('the dashboard leaves out other slow routes than infra/helm/quickdraw')
+
+# ---- 4. The key of the load tests ----
+# A chart cannot read files outside of its folder, so this one is there twice
+if (repo / 'infra/helm/quickdraw/files/load-test-key.mjs').read_text(encoding='utf8') != (repo / 'apps/load-tests/login/test-key.mjs').read_text(encoding='utf8'):
+    wrong.append('copy apps/load-tests/login/test-key.mjs to infra/helm/quickdraw/files/load-test-key.mjs, they have to be the same')
+has_key = any(d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'load-test' for d in items)
+for app in ('http-backend', 'ws-backend'):
+    pod = named('Rollout', app)['spec']['template']['spec']
+    parts = {
+        'the settings': 'NODE_OPTIONS' in named('ConfigMap', app)['data'],
+        'the folder': any(m['mountPath'] == '/load-test' for m in pod['containers'][0]['volumeMounts']),
+        'the volume': any(v.get('configMap', {}).get('name') == 'load-test' for v in pod['volumes']),
+    }
+    for part, there in parts.items():
+        if there != has_key:
+            wrong.append(f'{app} {"does not have" if has_key else "has"} {part} of the load tests')
+
+if not re.search(r'^unix_socket_dir =\s*$', named('ConfigMap', 'pgbouncer')['data']['pgbouncer.ini'], re.M):
+    wrong.append('PgBouncer wants to write a socket, which it may not, and does not start')
 
 for problem in wrong:
     print('FAILED: ' + problem)

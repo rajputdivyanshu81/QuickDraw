@@ -40,6 +40,10 @@ run "staging_is_small" {
     }
     error_message = "Staging got bigger. Check the cost table before you change this."
   }
+  assert {
+    condition     = module.platform.kafka == null
+    error_message = "Kafka is on, and nobody turned it on."
+  }
 }
 
 run "versions_stay_as_they_are" {
@@ -71,5 +75,15 @@ run "emails_and_reminders_can_be_turned_on" {
       && contains(keys(module.platform.app_settings.http-backend), "EMAIL_EVENTS_TOPIC_ARN") && contains(keys(module.platform.app_settings.worker), "REMINDER_QUEUE_URL")
     )
     error_message = "A setting does not reach the module."
+  }
+}
+
+run "kafka_can_be_turned_on" {
+  variables {
+    kafka = { enabled = true }
+  }
+  assert {
+    condition     = module.platform.kafka.KAFKA_USERNAME == "quickdraw"
+    error_message = "The setting does not reach the module."
   }
 }

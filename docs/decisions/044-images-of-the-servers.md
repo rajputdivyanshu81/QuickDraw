@@ -35,6 +35,6 @@ The servers load the `.ts` files of `packages/` as they are. That needs Node 22.
 - They are built for `linux/amd64` only. ARM machines are cheaper, but GitHub would need much longer to build for both.
 - A server needs up to 30 seconds to stop. Docker alone waits ten: `docker stop -t 30`.
 - A new app or package has to be added in `.dockerignore` and in the `Dockerfile`, or the build fails.
-- Nothing publishes the images yet. That comes with the workflow for AWS.
+- ADR 049 adds the workflow that publishes them. It is off until GitHub knows an AWS account.
 - **What was tried.** All five were built, started and checked on a laptop with the same script that GitHub uses. Files with made-up keys that lay in the folders did not come into an image.
 - **What was not.** No workflow has run on GitHub. The image of the code runner was not built in its final form. Nothing was tried on ARM, and no real interview was held with the image of the voice interviewer.

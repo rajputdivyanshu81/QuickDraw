@@ -1,0 +1,21 @@
+{{- with .Values.loadTest.publicKey }}
+{{- /*
+The made-up people of apps/load-tests have logins with a signature of their own. With this, the API and the drawing
+server check logins with that key and not with the one of Clerk. So whoever made the key gets in, and nobody else.
+Production refuses it here. And files/load-test-key.mjs ends a server whose database has a name without "load".
+*/}}
+{{- $key := fromJson . }}
+{{- if ne $.Values.environment "staging" }}{{ fail "loadTest.publicKey is only for staging. With it, whoever made the key can log in as anybody" }}{{ end }}
+{{- if not (regexMatch "^load[a-z0-9_]*$" $.Values.database.name) }}{{ fail "loadTest.publicKey needs an empty database of its own. Its name (database.name) has to start with load" }}{{ end }}
+{{- if or (ne (toString $key.kty) "RSA") $key.d }}{{ fail "loadTest.publicKey has to be the whole text of public-key.json, which apps/load-tests/login/make-logins.mjs makes" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: load-test
+  labels: {{- include "qd.labels" (dict "root" $ "app" "load-test") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  public-key.json: {{ . | quote }}
+  test-key.mjs: |- {{- $.Files.Get "files/load-test-key.mjs" | nindent 4 }}
+{{- end }}

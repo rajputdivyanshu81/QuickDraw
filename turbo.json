@@ -15,7 +15,7 @@
     },
     "test": {
       "dependsOn": ["^test"],
-      "env": ["REDIS_TEST_URL", "WORK_TEST_DATABASE_URL", "RABBITMQ_TEST_URL"]
+      "env": ["REDIS_TEST_URL", "WORK_TEST_DATABASE_URL", "RABBITMQ_TEST_URL", "KAFKA_TEST_BROKERS", "PARTS_TEST_DATABASE_URL", "MOVE_TEST_TOOLS"]
     },
     "dev": {
       "cache": false,

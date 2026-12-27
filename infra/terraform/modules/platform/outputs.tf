@@ -21,7 +21,7 @@ output "vpc_id" {
 }
 
 output "data_subnet_cidrs" {
-  description = "Where the database, the cache and RabbitMQ live: databaseCidrs, redisCidrs and rabbitmqCidrs under network in the chart."
+  description = "Where the database, the cache, RabbitMQ and Kafka live: databaseCidrs, redisCidrs, rabbitmqCidrs and kafkaCidrs under network in the chart."
   value       = module.vpc.intra_subnets_cidr_blocks
 }
 
@@ -82,6 +82,15 @@ output "app_settings" {
       REMINDER_QUEUE_URL = aws_sqs_queue.reminders[0].url
     } : {}) : {}
   }
+}
+
+output "kafka" {
+  description = "For ws-backend, once you want to use it. The password is in this secret. null: turned off."
+  value = var.kafka.enabled ? {
+    KAFKA_BROKERS  = aws_msk_cluster.this[0].bootstrap_brokers_sasl_scram
+    KAFKA_USERNAME = local.kafka_username
+    secret_name    = aws_secretsmanager_secret.kafka[0].name
+  } : null
 }
 
 output "email_dns" {

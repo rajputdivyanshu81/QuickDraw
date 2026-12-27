@@ -1,0 +1,42 @@
+# Which servers get a proxy, and which of their ports go through it, is in infra/helm/quickdraw and infra/helm/gateway.
+cniEnabled: true
+disableHeartBeat: true # it would tell the makers about our cluster each day
+
+proxy:
+  # DO NOT TURN THIS OFF. Kubernetes then stops the proxy only after the server beside it has ended. Otherwise both are
+  # told to stop at the same moment, and the last drawings do not reach the database (docs/decisions/049-release-and-growth.md).
+  nativeSidecar: true
+  # PRIVACY: the address of a WebSocket holds the login, so no log of requests and never the level "debug"
+  accessLog: ""
+  resources:
+    cpu: { request: 50m }
+    # When it is full, everybody on this server loses the connection. So it is far more than a proxy should need.
+    memory: { request: 64Mi, limit: 512Mi }
+
+# From infra/argocd/platform/linkerd-certificates
+identity:
+  externalCA: true
+  issuer: { scheme: kubernetes.io/tls }
+proxyInjector:
+  externalSecret: true
+  injectCaFrom: linkerd/linkerd-proxy-injector
+  # So that a problem here cannot keep anything else from starting
+  namespaceSelector:
+    matchExpressions:
+      - { key: kubernetes.io/metadata.name, operator: In, values: [quickdraw, envoy-gateway-system] }
+profileValidator: { externalSecret: true, injectCaFrom: linkerd/linkerd-sp-validator }
+policyValidator: { externalSecret: true, injectCaFrom: linkerd/linkerd-policy-validator }
+# A server that starts while Linkerd is away gets no proxy and works without encryption. The other choice is that it
+# does not start at all.
+webhookFailurePolicy: Ignore
+
+controllerReplicas: 2
+enablePodDisruptionBudget: true
+enablePodAntiAffinity: true
+destinationResources: &small
+  cpu: { request: 25m }
+  memory: { request: 64Mi, limit: 256Mi }
+identityResources: *small
+proxyInjectorResources: *small
+spValidatorResources: *small
+policyController: { resources: *small }

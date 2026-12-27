@@ -23,7 +23,7 @@ def group(name, questions):
 
 
 groups, updates, scaling, dashboard = [], {}, {}, {}
-for d in items('monitoring-config.yaml'):
+for d in items('monitoring-config.yaml') + items('linkerd-certificates-later.yaml'):
     if d['kind'] == 'PrometheusRule':
         groups += d['spec']['groups']
     if d['kind'] == 'ConfigMap' and 'quickdraw.json' in d['data']:

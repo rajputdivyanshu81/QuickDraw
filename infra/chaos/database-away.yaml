@@ -1,0 +1,17 @@
+# For ten seconds PgBouncer does not reach PostgreSQL, as when the standby takes over quickly.
+#
+# HAS TO STAY TRUE: what people draw meanwhile is saved, only later, and no server starts again. A server waits up to 20 seconds
+# for the database. With more than that drawings are lost, and nobody is told.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: { name: database-away, namespace: quickdraw }
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces: [quickdraw]
+    labelSelectors: { app.kubernetes.io/name: pgbouncer }
+  direction: to
+  # databaseCidrs in infra/helm/quickdraw/values-staging.yaml
+  externalTargets: [10.30.144.0/24, 10.30.145.0/24]
+  duration: 10s
