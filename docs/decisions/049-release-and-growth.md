@@ -130,4 +130,20 @@ Staging has one drawing server when it is quiet, so there everybody waits for th
 - With Linkerd, a proxy that crashes or runs out of memory disconnects everybody on its server, also when the server is well.
 - Linkerd's own numbers do not reach Prometheus, so its proxies are not on the dashboard.
 - When PostgreSQL is away for more than about 20 seconds, drawings are lost and the browser is not told. This was so before, and `database-away` stays below it.
-- **What was not tried:** Linkerd and Chaos Mesh were only filled in and checked as files, and never ran in a cluster. That the proxy waits comes from the documentation and from the chart, not from a test of ours. The machines of EKS may also lack a part of Linux that `database-slow` needs. The workflows have never run on GitHub, and nothing was pushed to a real ECR. The servers have only met 200 made-up people on one laptop, so each number for 10,000 can be wrong.
+
+**What was checked, all on one laptop:**
+- With everything off, the 459 objects of staging and the 463 of production are the same as before this change, field by field, the rights of Argo CD included. Only the certificate that the chart of the load balancer controller makes is another one, as it is each time.
+- The steps of the workflows ran on Linux with stand-ins for AWS and Docker, which allow only what the role may do. Tried were: everything is new, the same commit again, the third of five pushes fails and is started again, AWS says no, one server failed its check, a list in place of an image, and layers without gzip. Then once more with the real Docker, very small images and a registry on the same computer. The step that chooses the images ran on made-up commits, and `actionlint` finds nothing.
+- Each field of all parts exists and has the right type, also with Linkerd, Chaos Mesh, the experiments and the numbers for 10,000. The two new alerts come when they should.
+- Production refuses the key of the load tests and Chaos Mesh. When these lines are taken out, the check says so.
+- `mesh.py` was given 18 mistakes and `chaos.py` 7, and they found each one. This is how we saw that no server would have started with Linkerd: the ports that go past the proxy held the one that Linkerd tests itself with.
+- PgBouncer's image has the small program (`nc`) that its health check uses with Linkerd. This test needed one more line in its settings (`unix_socket_dir =`): with the ones in the chart PgBouncer ends at once, because it wants to write a file and may not. That is older than this step.
+- Trivy finds nothing unsafe in our own parts.
+
+**What was not tried:**
+- All of it was filled in with helm 3.18. The checks on GitHub use helm 4, like Argo CD, and also run Envoy and the collector, which was left out here.
+- Linkerd and Chaos Mesh never ran in a cluster. That the proxy waits comes from the documentation and from the chart, not from a test of ours.
+- The machines of EKS may lack a part of Linux that `database-slow` needs.
+- The workflows have never run on GitHub. That they stay away from pull requests, and do nothing without `AWS_REGION`, was only read. Nothing was pushed to a real ECR.
+- The new rule for old images has a test in Terraform that did not run here.
+- The servers have only met 200 made-up people on one laptop, so each number for 10,000 can be wrong.
