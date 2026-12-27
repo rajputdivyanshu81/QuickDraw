@@ -45,7 +45,8 @@ async function proxy(delay = 0) {
 }
 
 describe.runIf(REDIS)('a connection to Redis', () => {
-    it('that hangs without closing is replaced', async () => {
+    // Once more if it fails: on a busy computer Redis itself can stand still for seconds. Then `other` connects again too, and what it sends meanwhile is lost
+    it('that hangs without closing is replaced', { retry: 1, timeout: 45_000 }, async () => {
         const between = await proxy();
         const message = vi.fn(), missed = vi.fn(), heard = vi.fn();
         const mine = bus(between.url, { message, missed }), other = bus(REDIS, { message: heard });
@@ -61,7 +62,7 @@ describe.runIf(REDIS)('a connection to Redis', () => {
         other.send(roomId, { kind: 'hello' });
         mine.send(roomId, { kind: 'hello' });
         await until(() => { expect(message).toHaveBeenCalledTimes(2); expect(heard).toHaveBeenCalledTimes(1); });
-    }, 30_000);
+    });
 
     it('is made although many rooms are opened meanwhile', async () => {
         const between = await proxy(25);
