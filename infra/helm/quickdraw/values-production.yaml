@@ -3,19 +3,19 @@ environment: production
 
 image:
   # A release is a change of this line: the commit that the images were built from
-  tag: change-me
+  tag: e358ede673d227e6933dbc14b82f42dbefdeb6ed
 
 hosts:
-  api: api.example.com
-  ws: ws.example.com
+  api: api.hackerrank.tech
+  ws: ws.hackerrank.tech
 
 config:
   http-backend:
     # Your own domain, after the move to Clerk production (docs/runbooks/clerk-production.md)
-    SITE_URL: https://example.com
-    LOGIN_SITES: https://example.com
+    SITE_URL: https://www.hackerrank.tech
+    LOGIN_SITES: https://www.hackerrank.tech,https://hackerrank.tech,https://quick-draw-ai.vercel.app
   ws-backend:
-    LOGIN_SITES: https://example.com
+    LOGIN_SITES: https://www.hackerrank.tech,https://hackerrank.tech,https://quick-draw-ai.vercel.app
 
 network:
   # data_subnet_cidrs of `terraform output platform`
