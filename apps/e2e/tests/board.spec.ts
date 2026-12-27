@@ -1,4 +1,4 @@
-import { drag, drawRectangle, expectDrawing, expectNoDrawing, messages, newBoard, openChat, pickTool, say, shareLink, waitForBoard, waitForBoardToLookAt } from './board';
+import { drag, drawRectangle, expectDrawing, expectLaser, expectNoDrawing, expectNoLaser, messages, newBoard, openChat, pickTool, say, shareLink, waitForBoard, waitForBoardToLookAt } from './board';
 import { expect, nameOf, socketOf, test } from './people';
 
 // The left side of the rectangle that is drawn, and the same side after it moved
@@ -35,6 +35,19 @@ test('two people on different servers draw on one board', async ({ person }) => 
     await bob.reload();
     await expectDrawing(bob, SIDE);
     await expectNoDrawing(bob, MOVED_SIDE);
+});
+
+test('the laser of one person is seen by the other, and goes away again', async ({ person }) => {
+    const ann = await person('ann'), bob = await person('bob');
+    await newBoard(ann);
+    await bob.goto(await shareLink(ann, 'Can edit'));
+    await waitForBoard(bob);
+
+    await expectNoLaser(bob, SIDE);
+    await pickTool(ann, 'Laser Pointer');
+    await expectLaser(ann, bob, SIDE);
+    // Ann still has the laser in her hand, and holds still
+    await expectNoLaser(bob, SIDE);
 });
 
 test('chat arrives with the name of the writer', async ({ person, idOf }) => {
