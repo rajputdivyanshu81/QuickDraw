@@ -3,11 +3,11 @@ environment: staging
 
 image:
   # A release is a change of this line: the commit that the images were built from
-  tag: change-me
+  tag: e358ede673d227e6933dbc14b82f42dbefdeb6ed
 
 hosts:
-  api: api-staging.example.com
-  ws: ws-staging.example.com
+  api: api-staging.hackerrank.tech
+  ws: ws-staging.hackerrank.tech
 
 placement:
   capacityType: spot
@@ -15,7 +15,7 @@ placement:
 
 config:
   http-backend:
-    SITE_URL: https://staging.example.com
+    SITE_URL: https://staging.hackerrank.tech
 
 network:
   # data_subnet_cidrs of `terraform output platform`
