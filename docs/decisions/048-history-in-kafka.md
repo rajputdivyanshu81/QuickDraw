@@ -48,9 +48,9 @@ The privacy page does not mention this history. It needs a sentence before the o
 | `kafkajs` | February 2023 | MIT | No | Nobody looks after it any more |
 | `@confluentinc/kafka-javascript` | December 2026 | MIT | Yes | Downloads a program while it is installed. A fault in native code ends the whole server, also from a thread |
 | `node-rdkafka` | December 2025 | MIT | Yes, built while it is installed | The same, and our images have no compiler |
-| `@platformatic/kafka` | December 2026 | Apache 2.0 | No | 4 MB, needs Node 22.22, our image has 22.24 |
+| `@platformatic/kafka` | December 2026 | Apache 2.0 | Only a small finished helper for checksums. It works without it too | Needs Node 22.22, our image has 22.24 |
 
-It is a young project with a release every week. That is one more reason for the thread and for the exact version.
+It is a young project with a release every week. That is one more reason for the thread and for the exact version. With everything it needs it adds about 11 MB to the image. That is a sum of the sizes in the registry, no image was built.
 
 ### The broker on AWS
 **Amazon MSK with the smallest standard brokers, one in each zone**, in `infra/terraform/modules/platform/kafka.tf`, off until `kafka = { enabled = true }`.
@@ -71,7 +71,19 @@ How busy boards are at which hour, whether the guesses in the load tests are rig
 
 ## Consequences
 - The history has gaps: a server that crashes loses the last half second, and a long failure of Kafka loses what did not fit into the list. Never use it to restore something.
-- Turned on, each drawing server has one more thread, with 64 MB for its objects at most.
+- Turned on, each drawing server has one more thread, with 64 MB for its objects at most. At rest it needs 27 MB more memory. Without the setting, memory is as before (113 MB).
 - The topic `quickdraw.board-events` must exist. The server does not make it, because then nobody would have chosen how long it is kept. Terraform makes it on AWS.
 - Going back is easy: empty `KAFKA_BROKERS`, and the server is as before.
-- **What was tried.** Nothing has run yet.
+- **What was tried.** The built server with PostgreSQL and a real Kafka 4.2.2 in Docker, on one busy laptop, with two people in one room. Every drawing was saved and reached the other person in all of these:
+
+  | Kafka | Drawings | In Kafka | Thrown away |
+  | --- | --- | --- | --- |
+  | Works | 1,000 | 1,000 | 0 |
+  | Away at the start | 1,000 | 1,000 | 0 |
+  | Stopped in the middle | 1,000 | 1,000 | 0 |
+  | Hangs for 45 seconds | 1,500 | 1,517, so 17 are there twice | 0 |
+  | Hangs until the list is full | 22,000 | 20,000 | 2,000 |
+
+- **Drawings are not slower.** Two servers ran at the same time, one with a Kafka that hangs and one without the setting. In quiet rounds half of the drawings took 4.6 and 4.8 ms with Kafka, and 4.2 and 4.6 ms without. With a full list it was 3.6 to 4.2 ms and 3.5 to 3.9 ms. When the laptop was busy, both had the same slow moments.
+- **Stopping while Kafka hangs** took 2.6 to 3.0 seconds instead of 0.1 to 0.3. In three tries the server was stopped when half of 300 drawings had arrived, and all 300 were saved each time. Their events were given up after the 2.5 seconds, as decided.
+- **What was not tried:** Amazon MSK, the login with a name and a password against a real Kafka, more than one broker, and the Terraform files. The AWS documents do not say whether Terraform can make the topic when the login with IAM is off.
