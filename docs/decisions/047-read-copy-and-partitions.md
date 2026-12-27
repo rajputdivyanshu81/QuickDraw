@@ -61,14 +61,15 @@ For about 10,000 people online, one PostgreSQL may not be enough. Two things usu
 | Save a new shape | 1.6 ms | 1.6 ms |
 | Change a shape, saved by its number alone as today | **3.2 ms** | 5.5 ms |
 | Change a shape, if the code also named the room | **3.0 ms** | 3.6 ms |
-| Delete all shapes of a board, as when an account is deleted | **5 ms** | 10 ms |
 | Download someone's drawings on boards of others | **4.4 ms** | 10.3 ms |
 
-These are medians. Boards open faster because the drawings of one board lie closer together: PostgreSQL reads 75 pages instead of 103. To change a shape by its number alone it reads 37 instead of 8.
+These are medians. The single table had just been written in one go, which is a small advantage for it. Deleting the shapes of a board gave no clear answer: the parts read fewer pages (258 instead of 304), but took longer in most tries.
+
+Boards open faster because the drawings of one board lie closer together: PostgreSQL reads 75 pages instead of 103. To change a shape by its number alone it reads 37 instead of 8.
 
 **So it is not worth it now.** PostgreSQL itself advises to split a table when it is larger than the memory of the server. We did not measure that point. Our small drawings need about 350 MB for a million with their indexes, so each GB of memory holds about 3 million. The other sign is that the automatic cleaning of the table takes hours and does not keep up: it cleans each part on its own.
 
-**Moving works while people draw.** With 200 questions a second, copying took under 3 minutes. We stopped it in the middle once and started it again. There, back and there again took 4 to 5 seconds each, and nobody waited longer than 0.1 seconds. Deleting the old table made some people wait half a second. Every shape that was reported as saved was in the table afterwards (5,894 of 5,894 while it went there, back and there again).
+**Moving works while people draw.** With 200 questions a second, copying 700,000 drawings took under 3 minutes in two starts: we stopped it near the end, because our disk was getting full, and started it again. On a busy disk and with 400 questions a second it was far slower, and had 270,000 after 10 minutes. There, back and there again took 4 to 5 seconds each, and nobody waited longer than 0.1 seconds. Deleting the old table made some people wait half a second. Every shape that was reported as saved was in the table afterwards (5,894 of 5,894 while it went there, back and there again).
 
 ## Alternatives
 - **`@prisma/extension-read-replicas`.** We read its code. It sends every `find`, `count` and `aggregate` outside of a transaction to a copy, so also `getRoomAccess`, and one has to remember `$primary()` everywhere. Questions in SQL stay on the main database, and one of our two heavy ones is in SQL. It does not know how far behind the copy is, and does not go back to the main database when the copy is away. Its version 0.5 needs Prisma 7, 0.4.1 needs 6.5, and we have 6.3.

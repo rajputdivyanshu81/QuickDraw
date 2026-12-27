@@ -58,7 +58,7 @@ node packages/db/scripts/partition-chat.ts --database "postgresql://quickdraw_ow
 | | At the end | What happens | How long, with 700,000 small drawings on a laptop, while people drew |
 |---|---|---|---|
 | 1 | nothing | Only looks. Says how large the table is, and which step comes next | |
-| 2 | `--copy` | Makes the second table, copies everything in small steps, compares every row. Stop it with Ctrl+C whenever you like, and start it again | 3 minutes. With other work on the same disk more than twice as long |
+| 2 | `--copy` | Makes the second table, copies everything in small steps, compares every row. Stop it with Ctrl+C whenever you like, and start it again | 3 minutes. While the disk was busy with other things and people drew twice as much: only 270,000 in 10 minutes |
 | 3 | | Wait a day. Saving a drawing takes a little longer now, because it is saved twice | |
 | 4 | `--switch` | Compares before and after, and in between the two tables change places | 4 to 5 seconds. Whoever drew meanwhile waited 0.1 seconds at most |
 | 5 | | Open a board, draw, reload, delete a board. Look at the alerts. Wait some weeks | |
