@@ -22,17 +22,17 @@ Do the load tests in [apps/load-tests](../../apps/load-tests/README.md), and loo
 **Turn it on**
 
 1. `infra/terraform`: `read_replica_count = 1` under `database`, plan, apply. The first time, the admin password moves from RDS into `quickdraw/<env>/database-admin`. Try that in staging before production.
-2. Take the address from `terraform output platform`, `database.replica_hosts`. It goes to the chart as `database.copyHost`.
+2. Take the address from `terraform output platform`, `database.replica_hosts`. It goes to the chart as `database.copyHost`. Change `secretsRevision` in the values at the same time: without that, the API keeps running with the settings from before.
 3. *You should see* the name `quickdraw_copy` in the settings of PgBouncer (`kubectl get configmap pgbouncer -n quickdraw -o yaml`), and `DATABASE_READ_URL` in the secret of `http-backend`.
 4. Download your own data once. The log of the API must **not** say "The copy of the database is left alone".
 
 Without Kubernetes: set `DATABASE_READ_URL` for `http-backend` to the address of any PostgreSQL that follows ours by streaming replication.
 
-**Turn it off:** first empty `database.copyHost`, wait until the servers have started again, and then `read_replica_count = 0`. Nothing gets lost, because nothing is written there.
+**Turn it off:** first empty `database.copyHost` and change `secretsRevision`, wait until the servers have started again, and then `read_replica_count = 0`. Nothing gets lost, because nothing is written there.
 
-**When it breaks**, nobody has to do anything. The API asks the copy whether it has everything until now. If it does not say yes within 1.5 seconds, the main database answers, and the copy is left alone for 30 seconds.
+**When it breaks**, nobody has to do anything. The API asks the copy whether it has everything until now. If it does not say yes within 1.5 seconds, the main database answers, and the copy is left alone for 30 seconds. Only a copy that stops in the middle of an answer costs more: one download then takes up to 20 seconds longer.
 
-**After you went back to a backup**, empty `database.copyHost` until there is a new copy. The old copy follows the old database.
+**After you went back to a backup**, empty `database.copyHost` (and change `secretsRevision`) until there is a new copy. The old copy follows the old database.
 
 ## Part 2. `Chat` in parts
 

@@ -1,7 +1,7 @@
 # ADR 047: A Read-Only Copy of the Database, and Drawings in Parts
 
 ## Status
-Accepted, and both are off. Builds on ADR 038 and 045. The copy was never tried with a real second PostgreSQL. The parts were tried on one laptop.
+Accepted, and both are off. Builds on ADR 038 and 045. Both were tried on one laptop with real PostgreSQL 17, and neither on AWS.
 
 ## Context
 For about 10,000 people online, one PostgreSQL may not be enough. Two things usually help then. A copy of the database answers questions that only read. And a table that has become too large is split into parts. Each of them can also break something:
@@ -15,7 +15,9 @@ For about 10,000 people online, one PostgreSQL may not be enough. Two things usu
 
 **The copy must have everything first.** The API asks the main database how far its log is, and then the copy whether it has got that far. This compares places in the log and not times, because the copy of a quiet database looks up to five minutes behind at RDS and misses nothing. So also with the copy nobody gets old data. It costs one very small question to each.
 
-**When the copy is away, slow or behind, the main database answers.** The API waits 1.5 seconds at most, and then leaves the copy alone for 30 seconds. The same happens when the copy ends a question halfway, which PostgreSQL does when the question is in the way of new changes.
+**When the copy is away, slow or behind, the main database answers.** The API waits 1.5 seconds at most, and then leaves the copy alone for 30 seconds. The same happens when the copy ends a question halfway, which PostgreSQL does when the question is in the way of new changes. If it stops in the middle of an answer without a word, one download waits 20 seconds.
+
+**Tried with a real copy** (streaming replication on one laptop) and the real API. We drew a shape and downloaded at once, 150 times: nothing was missing. Without the comparison, 4 of these shapes were not in the copy yet. With a copy that was behind, the first download took 1.5 seconds, and the next ones were as fast as without a copy. A copy that was stopped cost nothing, and it was used again when it was back. Somebody who had just been removed from a board was still in it in the copy, and the API kept them out.
 
 **One setting, `DATABASE_READ_URL`, only for the API.** In the cluster it goes through PgBouncer under a second name. The network rules and the certificate of the database fit already.
 
@@ -48,7 +50,7 @@ For about 10,000 people online, one PostgreSQL may not be enough. Two things usu
 
 **Copied while people draw.** A trigger makes each change in both tables, in the same transaction. The rest is copied in small steps that hold on to their rows, so that nothing that is erased meanwhile comes back. Then every row is compared, and the tables change places. The trigger then works in the other direction, so going back loses nothing.
 
-**`schema.prisma` stays as it is.** Prisma cannot describe a table in parts. [MEASURE: deploy, status, diff]
+**`schema.prisma` stays as it is.** Prisma cannot describe a table in parts. We tried version 6.3: `migrate deploy` and `migrate status` see nothing unusual, and a later migration that adds a column and an index reaches all parts. But `migrate diff` wants to change the key back to `("id")`. `migrate dev` and `db push` start with the same comparison, so nobody may run them against this database. We did not try those two. `CREATE INDEX CONCURRENTLY` does not work for a table in parts.
 
 ### What it brings
 [MEASURE]
@@ -65,6 +67,6 @@ For about 10,000 people online, one PostgreSQL may not be enough. Two things usu
 - **The copy takes little off the database today.** It costs as much as the database, so it is not worth it for downloads alone. What is there now is a safe way to use one.
 - When the copy answers, it has everything. So whoever adds a read there does not have to think about old data, but about access, and has to change the test on purpose.
 - When a read fails on the copy, it runs once more on the main database. It must not change anything.
-- **What was not tried:** a real copy with streaming replication, RDS, and PgBouncer with two names. The tests use made-up answers.
+- **What was not tried:** RDS, and PgBouncer with two names. The tests in the repository use made-up answers of a copy, the try with a real one was done once by hand.
 - While there are two tables, each change is saved twice, and no migration may change `Chat`.
 - Sums and counts over all drawings look in all parts. We have none in the product.
