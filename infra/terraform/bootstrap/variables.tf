@@ -39,7 +39,7 @@ variable "alert_email" {
 variable "credits_usd" {
   description = "AWS credits you have in total. A yearly budget warns at 50, 80 and 100 percent of it."
   type        = number
-  default     = 1000
+  default     = 100
 
   validation {
     condition     = var.credits_usd > 0
@@ -60,6 +60,12 @@ variable "existing_anomaly_monitor_arn" {
 }
 
 # ---- GitHub ----
+
+variable "github_login_exists" {
+  description = "AWS allows one login for GitHub in each account. true: another project made it already, so it is used and never deleted from here."
+  type        = bool
+  default     = false
+}
 
 variable "github_repository" {
   description = "Only this repository can use the two roles."

@@ -136,3 +136,13 @@ run "no_pull_requests_for_github" {
   }
   expect_failures = [var.plan_from]
 }
+
+run "github_login_of_another_project_is_left_alone" {
+  variables {
+    github_login_exists = true
+  }
+  assert {
+    condition     = length(aws_iam_openid_connect_provider.github) == 0
+    error_message = "A second login for GitHub would be made, and AWS refuses that."
+  }
+}
