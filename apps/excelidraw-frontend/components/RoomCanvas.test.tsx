@@ -4,13 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { InterviewApiError } from "@/lib/interviews-api";
 
-const mocks = vi.hoisted(() => ({ auth: { isLoaded: true, isSignedIn: true }, api: { joinBoard: vi.fn() }, room: { error: null as string | null, access: null } }));
+const mocks = vi.hoisted(() => ({ auth: { isLoaded: true, isSignedIn: true }, api: { joinBoard: vi.fn() }, room: { error: null as string | null, access: null, trouble: null as string | null } }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => mocks.auth }));
 vi.mock("@/hooks/useInterviews", () => ({ useInterviewsApi: () => mocks.api, useInterviewStatus: () => ({ details: null, refused: true }) }));
 const useRoomSocket = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/useRoomSocket", () => ({ useRoomSocket }));
 vi.mock("./Canvas", () => ({ Canvas: () => <i data-board /> }));
-vi.mock("./call/CallRoom", () => ({ CallRoom: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("./call/CallRoom", () => ({ CallRoom: ({ children, reconnecting }: { children: React.ReactNode; reconnecting: React.ReactNode }) => <>{reconnecting}{children}</> }));
 vi.mock("@/lib/wake-backends", () => ({ ASLEEP_AFTER_MS: 4000, WAKING_TEXT: "waking", wakeBackends: () => ({ http: Promise.resolve(true) }) }));
 import { RoomCanvas } from "./RoomCanvas";
 
@@ -30,7 +30,7 @@ beforeEach(() => {
     mocks.auth = { isLoaded: true, isSignedIn: true };
     mocks.api.joinBoard.mockReset().mockResolvedValue({ joined: true });
     useRoomSocket.mockReset().mockImplementation(() => ({ socket: {}, token: "jwt", everLive: true, status: "live", server: null, finished: false, ...mocks.room }));
-    mocks.room.error = null;
+    mocks.room.error = mocks.room.trouble = null;
     sessionStorage.clear();
 });
 afterEach(() => { close(); vi.unstubAllGlobals(); });
@@ -89,4 +89,14 @@ it("a cut-off link still opens for a member, and is explained to others", async 
     mocks.room.error = "This room is private.";
     await open("/canvas/7#k=abc");
     expect(box.textContent).toContain("This link is incomplete");
+});
+
+it.each([["late", "not saved yet. Keep this tab open"], ["lost", "could not be saved"]])("tells the person over the board when their changes are %s", async (trouble, text) => {
+    await open("/canvas/7");
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+    close();
+    mocks.room.trouble = trouble;
+    await open("/canvas/7");
+    expect(box.querySelector('[role="alert"]')!.textContent).toContain(text);
+    expect(box.querySelector("[data-board]")).not.toBeNull();
 });
