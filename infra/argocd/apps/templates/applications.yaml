@@ -1,6 +1,7 @@
 {{- $env := required "environment is missing" .Values.environment }}
+{{- if and .Values.chaosMesh (ne $env "staging") }}{{ fail "chaosMesh is only for staging: it breaks things on purpose" }}{{ end }}
 {{- range $name, $part := .Values.parts }}
-{{- if ne (toString $part.enabled) "false" }}
+{{- if include "apps.enabled" (dict "root" $ "part" $part) }}
 {{- $cluster := include "apps.clusterValues" (dict "root" $ "name" $name "part" $part) }}
 ---
 apiVersion: argoproj.io/v1alpha1

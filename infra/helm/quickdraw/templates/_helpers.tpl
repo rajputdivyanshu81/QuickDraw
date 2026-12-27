@@ -55,6 +55,18 @@ quickdraw/secrets: {{ .root.Values.secretsRevision | quote }}
 {{- with .root.Values.loadTest.publicKey }}
 quickdraw/load-test: {{ sha256sum . | trunc 16 }}
 {{- end }}
+{{- if and .root.Values.linkerd.enabled (ne .app "ai-interviewer-agent") }}
+{{ include "qd.meshed" "9464" }}
+# Only the way to PgBouncer needs the proxy. Everything else has its own encryption and goes past it, so that Redis or
+# the internet do not depend on it. A new address outside is right without a change here.
+config.linkerd.io/skip-outbound-ports: "1-6431,6433-65535"
+{{- end }}
+{{- end }}
+
+{{/* Call it with the port for Prometheus, which has no proxy and does not need one here */}}
+{{- define "qd.meshed" -}}
+linkerd.io/inject: enabled
+config.linkerd.io/skip-inbound-ports: {{ . | quote }}
 {{- end }}
 
 {{- define "qd.podSecurity" -}}

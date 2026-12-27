@@ -101,6 +101,11 @@ gateway:
   name: quickdraw
   namespace: envoy-gateway-system
 
+# A proxy beside each server that encrypts what the servers say to each other. From `linkerd` in infra/argocd/apps, which also
+# installs Linkerd itself.
+linkerd:
+  enabled: false
+
 monitoring:
   namespace: monitoring
   prometheusUrl: http://kps-prometheus.monitoring.svc.cluster.local:9090

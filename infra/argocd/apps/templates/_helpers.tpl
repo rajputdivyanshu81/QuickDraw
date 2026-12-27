@@ -1,3 +1,10 @@
+{{/* Something when a part is turned on. Call with (dict "root" $ "part" $part) */}}
+{{- define "apps.enabled" -}}
+{{- $on := not .part.onlyWith }}
+{{- range .part.onlyWith }}{{ if index $.root.Values . }}{{ $on = true }}{{ end }}{{ end }}
+{{- if and $on (ne (toString .part.enabled) "false") }}yes{{ end }}
+{{- end }}
+
 {{/*
 What only this cluster knows: names that terraform gives out. Everything else is in the values of each part.
 `values` of a part go below it (values-10000.yaml).
@@ -12,7 +19,13 @@ here: Pod Identity links them to their service accounts by itself.
 {{- $role := printf "arn:aws:iam::%s:role/%s-" $account $cluster }}
 {{- $tags := dict "Project" "quickdraw" "Environment" $v.environment "ManagedBy" "kubernetes" }}
 {{- $values := dict }}
-{{- if eq .name "aws-load-balancer-controller" }}
+{{- if eq .name "base" }}
+{{- $namespaces := dict }}
+{{- if or $v.linkerd $v.chaosMesh }}{{ $_ := set $namespaces "cert-manager" "restricted" }}{{ end }}
+{{- if $v.linkerd }}{{ $_ := set $namespaces "linkerd" "restricted" }}{{ $_ := set $namespaces "linkerd-cni" "privileged" }}{{ end }}
+{{- if $v.chaosMesh }}{{ $_ := set $namespaces "chaos-mesh" "privileged" }}{{ end }}
+{{- if $namespaces }}{{ $_ := set $values "namespaces" $namespaces }}{{ end }}
+{{- else if eq .name "aws-load-balancer-controller" }}
 {{- /* By its name, because the VPC gets a new number each time it is built again */}}
 {{- $values = dict "clusterName" $cluster "region" $v.region "vpcTags" (dict "Name" $cluster) "defaultTags" $tags }}
 {{- else if eq .name "karpenter" }}
@@ -39,5 +52,6 @@ here: Pod Identity links them to their service accounts by itself.
   "secrets" (dict "region" $v.region "roleArns" $roles)
   "database" (dict "host" (required "databaseHost is missing, see infra/README.md" (trimPrefix "DATABASE_HOST" $v.databaseHost))) }}
 {{- end }}
+{{- if and $v.linkerd (has .name (list "gateway" "quickdraw")) }}{{ $_ := set $values "linkerd" (dict "enabled" true) }}{{ end }}
 {{- toYaml (mergeOverwrite (deepCopy (.part.values | default dict)) $values) }}
 {{- end }}

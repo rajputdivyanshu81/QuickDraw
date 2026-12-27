@@ -1,0 +1,18 @@
+# Only for staging. It may break things in the namespace of our servers and nowhere else.
+clusterScoped: false
+controllerManager:
+  targetNamespace: quickdraw
+  replicaCount: 1
+  # For machines outside of Kubernetes. It would also make a new key each time Argo CD looks.
+  chaosdSecurityMode: false
+chaosDaemon:
+  # What the machines of EKS use
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 256Mi }
+webhook: { certManager: { enabled: true } }
+enableProfiling: false
+dashboard: { create: false } # the experiments are files, see infra/chaos
+dnsServer: { create: false }
