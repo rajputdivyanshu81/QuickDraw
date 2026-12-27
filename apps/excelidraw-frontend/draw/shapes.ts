@@ -1,3 +1,4 @@
+import { PICTURE_ID } from "@repo/common/limits";
 import type { ClassShape, ConnectorShape } from "./uml";
 import { MAX_ARROW_LABEL, type ArrowShape } from "./arrow";
 import { ICON_PATH, MAX_ICON_LABEL, MAX_ICON_PATH, MAX_ICON_SIZE, MIN_ICON_SIZE, type IconShape } from "./icon";
@@ -38,7 +39,12 @@ export type Shape = ({
     endY: number;
 } | {
     type: "image";
-    data: string;
+    /** The picture itself, as an address that starts with data: */
+    data?: string;
+    /** Or the name of a picture in the store of the server. It belongs to the room of the board. See pictures.ts. */
+    picture?: string;
+    /** Only in the copy of someone's data: where to load it from. */
+    pictureUrl?: string;
     x: number;
     y: number;
     width: number;
@@ -140,7 +146,10 @@ export function parseShape(raw: unknown, fallbackId?: string): Shape | null {
             if (typeof shape.text !== "string") return null;
             break;
         case "image":
-            if (typeof shape.data !== "string") return null;
+            // One of the two. What is in the drawing cannot get lost, so it counts first.
+            if (typeof shape.data === "string") delete result.picture;
+            else if (typeof shape.picture === "string" && PICTURE_ID.test(shape.picture)) delete result.data;
+            else return null;
             break;
         case "pencil":
             if (!Array.isArray(shape.points) || !shape.points.every(p => isNumber(p?.x) && isNumber(p?.y))) return null;

@@ -6,7 +6,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import { MAX_CODE_BYTES } from '@repo/common/types';
 
 const db = vi.hoisted(() => {
-    process.env.PORT = String(40000 + Math.floor(Math.random() * 20000));
+    process.env.PORT = String(26000 + Math.floor(Math.random() * 3000));
     return {
         user: { upsert: vi.fn() },
         room: { findUnique: vi.fn(), create: vi.fn(), updateMany: async () => ({ count: 1 }) },
@@ -18,7 +18,7 @@ const db = vi.hoisted(() => {
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t, name: t }) }));
 
-const { server, wss, shutdown } = await import('./index');
+const { server, wss, shutdown, codeRooms } = await import('./index');
 const { CodeRooms } = await import('./code-rooms');
 
 const saved = new Map<number, { state: Uint8Array; updatedAt: Date }>();
@@ -28,6 +28,7 @@ const pause = (ms = 80) => new Promise(r => setTimeout(r, ms));
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 const bytes = (text: string) => new Uint8Array(Buffer.from(text, 'base64'));
 const waitFor = (check: () => void) => vi.waitFor(check, { timeout: 4000, interval: 10 });
+const waitFor20 = (check: () => void) => vi.waitFor(check, { timeout: 20_000, interval: 50 });
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -58,7 +59,8 @@ beforeEach(() => {
 /** Everyone leaves and every room is saved and forgotten, as after a server restart. */
 async function everyoneLeaves() {
     open.splice(0).forEach(w => w.terminate());
-    await pause(150);
+    // Not a fixed pause: on a busy computer a late save would still land in the next test
+    await waitFor(() => expect([wss.clients.size, codeRooms.openCount]).toEqual([0, 0]));
 }
 afterEach(everyoneLeaves);
 afterAll(() => shutdown());
@@ -373,10 +375,11 @@ it('tries again after a failed save', async () => {
     db.codeDocument.create.mockRejectedValueOnce(new Error('db down'));
     const a = await join('owner');
     await a.synced();
-    await everyoneLeaves();
+    a.ws.terminate();
+    await waitFor(() => expect(db.codeDocument.create).toHaveBeenCalledTimes(1));
     expect(saved.size).toBe(0);
-    await vi.waitFor(() => expect(saved.size).toBe(1), { timeout: 5000 });
-}, 10000);
+    await waitFor20(() => expect(saved.size).toBe(1));
+});
 
 it('two servers holding the same room merge instead of overwriting', async () => {
     const doc = new Y.Doc();
@@ -432,6 +435,56 @@ it('shows cursors to others and to late joiners, and removes them on leaving', a
     expect(mine.getStates().has(b.doc.clientID)).toBe(false);
     theirs.destroy(); mine.destroy();
 });
+
+/** Two servers with one database. The first can be killed: then it saves and says nothing more. */
+function twoServers() {
+    const alive = [true, true];
+    const rooms: InstanceType<typeof CodeRooms>[] = [0, 1].map(me => new CodeRooms({
+        codeDocument: new Proxy(db.codeDocument, { get: (all: any, name) => alive[me] ? all[name] : () => new Promise(() => {}) })
+    } as any, (roomId, message) => { if (alive[me]) queueMicrotask(() => { if (alive[1 - me]) rooms[1 - me]!.fromOtherServer(roomId, message as any); }); }));
+    return { rooms, kill: (me: number) => { alive[me] = false; } };
+}
+const windowOf = () => { const got: any[] = []; return { got, ws: { readyState: WebSocket.OPEN, send: (t: string) => got.push(JSON.parse(t)) } as unknown as WebSocket }; };
+const nothing = b64(Y.encodeStateVector(new Y.Doc()));
+
+it('an edit is saved by another server if the one that got it dies before that', async () => {
+    const { rooms: [a, b], kill } = twoServers();
+    const typing = windowOf(), watching = windowOf();
+    await a!.sync(typing.ws, 7, '7', nothing);
+    await b!.sync(watching.ws, 7, '7', nothing);
+    await a!.flush(); await b!.flush(); // both made the starter file. From here on the second has nothing of its own to save.
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, bytes(typing.got[0].update));
+    const before = Y.encodeStateVector(doc);
+    textOf(doc).insert(0, 'only copy ');
+    a!.update(typing.ws, 7, '7', b64(Y.encodeStateAsUpdate(doc, before)));
+    await waitFor(() => expect(watching.got.some(m => m.type === 'code_update')).toBe(true));
+    kill(0);
+    b!.leave(watching.ws);
+    await pause();
+    expect(b!.openCount).toBe(1); // not forgotten yet
+    expect(textOf(savedDoc(7)).toString()).not.toMatch(/^only copy /);
+    await waitFor20(() => expect(textOf(savedDoc(7)).toString()).toMatch(/^only copy /));
+    await waitFor(() => expect(b!.openCount).toBe(0));
+}, 25_000);
+
+it('and not saved twice when that server did save it', async () => {
+    const { rooms: [a, b] } = twoServers();
+    const typing = windowOf(), watching = windowOf();
+    await a!.sync(typing.ws, 8, '8', nothing);
+    await b!.sync(watching.ws, 8, '8', nothing);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, bytes(typing.got[0].update));
+    const before = Y.encodeStateVector(doc);
+    textOf(doc).delete(0, 3);
+    a!.update(typing.ws, 8, '8', b64(Y.encodeStateAsUpdate(doc, before)));
+    await waitFor(() => expect(textOf(savedDoc(8)).toString()).toBe(textOf(doc).toString()));
+    await a!.flush(); await b!.flush();
+    const saves = db.codeDocument.updateMany.mock.calls.length;
+    a!.leave(typing.ws); b!.leave(watching.ws);
+    await waitFor20(() => expect(b!.openCount).toBe(0));
+    expect(db.codeDocument.updateMany.mock.calls.length).toBe(saves);
+}, 25_000);
 
 // Last: it closes the server
 it('saves everything on shutdown', async () => {

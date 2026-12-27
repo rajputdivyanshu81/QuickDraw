@@ -1,0 +1,11 @@
+# How strict each namespace is about what a server may do (pod security of Kubernetes)
+namespaces:
+  quickdraw: restricted
+  argocd: baseline
+  karpenter: baseline
+  external-secrets: restricted
+  keda: restricted
+  argo-rollouts: restricted
+  envoy-gateway-system: baseline
+  # The programs that read logs and measure the machines need to see the machine
+  monitoring: privileged

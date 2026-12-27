@@ -1,0 +1,67 @@
+{{- $env := required "environment is missing" .Values.environment }}
+{{- range $name, $part := .Values.parts }}
+{{- if ne (toString $part.enabled) "false" }}
+{{- $cluster := include "apps.clusterValues" (dict "root" $ "name" $name) }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $part.wave | quote }}
+    # No finalizer on purpose: if an application disappears from Git by mistake, what it made stays.
+spec:
+  project: {{ $part.project | default "platform" }}
+  destination: { server: https://kubernetes.default.svc, namespace: {{ $part.namespace }} }
+  sources:
+    {{- if $part.path }}
+    - repoURL: {{ $.Values.repo }}
+      targetRevision: {{ $.Values.revision }}
+      path: {{ $part.path }}
+      helm:
+        releaseName: {{ $name }}
+        valueFiles: [values-{{ $env }}.yaml]
+        ignoreMissingValueFiles: true
+        {{- if ne $cluster "{}" }}
+        valuesObject: {{- $cluster | nindent 10 }}
+        {{- end }}
+    {{- else }}
+    - repoURL: {{ $part.repoURL }}
+      chart: {{ $part.chart }}
+      targetRevision: {{ $part.version }}
+      helm:
+        releaseName: {{ $name }}
+        {{- if $part.skipCrds }}
+        skipCrds: true
+        {{- end }}
+        # The second one is only there for parts that differ between staging and production
+        valueFiles:
+          - $repo/infra/argocd/values/{{ $name }}.yaml
+          - $repo/infra/argocd/values/{{ $name }}-{{ $env }}.yaml
+        ignoreMissingValueFiles: true
+        {{- if ne $cluster "{}" }}
+        valuesObject: {{- $cluster | nindent 10 }}
+        {{- end }}
+    - repoURL: {{ $.Values.repo }}
+      targetRevision: {{ $.Values.revision }}
+      ref: repo
+    {{- end }}
+  {{- with $part.ignoreDifferences }}
+  ignoreDifferences: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions:
+      # Some CRDs are too large for the other way
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+      # Old things go last, when the new ones work
+      - PruneLast=true
+    retry:
+      limit: 10
+      # Otherwise all tries use the commit of the first one, and a repair that was merged since then does not count
+      refresh: true
+      backoff: { duration: 30s, factor: 2, maxDuration: 10m }
+{{- end }}
+{{- end }}

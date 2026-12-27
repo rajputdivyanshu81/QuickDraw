@@ -9,7 +9,7 @@ The site uses this API. It is not a public product with a fixed version, so rout
 
 - On your computer the server runs at `http://localhost:3001`.
 - Bodies and answers are JSON. A request can have up to 50 MB.
-- Send the session token from Clerk in a header. Every route needs it, except `GET /room/:slug`, `GET /health` and `POST /reminders/run`.
+- Send the session token from Clerk in a header. Every route needs it, except `GET /room/:slug`, `GET /health`, `POST /reminders/run` and `POST /email-events`.
 
   ```http
   GET /chats/42 HTTP/1.1
@@ -45,13 +45,15 @@ An error has a status code and a `message` for people:
 | `POST /room` | Makes an ordinary room. Body: `name`, 3 to 20 characters. Returns `roomId`. |
 | `GET /room/:slug` | Finds an older board without a secret link by name. **No login.** Returns `room` with `id` and `slug`, or `null`. |
 | `GET /chats/:roomId` | Shapes on the board, oldest first, up to 1,000. Returns `messages` and `nextCursor`. Send `?after=` with that cursor to get more, until it is `null`. |
+| `POST /pictures/:roomId` | Asks to add a picture. Body: `type` (`image/png`, `image/jpeg`, `image/webp` or `image/gif`) and `size` in bytes. Returns `upload` with the name in `picture`, and a `url` that takes exactly this file with `PUT` for two minutes. `upload` is `null` if the server has no store. Then the picture goes into the shape. |
+| `GET /pictures/:roomId/:picture` | Returns a `url` where the picture can be loaded for two minutes |
 | `GET /document/:roomId` | The shared notes as HTML, in `document` |
 | `PUT /document/:roomId` | Replaces the shared notes. Body: `document`. Someone who may only look gets 403. |
 | `GET /rooms` | Boards that you made, last opened first, up to 500. Returns `boards`, and `more` if there are older ones. `shared` has the boards that others shared with you. |
 | `PATCH /rooms/:roomId` | Renames your board. Body: `title`, up to 80 characters. An empty one takes the name away. Returns `board`. |
 | `DELETE /rooms/:roomId` | Deletes your board with everything in it, for everyone |
 
-`GET /chats` and `GET /document` answer a candidate with 403 when the room is closed, 15 minutes after the finish.
+`GET /chats`, `GET /pictures` and `GET /document` answer a candidate with 403 when the room is closed, 15 minutes after the finish.
 
 The routes for `/rooms` and `/rooms/:roomId` know only your own boards. For a board of someone else, an interview or an unknown number the answer is 404. The list also leaves out the rooms behind DSA practice pages. `:roomId` must be the number here. If a recording of the board is not ready yet, deleting it answers with 409. After a delete, send [`room_deleted`](/docs/api/ws#room-and-board) over the WebSocket, which closes the board for everyone who has it open.
 
@@ -279,8 +281,9 @@ The `outcome` is `finished`, `compile_error`, `crashed`, `stopped` or `too_much_
 | --- | --- |
 | `GET /health` | Says that the server is awake: `{"status":"ok"}`. No login, and it does not ask the database. The WebSocket server has the same route. |
 | `POST /reminders/run` | Hands the reminders of the next three days to the email service. Send `Authorization: Bearer` with the value of `REMINDER_SECRET`. Returns `checked`, `failed` and `more`. |
+| `POST /email-events` | Only for Amazon SNS, which reports emails that came back. 404 without `EMAIL_EVENTS_TOPIC_ARN`, and 403 when the message is not signed for that topic. |
 
-The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. It also deletes the login of accounts where only that was left. Those that failed are counted in `failed` too. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
+The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. It also deletes the login of accounts where only that was left, and stored pictures of rooms that are gone. Those that failed are counted in `failed` too. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
 
 ## Limits
 
@@ -300,6 +303,8 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 | `POST /teams/:teamId/invites` | 20 in a minute |
 | `POST /teams/:teamId/invites/email` | 20 in a minute, and 20 emails in a day together with emails to candidates. One in 10 minutes to the same address |
 | `POST /interviews/:roomId/invitation` | 20 emails in a day, together with emails about changes |
+| `POST /pictures/:roomId` | 60 in an hour |
+| `GET /pictures/:roomId/:picture` | 600 in a minute |
 | `POST /rooms/:roomId/call` | 20 in a minute |
 | `POST /rooms/:roomId/join` | 20 in a minute |
 | `POST /reminders/run` | 20 in a minute for everyone together |

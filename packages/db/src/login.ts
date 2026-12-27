@@ -11,3 +11,13 @@ const MINUTE = 60_000;
 export function loginLeewayMs(nodeEnv = process.env.NODE_ENV): number {
     return (nodeEnv === 'development' ? 10 : 2) * MINUTE;
 }
+
+/**
+ * The addresses of our site, such as "https://a.example,https://b.example". Then a login that was made for another
+ * site does not work here. Empty: every site, as before.
+ */
+export function loginSites(sites = process.env.LOGIN_SITES): string[] | undefined {
+    // Clerk compares the whole text, so a slash at the end would refuse our own site
+    const list = (sites ?? '').split(',').map(site => site.trim().replace(/\/+$/, '')).filter(Boolean);
+    return list.length ? list : undefined;
+}

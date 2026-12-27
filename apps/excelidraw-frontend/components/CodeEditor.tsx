@@ -21,7 +21,7 @@ import {
     CODE_LANGUAGES, CODE_LANGUAGE_INFO, DEFAULT_CODE_LANGUAGE, MAX_CODE_CHARS, MAX_CODE_FILES, MAX_CODE_FILE_NAME, type CodeLanguage
 } from "@repo/common/code";
 import { DSA_PROBLEM_IDS } from "@repo/common/dsa";
-import { REPLACED, addFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, replaceCode, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
+import { REPLACED, addFile, addSharedFile, allCode, deleteFile, isPlainStarter, listFiles, renameFile, replaceCode, setLanguage, totalChars, type CodeFile } from "@/lib/code-files";
 import { CodeSync, type CodeSyncStatus } from "@/lib/code-sync";
 import type { RunLanguage } from "@/lib/run/types";
 import { RunBar, RunPanel, useCodeRunner, type RunSettings } from "./CodeRunner";
@@ -299,7 +299,7 @@ export function CodeEditor({ roomId, socket, userName, readOnly = false, textSiz
             // Others may have added files while this was loading
             if (listFiles(sync.doc).length >= MAX_CODE_FILES) return setNotice(tooManyFiles);
             if (totalChars(sync.doc) + file.text.length > MAX_CODE_CHARS) return setNotice(tooLong);
-            const id = addFile(sync.doc, language, file);
+            const id = (isAsked ? addFile : addSharedFile)(sync.doc, language, file);
             ownStarter.current = { id, text: file.text };
             setActiveId(id);
         } catch {

@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Request } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { AcceptInviteSchema, SendInvitationSchema } from '@repo/common/interview';
 import { teamInvitation } from '@repo/common/invitation';
@@ -12,11 +11,13 @@ import { NO_NAME, holdAccount } from '@repo/db/user-sync';
 import { removeFromCall } from './calls.js';
 import { createCandidatesRouter } from './candidates.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
+import { queueEmail, stopOlderInvites } from './email-tasks.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { takeOutOfTeam } from './leave-team.js';
 import { middleware } from './middleware.js';
 import { syncRemindersLater } from './reminders.js';
 import { usersWithEmail } from './verified-emails.js';
+import { limitOf } from './shared.js';
 
 const MAX_TEAMS = 20;
 const MAX_MEMBERS = 200;
@@ -150,6 +151,7 @@ async function emailInvite(inside: InTeam, body: unknown): Promise<TeamPage> {
         throw new HttpError(429, `You have sent ${DAILY_EMAILS} emails today, which is the limit. Make a link and send it yourself, or try again tomorrow.`);
     }
     let inviteId: string | undefined;
+    let isQueued = false;
     try {
         const invite = await createInvite(inside, role, { email, userIds });
         inviteId = invite.id;
@@ -158,23 +160,23 @@ async function emailInvite(inside: InTeam, body: unknown): Promise<TeamPage> {
             prismaClient.user.findUnique({ where: { id: userId }, select: { name: true } })
         ]);
         if (!team) throw new HttpError(404, NOT_FOUND);
-        await sendEmail({
-            to: email,
-            ...teamInvitation({
-                url: `${siteUrl()}/invite/team#${invite.token}`, team: team.name, from: sender && sender.name !== NO_NAME ? sender.name : null,
-                isAdmin: role === 'ADMIN', expiresAt: invite.expiresAt.toISOString(), timeZone
-            })
+        const content = teamInvitation({
+            url: `${siteUrl()}/invite/team#${invite.token}`, team: team.name, from: sender && sender.name !== NO_NAME ? sender.name : null,
+            isAdmin: role === 'ADMIN', expiresAt: invite.expiresAt.toISOString(), timeZone
         });
+        isQueued = await queueEmail({ kind: 'team', to: email, teamId, inviteId, userId, ...content });
+        if (!isQueued) await sendEmail({ to: email, ...content });
     } catch (e) {
         if (e instanceof EmailError) console.error('Could not send a team invitation:', e.message);
         // It may have arrived, so its link stays good
         if (e instanceof EmailError && e.maybeSent) throw new HttpError(502, 'The email service did not answer, so the invitation may not have been sent. Ask them, or make a link and send it yourself.');
         await Promise.all([returnDailyEmail(userId), inviteId && prismaClient.teamInvite.deleteMany({ where: { id: inviteId, usedAt: null } })]);
+        if (e instanceof EmailError && e.never === 'blocked') throw new HttpError(409, 'This address does not take our emails. Check it, or make a link and send it yourself.');
         if (e instanceof EmailError) throw new HttpError(502, 'The invitation could not be sent. Try again later, or make a link and send it yourself.');
         throw e;
     }
     // Only now, so that a failed email does not leave them without a link
-    await prismaClient.teamInvite.deleteMany({ where: { teamId, email, usedAt: null, id: { not: inviteId } } });
+    if (!isQueued) await stopOlderInvites(prismaClient, { teamId, inviteId, to: email });
     return loadTeam(inside);
 }
 
@@ -182,13 +184,11 @@ async function emailInvite(inside: InTeam, body: unknown): Promise<TeamPage> {
 export function createTeamsRouter(): Router {
     const router = Router();
     router.use(middleware);
-    const limit = (max: number) => rateLimit({
+    const limit = (name: string, max: number) => limitOf(`team-${name}`, {
         windowMs: 60_000,
         limit: max,
         keyGenerator: userIdOf,
-        message: { message: 'Too many attempts, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many attempts, please try again in a minute' }
     });
 
     router.get('/', handle(async (req): Promise<{ teams: Team[] }> => {
@@ -198,7 +198,7 @@ export function createTeamsRouter(): Router {
         return { teams: rows.map(row => view(row.team, row.role)) };
     }));
 
-    router.post('/', limit(10), handle(async (req, res) => {
+    router.post('/', limit('new', 10), handle(async (req, res) => {
         const userId = userIdOf(req);
         const { name } = parse(TeamNameSchema, req.body);
         const team = await prismaClient.$transaction(async tx => {
@@ -211,7 +211,7 @@ export function createTeamsRouter(): Router {
     }));
 
     // Before /:teamId. The token travels in the body so it stays out of request logs.
-    router.post('/invites/accept', limit(10), handle(async req => acceptInvite(userIdOf(req), parse(AcceptInviteSchema, req.body).token)));
+    router.post('/invites/accept', limit('accept', 10), handle(async req => acceptInvite(userIdOf(req), parse(AcceptInviteSchema, req.body).token)));
 
     router.get('/:teamId', handle(async req => loadTeam(await enterTeam(req))));
 
@@ -225,14 +225,14 @@ export function createTeamsRouter(): Router {
         return loadTeam(inside);
     }));
 
-    router.post('/:teamId/invites', limit(20), handle(async (req, res) => {
+    router.post('/:teamId/invites', limit('link', 20), handle(async (req, res) => {
         const inside = await enterTeam(req, true);
         const invite = await createInvite(inside, parse(TeamRoleSchema, req.body).role, null);
         res.status(201);
         return invite;
     }));
 
-    router.post('/:teamId/invites/email', limit(20), handle(async (req, res) => {
+    router.post('/:teamId/invites/email', limit('email', 20), handle(async (req, res) => {
         const page = await emailInvite(await enterTeam(req, true), req.body);
         res.status(201);
         return page;

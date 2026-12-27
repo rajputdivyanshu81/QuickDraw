@@ -1,0 +1,189 @@
+{{- /*
+Nothing is allowed, and then only what each server needs. This needs `enableNetworkPolicy` in the VPC CNI:
+without it Kubernetes takes these rules and does nothing.
+*/}}
+{{- define "qd.dnsRule" -}}
+- to:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: kube-system }
+      podSelector:
+        matchLabels: { k8s-app: kube-dns }
+  ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+{{- end }}
+{{- /* The internet, but nothing private: not other servers, and not 169.254.169.254, which gives out AWS keys */}}
+{{- define "qd.internet" -}}
+- ipBlock:
+    cidr: 0.0.0.0/0
+    except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+{{- end }}
+{{- define "qd.fromGateway" -}}
+- from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: {{ .Values.gateway.namespace }} }
+      podSelector:
+        matchLabels: { gateway.envoyproxy.io/owning-gateway-name: {{ .Values.gateway.name }} }
+  ports: [{ protocol: TCP, port: http }]
+{{- end }}
+{{- define "qd.fromPrometheus" -}}
+- from:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: {{ .Values.monitoring.namespace }} }
+      podSelector:
+        matchLabels: { app.kubernetes.io/name: prometheus }
+  ports: [{ protocol: TCP, port: metrics }]
+{{- end }}
+{{- define "qd.toPgbouncer" -}}
+- to:
+    - podSelector:
+        matchLabels: {{- include "qd.selector" (dict "root" . "app" "pgbouncer") | nindent 10 }}
+  ports: [{ protocol: TCP, port: postgres }]
+{{- end }}
+{{- define "qd.toRedis" -}}
+- to: {{- range required "network.redisCidrs is missing" .Values.network.redisCidrs }}
+    - ipBlock: { cidr: {{ . }} }
+    {{- end }}
+  ports: [{ protocol: TCP, port: {{ .Values.network.redisPort }} }]
+{{- end }}
+{{- /* Only when it is there. Without this way out emails still go, up to 10 seconds later. */}}
+{{- define "qd.toRabbitmq" -}}
+{{- with .Values.network.rabbitmqCidrs }}
+- to: {{- range . }}
+    - ipBlock: { cidr: {{ . }} }
+    {{- end }}
+  ports: [{ protocol: TCP, port: {{ $.Values.network.rabbitmqPort }} }]
+{{- end }}
+{{- end }}
+{{- /*
+The agent of EKS Pod Identity on the same machine. It gives each server only the rights of its own service account,
+other than 169.254.169.254, which gives out those of the machine.
+*/}}
+{{- define "qd.toPodIdentity" -}}
+- to:
+    - ipBlock: { cidr: 169.254.170.23/32 }
+  ports: [{ protocol: TCP, port: 80 }]
+{{- end }}
+{{- define "qd.toTraces" -}}
+- to:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: {{ .Values.monitoring.namespace }} }
+      podSelector:
+        matchLabels: { app.kubernetes.io/name: opentelemetry-collector }
+  ports: [{ protocol: TCP, port: 4318 }]
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+{{- range $app := list "http-backend" "ws-backend" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $app }}
+  labels: {{- include "qd.labels" (dict "root" $ "app" $app) | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels: {{- include "qd.selector" (dict "root" $ "app" $app) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "qd.fromGateway" $ | nindent 4 }}
+    {{- include "qd.fromPrometheus" $ | nindent 4 }}
+  egress:
+    {{- include "qd.dnsRule" $ | nindent 4 }}
+    {{- include "qd.toPgbouncer" $ | nindent 4 }}
+    {{- include "qd.toRedis" $ | nindent 4 }}
+    {{- if eq $app "http-backend" }}
+    {{- include "qd.toRabbitmq" $ | nindent 4 }}
+    {{- include "qd.toPodIdentity" $ | nindent 4 }}
+    {{- end }}
+    {{- include "qd.toTraces" $ | nindent 4 }}
+    # Clerk and Sentry, and for the API also LiveKit, Stream, Brevo, R2, AWS, the AI companies and the compilers.
+    # Their addresses change.
+    - to: {{- include "qd.internet" $ | nindent 8 }}
+      ports: [{ protocol: TCP, port: 443 }]
+{{- end }}
+{{- if .Values.worker.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: worker
+  labels: {{- include "qd.labels" (dict "root" $ "app" "worker") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels: {{- include "qd.selector" (dict "root" $ "app" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    {{- include "qd.fromPrometheus" $ | nindent 4 }}
+  egress:
+    {{- include "qd.dnsRule" $ | nindent 4 }}
+    {{- include "qd.toPgbouncer" $ | nindent 4 }}
+    {{- include "qd.toRabbitmq" $ | nindent 4 }}
+    {{- include "qd.toPodIdentity" $ | nindent 4 }}
+    {{- include "qd.toTraces" $ | nindent 4 }}
+    # SES, SQS, Clerk, Brevo and Sentry
+    - to: {{- include "qd.internet" $ | nindent 8 }}
+      ports: [{ protocol: TCP, port: 443 }]
+{{- end }}
+{{- if .Values.aiInterviewerAgent.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ai-interviewer-agent
+  labels: {{- include "qd.labels" (dict "root" $ "app" "ai-interviewer-agent") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels: {{- include "qd.selector" (dict "root" $ "app" "ai-interviewer-agent") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "qd.dnsRule" $ | nindent 4 }}
+    # The voice itself goes over UDP, see https://docs.livekit.io/deploy/admin/firewall/
+    - to: {{- include "qd.internet" $ | nindent 8 }}
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 7881 }
+        - { protocol: UDP, port: 3478 }
+        - { protocol: UDP, port: 50000, endPort: 60000 }
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pgbouncer
+  labels: {{- include "qd.labels" (dict "root" $ "app" "pgbouncer") | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  podSelector:
+    matchLabels: {{- include "qd.selector" (dict "root" $ "app" "pgbouncer") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "qd.selector" (dict "root" $ "app" "http-backend") | nindent 14 }}
+        - podSelector:
+            matchLabels: {{- include "qd.selector" (dict "root" $ "app" "ws-backend") | nindent 14 }}
+        {{- if .Values.worker.enabled }}
+        - podSelector:
+            matchLabels: {{- include "qd.selector" (dict "root" $ "app" "worker") | nindent 14 }}
+        {{- end }}
+      ports: [{ protocol: TCP, port: postgres }]
+    {{- include "qd.fromPrometheus" $ | nindent 4 }}
+  egress:
+    {{- include "qd.dnsRule" $ | nindent 4 }}
+    - to: {{- range required "network.databaseCidrs is missing" .Values.network.databaseCidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports: [{ protocol: TCP, port: {{ .Values.database.port }} }]

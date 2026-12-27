@@ -1,0 +1,15 @@
+{{- $apps := list "http-backend" "ws-backend" }}
+{{- if .Values.aiInterviewerAgent.enabled }}{{ $apps = append $apps "ai-interviewer-agent" }}{{ end }}
+{{- if .Values.worker.enabled }}{{ $apps = append $apps "worker" }}{{ end }}
+{{- range $app := $apps }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $app }}
+  labels: {{- include "qd.labels" (dict "root" $ "app" $app) | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  {{- include "qd.settings" (dict "root" $ "app" $app) | nindent 2 }}
+{{- end }}

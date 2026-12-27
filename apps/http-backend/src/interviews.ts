@@ -1,14 +1,13 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { Request } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import {
     AcceptInviteSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
     CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
     RevealHintSchema, ScorecardSchema, SendInvitationSchema, ShareReviewSchema, ShowProblemSchema, type Schedule, type Setup
 } from '@repo/common/interview';
 import type { TeamRound } from '@repo/common/team';
-import { calledIn, fullWhen, invitationSubject, invitationText } from '@repo/common/invitation';
+import { calledIn, fullWhen } from '@repo/common/invitation';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey } from '@repo/db/access';
 import type { RoomAccessRole } from '@repo/db/access';
@@ -18,6 +17,7 @@ import { holdAccount } from '@repo/db/user-sync';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
 import { endRoomCall, removeFromCall } from './calls.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
+import { invitationEmail, queueEmail } from './email-tasks.js';
 import { checkInterviewers, prepareRound } from './candidates.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
@@ -27,6 +27,7 @@ import { FOOTER, stopReminders, syncReminders, syncRemindersLater } from './remi
 import { averageScore, pickScores } from './scores.js';
 import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
+import { limitOf } from './shared.js';
 
 interface InterviewsRouterOptions {
     /** Called each time the AI is switched off. Remove it from the live call here. */
@@ -482,11 +483,11 @@ async function sendInvitation(viewer: Viewer, timeZone: string) {
     try {
         const invite = await createInvite(viewer, 'CANDIDATE', EMAILED_LINK_HOURS, true);
         inviteId = invite.id;
-        const text = invitationText({
-            url: `${siteUrl()}/invite#${invite.token}`, expiresAt: invite.expiresAt.toISOString(), videoCall: isVideoReady(), timeZone,
-            interview: { ...interview, track: interview.room.track, roundMinutes: readSetup(interview.setup).roundMinutes, startsAt: interview.startsAt && interview.startsAt.toISOString() }
+        const link = { url: `${siteUrl()}/invite#${invite.token}`, expiresAt: invite.expiresAt.toISOString(), videoCall: isVideoReady(), timeZone };
+        const isQueued = await queueEmail({
+            kind: 'invitation', to: candidateEmail, interviewId: id, inviteId, userId, invitedAt: now.toISOString(), before: invitedAt && invitedAt.toISOString(), link
         });
-        await sendEmail({ to: candidateEmail, subject: invitationSubject(interview), text: text + FOOTER });
+        if (!isQueued) await sendEmail({ to: candidateEmail, ...invitationEmail(interview, link) });
     } catch (e) {
         await prismaClient.interview.updateMany({ where: { id, invitedAt: now }, data: { invitedAt } });
         if (!(e instanceof EmailError)) throw e;
@@ -494,6 +495,7 @@ async function sendInvitation(viewer: Viewer, timeZone: string) {
         // It may have arrived, so its link stays good
         if (e.maybeSent) throw new HttpError(502, 'The email service did not answer, so the invitation may not have been sent. Ask the candidate, or copy the invitation and send it yourself.');
         await Promise.all([returnDailyEmail(userId), prismaClient.roomInvite.deleteMany({ where: { id: inviteId, usedAt: null } })]);
+        if (e.never === 'blocked') throw new HttpError(409, 'This address does not take our emails. Check it, or copy the invitation and send it yourself.');
         throw new HttpError(502, 'The invitation could not be sent. Try again later, or copy it and send it yourself.');
     }
     // With the reminders for the plan as it is now. An earlier invitation may have set some up already.
@@ -503,8 +505,8 @@ async function sendInvitation(viewer: Viewer, timeZone: string) {
 
 type Told = 'sent' | 'failed' | 'limit';
 
-/** Tells a candidate who was invited by email about a change. undefined when there is nobody to tell. */
-async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved' | 'cancelled' | 'back'): Promise<Told | undefined> {
+/** Tells a candidate who was invited by email about a change. undefined when there is nobody to tell. `now` waits for the email service. */
+async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved' | 'cancelled' | 'back', now = false): Promise<Told | undefined> {
     const { candidateEmail, title, startsAt, timeZone } = after;
     if (!isEmailReady() || !after.invitedAt || !candidateEmail) return undefined;
     const called = calledIn(title);
@@ -523,7 +525,9 @@ async function tellCandidate(viewer: Viewer, after: InterviewRow, change: 'moved
     }[change] as [string, string];
     try {
         if (!await countDailyEmail(viewer.userId)) return 'limit';
-        await sendEmail({ to: candidateEmail, subject, text: text + FOOTER });
+        const email = { to: candidateEmail, subject, text: text + FOOTER };
+        const plan = { interviewId: after.id, startsAt: startsAt && startsAt.toISOString(), cancelled: change === 'cancelled' };
+        if (now || !await queueEmail({ kind: 'news', ...plan, ...email })) await sendEmail(email);
         return 'sent';
     } catch (e) {
         // The change itself is saved, so the interviewer hears about this and nothing is undone
@@ -547,7 +551,8 @@ export async function cancelForDeletion(userId: string, roomId: number, onNotTol
     const cancelledAt = new Date();
     const { count } = await prismaClient.interview.updateMany({ where: { id, ...stillPlanned() }, data: { cancelledAt } });
     const viewer: Viewer = { userId, roomId, role: 'OWNER', mode: interviewMode(interview.room.visibility), interview };
-    const told = count ? await tellCandidate(viewer, { ...interview, cancelledAt }, 'cancelled') : undefined;
+    // Not through the queue: soon nobody is left who could hear that it failed
+    const told = count ? await tellCandidate(viewer, { ...interview, cancelledAt }, 'cancelled', true) : undefined;
     if (count && candidateEmail && told !== 'sent') onNotTold(candidateEmail);
     await stopReminders(id);
     // Once the row is gone, nobody would know what to take back
@@ -572,23 +577,19 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
     router.use(middleware);
 
     // Per account, because behind a proxy every user can share one IP address.
-    const acceptLimiter = rateLimit({
+    const acceptLimiter = limitOf('accept-interview', {
         windowMs: 60 * 1000,
         limit: 10,
         keyGenerator: userIdOf,
-        message: { message: 'Too many attempts, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many attempts, please try again in a minute' }
     });
 
     // Each change can mean several requests to the email service
-    const planLimiter = rateLimit({
+    const planLimiter = limitOf('plan-interview', {
         windowMs: 60 * 1000,
         limit: 30,
         keyGenerator: userIdOf,
-        message: { message: 'Too many changes, please try again in a minute' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many changes, please try again in a minute' }
     });
 
     router.post('/', handle(async (req, res) => {

@@ -1,0 +1,5 @@
+environment: production
+
+loadBalancer:
+  name: quickdraw-production
+  deletionProtection: true

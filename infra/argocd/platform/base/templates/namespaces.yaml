@@ -1,0 +1,13 @@
+{{- range $name, $level := .Values.namespaces }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $name }}
+  labels:
+    pod-security.kubernetes.io/enforce: {{ $level }}
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    # Deleting a namespace deletes everything in it, so Git cannot do that by mistake
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+{{- end }}

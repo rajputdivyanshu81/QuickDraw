@@ -1,0 +1,27 @@
+# Applied once by hand, before everything else: what Argo CD may do at all.
+
+# Every Argo CD has this project, and in the beginning it allows everything. Now it allows nothing.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Not used. Allows nothing.
+  sourceRepos: []
+  destinations: []
+---
+# Only for the one application that makes all others
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: bootstrap
+  namespace: argocd
+spec:
+  description: Makes the projects and applications of infra/argocd/apps, and nothing else
+  sourceRepos: [https://github.com/rajputdivyanshu81/QuickDraw.git]
+  destinations: [{ server: https://kubernetes.default.svc, namespace: argocd }]
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: argoproj.io, kind: Application }
+    - { group: argoproj.io, kind: AppProject }

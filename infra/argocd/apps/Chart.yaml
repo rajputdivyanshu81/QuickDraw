@@ -1,0 +1,5 @@
+apiVersion: v2
+name: apps
+description: All parts of the cluster as Argo CD applications, in the order in which they need each other
+type: application
+version: 0.1.0

@@ -1,31 +1,47 @@
 # QuickDraw System Design
 
-A high-performance, collaborative realtime canvas system built for low-latency brainstorms.
+How the parts of QuickDraw work together. The reasons are in the [decision records](decisions).
 
-## 🏛️ Architecture Overview
-QuickDraw follows a **Distributed Event-Sourced** architecture. The system is designed to handle thousands of concurrent drawing events with sub-50ms latency across participants.
+## The parts
 
-### Core Components
-1.  **Rendering Engine (Canvas)**: A custom-built HTML5 Canvas layer that handles multi-user stroke rendering, z-index management, and spatial transformations (zoom/pan).
-2.  **Realtime Gateway (WS)**: A Node.js WebSocket server that manages room-based broadcasting and state synchronization.
-3.  **Persistence Layer (DB)**: PostgreSQL via Prisma for storing room metadata, chat history, and the final state of drawing objects.
-4.  **Auth Gateway (Clerk)**: Handles identity and token-based secure handshakes for all connections.
+| Part | What it does |
+|---|---|
+| `excelidraw-frontend` | The site. Draws the board on an HTML canvas |
+| `http-backend` | The API: rooms, interviews, practice, teams, emails |
+| `ws-backend` | The drawing server: drawings, pointers, chat, shared code, interview stages |
+| `worker` | Optional. Sends emails and reminders in the background (ADR 039) |
+| `code-runner` | Optional. Runs Java and C++ in our own container (ADR 040) |
+| PostgreSQL | Holds everything that must not be lost |
+| Redis | Optional. Connects several copies of the API and of the drawing server (ADR 038) |
 
-## 📡 Realtime Communication Flow
-1.  **User Joins**: Client requests a token from Clerk and connects to WS with `roomId`.
-2.  **Stroke Start**: Client generates a `roomId`-scoped event and broadcasts it locally (Optimistic Update).
-3.  **Server Relay**: WS server validates the token, persists the event to DB (if applicable), and broadcasts to all other users in the same room.
-4.  **Client Sync**: Remote clients receive the event and render the new stroke onto their local canvas.
+Clerk does the logins, Stream the video calls and LiveKit the AI voice interviewer.
 
-## 🚀 Scalability Strategy
-- **Horizontal Scaling**: Use Redis Pub/Sub to allow multiple WS server instances to synchronize rooms across nodes.
-- **Rendering Optimization**: Offscreen canvas rendering for static background layers; active layers are drawn on top to minimize full-screen repaints.
-- **Database Partitioning**: As room count grows, partition `Chat` and `Stroke` tables by `roomId`.
+## How a drawing travels
 
-## 🛡️ Security Architecture
-- **JWT Handshake**: Every WebSocket connection is authenticated using a Clerk JWT.
-- **Room Isolation**: Logic in `ws-backend` ensures users only receive messages for rooms they have joined.
-- **Data Integrity**: Schemas enforce relationships between Users, Rooms, and Shapes.
+1. The browser connects to the drawing server with a login token from Clerk, and joins the room. The server checks in the database who may look and who may edit.
+2. The browser shows a new shape at once, and sends it as one event: `chat` for a new shape, `update_shape` or `delete_shape`. The name `chat` is from the first version. Messages between people are `group_message`.
+3. The server checks the event, saves it, and only then sends it to everyone in the room.
+4. After a lost connection the browser loads the whole board again and keeps what it changed meanwhile.
+
+Pointers and the laser are sent at most 20 times a second and never saved.
+
+## Many people at once
+
+- **Several servers.** With `REDIS_URL` set, a room can be open on more than one drawing server. Redis carries the messages between them and counts the limits of the API. It never holds the only copy of anything.
+- **A server that stops** first waits for the drawings that are on their way (ADR 038).
+- **Database.** Every search for the drawings of a board uses an index. Pictures can be kept in a store like Cloudflare R2 instead of the database (ADR 042).
+- **Later.** Copies of the database for reading, and `Chat` in parts, when the load tests show that they are needed. The tests are in [apps/load-tests](../apps/load-tests/README.md).
+
+## Where it runs
+
+Now the site is on Vercel, the two servers are on Render and the database is on Neon. Everything for a larger setup on AWS and Cloudflare is written down in [infra](../infra/README.md). It runs the same code with other settings.
+
+## Security
+
+- **Login.** Every connection, and every request for someone's data, needs a valid token from Clerk. Without one there are only the health check, the look for a board by its name, and two routes for other services, which prove themselves with a secret or a signature.
+- **Rooms.** `getRoomAccess` in `packages/db` is the only place that decides who may open a room, for both servers (ADR 035). Someone who is removed loses the open board at once. After they were taken out of a team, or if that message gets lost, it is within a minute after something happens there.
+- **Input.** Zod checks every message before anything else happens with it.
+- **Monitoring** records no names, emails, drawings or code (ADR 041).
 
 ## Shared Code Events
 

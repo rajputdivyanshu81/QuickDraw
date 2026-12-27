@@ -1,0 +1,22 @@
+pools:
+  # The drawing server, the API, PgBouncer, interviews with the AI, Envoy
+  on-demand:
+    capacityType: on-demand
+    taint: false
+    categories: [t, c, m, r]
+    maxCpuPerNode: 8
+    # THE BRAKE ON THE COSTS: Karpenter never starts more than this. The servers ask for about 3 processors when it
+    # is quiet and 8 when all autoscalers are at their end, and an update needs some more for a while.
+    limits: { cpu: "16", memory: 64Gi }
+    # Only empty machines go away. Moving servers together saves a little, and disconnects people each time.
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 10m
+  # For work that can wait or start again. It starts nothing while nobody asks for it (worker.capacityType: spot).
+  spot:
+    capacityType: spot
+    taint: true
+    categories: [t, c, m, r]
+    maxCpuPerNode: 4
+    limits: { cpu: "4", memory: 16Gi }
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m

@@ -1,0 +1,27 @@
+# Copy to terraform.tfvars (git ignores it) and fill in.
+account_id = "0123456789abcdef0123456789abcdef"
+# zone_id  = "0123456789abcdef0123456789abcdef"
+
+# Both have to be there, but nothing uses them yet: Turnstile, and who may open Grafana and Argo CD
+turnstile_domains = ["quick-draw-ai.vercel.app"]
+admin_emails      = ["you@example.com"]
+
+environments = {
+  staging = {
+    disposable   = true # terraform destroy deletes its pictures too
+    site_origins = ["https://staging.example.com"]
+    # Not api.staging.example.com: the free certificate of Cloudflare covers only one word before the domain
+    api_hostname = "api-staging.example.com"
+    ws_hostname  = "ws-staging.example.com"
+    # Only when staging runs: kubectl get gateway -A
+    # load_balancer_hostname = "k8s-....elb.ap-south-1.amazonaws.com"
+    # Only with emails through SES, three lines: terraform output platform, under email_dns
+    # email_dns = { "abc._domainkey.mail-staging.example.com" = "abc.dkim.amazonses.com" }
+  }
+  production = {
+    site_origins = ["https://quick-draw-ai.vercel.app"]
+    api_hostname = "api.example.com"
+    ws_hostname  = "ws.example.com"
+    # No load_balancer_hostname here. You change these two records by hand, see docs/runbooks/move-servers.md
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "code-runner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.ts",
+    "pack:dispatcher": "node pack-dispatcher.mjs",
+    "lint": "tsc --noEmit",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20"
+  },
+  "devDependencies": {
+    "@repo/common": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "^26.1.1",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

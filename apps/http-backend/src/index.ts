@@ -11,11 +11,13 @@ import cors from "cors";
 import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
 import { AccessToken } from 'livekit-server-sdk';
-import { rateLimit } from 'express-rate-limit';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
 import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
+import { createEmailEventsRouter } from './email-events.js';
+import { sweepEmails } from './email-tasks.js';
+import { createPicturesRouter, deleteStrayPictures, hasPictureStore } from './pictures.js';
 import { createRemindersRouter } from './reminders.js';
 import { createRoomsRouter } from './rooms.js';
 import { createTeamsRouter, forgetOldTeamInvites } from './teams.js';
@@ -24,10 +26,16 @@ import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
 import { createRunCodeRouter } from './run-code.js';
 import { userIdOf } from './http.js';
+import { limitOf, redisUp } from './shared.js';
+import { startMonitoring } from '@repo/monitoring';
+import { answerBroken, watchRequests } from './monitoring.js';
+import { stopOnSignal } from './stop.js';
 
 dotenv.config();
+startMonitoring({ service: 'quickdraw-api', redisUp });
 
 export const app: express.Express = express();
+watchRequests(app);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 app.use(cors());
@@ -127,7 +135,9 @@ app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
         const last = messages[messages.length - 1];
         res.json({
             messages,
-            nextCursor: messages.length === CHAT_PAGE_SIZE && last ? last.id : null
+            nextCursor: messages.length === CHAT_PAGE_SIZE && last ? last.id : null,
+            // So that nobody who adds a picture later waits for a sleeping server only to hear this
+            hasPictureStore: hasPictureStore()
         })
     } catch (e) {
         // Not an empty list: that would look like the end of the board
@@ -236,20 +246,23 @@ app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer 
 
 app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
-app.use("/reminders", createRemindersRouter(async () => (await Promise.all([finishDeletions(), forgetOldTeamInvites()]))[0]));
+app.use("/pictures", createPicturesRouter());
+app.use("/reminders", createRemindersRouter(async () => {
+    const [accounts, pictures, emails] = await Promise.all([finishDeletions(), deleteStrayPictures(), sweepEmails(), forgetOldTeamInvites()]);
+    return accounts + pictures + emails;
+}));
+app.use("/email-events", createEmailEventsRouter());
 app.use("/teams", createTeamsRouter());
 app.use("/dsa", createDsaRouter());
 app.use(createCallsRouter());
 app.use(createAiRouter());
 app.use(createRunCodeRouter());
 
-const slidesLimiter = rateLimit({
+const slidesLimiter = limitOf('slides', {
     windowMs: 60 * 1000,
     limit: 10,
     keyGenerator: userIdOf,
-    message: { message: 'You have made many slide files. Wait a minute and try again.' },
-    standardHeaders: 'draft-7',
-    legacyHeaders: false
+    message: { message: 'You have made many slide files. Wait a minute and try again.' }
 });
 
 app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: Response) => {
@@ -451,14 +464,12 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
     }
 });
 
-const tokenRateLimiter = rateLimit({
+const tokenRateLimiter = limitOf('voice', {
     windowMs: 60 * 1000,
     limit: 20,
     // Not by address: behind the proxy of our host, many people share one
     keyGenerator: userIdOf,
-    message: { message: 'You have started the voice many times. Wait a minute and try again.' },
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
+    message: { message: 'You have started the voice many times. Wait a minute and try again.' }
 });
 
 app.post("/api/livekit/token", middleware, tokenRateLimiter, async (req: Request, res: Response) => {
@@ -522,10 +533,11 @@ app.post("/api/livekit/token", middleware, tokenRateLimiter, async (req: Request
 });
 
 app.use(createReviewRouter());
+app.use(answerBroken);
 
 const PORT = process.env.PORT || 3001;
 if (process.env.NODE_ENV !== "test") {
-    app.listen(PORT, () => {
+    stopOnSignal(app.listen(PORT, () => {
         console.log(`Server is running on port ${PORT}`);
-    });
+    }));
 }

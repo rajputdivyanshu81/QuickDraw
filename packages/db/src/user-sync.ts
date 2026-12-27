@@ -58,7 +58,9 @@ export async function syncUser(db: Pick<PrismaClient, 'user'>, { id, email, name
     let entry = synced.get(id);
     const old = entry && entry.details === details && Date.now() - entry.at <= FRESH_MS ? entry : undefined;
     if (!entry || !old || fresh) {
-        if (synced.size >= MAX_USERS) synced.clear();
+        // The newest goes to the end, so the first is the oldest. Not all of them, or Clerk would be asked for everyone at once.
+        synced.delete(id);
+        if (synced.size >= MAX_USERS) synced.delete(synced.keys().next().value!);
         const known = old?.known ?? (name ? Promise.resolve(name) : askName(id, lookUpName));
         const next = { details, at: old?.at ?? Date.now(), known, done: Promise.resolve(NO_NAME) };
         next.done = (async () => {

@@ -1,5 +1,4 @@
 import { Router, type Request, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess } from '@repo/db/access';
@@ -8,6 +7,7 @@ import { answerNotes } from './problem.js';
 import { requireAiSettings } from './ai-provider.js';
 import { sendAiError } from './ai-routes.js';
 import { MAX_CODE_CHARS, MAX_DIAGRAM_CHARS, reviewWork, ReviewError } from './review.js';
+import { limitOf } from './shared.js';
 
 const BodySchema = z.object({
     diagram: z.string().max(MAX_DIAGRAM_CHARS).default(''),
@@ -31,13 +31,11 @@ export function notesToText(html: string): string {
 export function createReviewRouter(): Router {
     const router: Router = Router();
 
-    const limiter = rateLimit({
+    const limiter = limitOf('review', {
         windowMs: 10 * 60 * 1000,
         limit: 5,
         keyGenerator: req => userIdOf(req as Request),
-        message: { message: 'Too many review requests, please try again later' },
-        standardHeaders: 'draft-7',
-        legacyHeaders: false
+        message: { message: 'Too many review requests, please try again later' }
     });
 
     // Runs only when someone asks for it. The voice AI being off does not matter here.

@@ -12,7 +12,7 @@ Currently, only the latest version of QuickDraw is supported for security update
 
 We take the security of this project seriously. If you believe you have found a security vulnerability, please do not report it through public issues.
 
-Instead, please report it privately to the project maintainer by sending an email to [INSERT EMAIL].
+Instead, report it privately: open the [Security tab](https://github.com/rajputdivyanshu81/QuickDraw/security) of this repository and choose "Report a vulnerability". If you do not see that button, send a private message to [@DivyanshuRaj81](https://x.com/DivyanshuRaj81) on X.
 
 Please include the following in your report:
 - A description of the vulnerability.

@@ -1,0 +1,64 @@
+# On every machine: reads what the servers print, takes their traces, and passes both on to Loki and Tempo.
+mode: daemonset
+fullnameOverride: otel-collector
+image: { repository: otel/opentelemetry-collector-k8s }
+presets:
+  logsCollection: { enabled: true }
+  kubernetesAttributes: { enabled: true }
+# The servers send traces to the collector of their own machine
+service: { enabled: true, internalTrafficPolicy: Local }
+ports:
+  jaeger-compact: { enabled: false }
+  jaeger-thrift: { enabled: false }
+  jaeger-grpc: { enabled: false }
+  zipkin: { enabled: false }
+  metrics: { enabled: true }
+podMonitor: { enabled: true }
+tolerations: [{ operator: Exists }]
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 384Mi }
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+  processors:
+    # PRIVACY, the second lock. The servers should not send logins at all, but tools that make traces by themselves
+    # like to write down whole addresses, and the one of a WebSocket holds the login.
+    transform/no-logins:
+      error_mode: propagate
+      trace_statements:
+        - context: span
+          statements:
+            - delete_key(span.attributes, "url.query")
+            - delete_matching_keys(span.attributes, "(?i)^http\\.request\\.header\\.(authorization|cookie|x-api-key).*")
+            - replace_all_patterns(span.attributes, "value", "\\?[^ ]*", "")
+            - replace_pattern(span.name, "\\?.*", "")
+        - context: spanevent
+          statements:
+            - replace_all_patterns(spanevent.attributes, "value", "\\?[^ ]*", "")
+      log_statements:
+        - context: log
+          statements:
+            - replace_pattern(log.body, "([?&]token=)[^&\\s\"']+", "$$1***") where IsString(log.body)
+            - replace_pattern(log.body, "(?i)(bearer )[A-Za-z0-9._~+/=-]+", "$$1***") where IsString(log.body)
+            # What the AI keys of our users look like
+            - replace_pattern(log.body, "\\b(sk-|gsk_|AIza)[A-Za-z0-9_-]{16,}", "$$1***") where IsString(log.body)
+  exporters:
+    debug: null
+    otlphttp/loki: { endpoint: "http://loki.monitoring.svc.cluster.local:3100/otlp" }
+    otlp/tempo:
+      endpoint: tempo.monitoring.svc.cluster.local:4317
+      tls: { insecure: true }
+  service:
+    pipelines:
+      metrics: null
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, transform/no-logins, batch]
+        exporters: [otlphttp/loki]
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, transform/no-logins, batch]
+        exporters: [otlp/tempo]

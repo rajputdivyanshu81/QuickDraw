@@ -1,0 +1,149 @@
+# What runs in the cluster, with fixed versions. A new version is a pull request that changes a number here.
+repo: https://github.com/rajputdivyanshu81/QuickDraw.git
+revision: main
+
+environment: ""
+region: ap-south-1
+
+# The only two things that AWS has to tell you, all other names follow from them. They come from
+# infra/argocd/bootstrap/root-<environment>.yaml, which you apply by hand, so they are not in Git.
+accountId: ""
+databaseHost: ""
+
+# true: alerts are also sent to the address in the secret quickdraw/<environment>/monitoring. Fill that in first:
+# an empty secret counts as broken, and then nothing after it is installed.
+alertMessages: false
+
+# `wave` is the order. Argo CD waits until all applications of a wave are healthy (see the health check in
+# values/argo-cd.yaml, without it nothing would wait).
+#
+# Later, and not before they are needed: Linkerd (wave 3, encryption between the servers), Strimzi for Kafka (wave 4,
+# with its cluster in wave 6), Chaos Mesh (wave 7, only in staging).
+parts:
+  # Namespaces, the default disk, and the CRDs for monitoring, which most of the others use
+  base:
+    wave: 0
+    namespace: kube-system
+    path: infra/argocd/platform/base
+  prometheus-crds:
+    wave: 0
+    namespace: monitoring
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: prometheus-operator-crds
+    version: 33.0.0
+
+  argo-cd:
+    wave: 1
+    namespace: argocd
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-cd
+    version: 10.20.12
+  aws-load-balancer-controller:
+    wave: 1
+    namespace: kube-system
+    repoURL: https://aws.github.io/eks-charts
+    chart: aws-load-balancer-controller
+    version: 3.8.0 # the IAM policy in infra/terraform is for this version
+  external-secrets:
+    wave: 1
+    namespace: external-secrets
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    version: 2.15.0 # 3.0.0 is only days old and changes who may do what
+  karpenter-crds:
+    wave: 1
+    namespace: karpenter
+    repoURL: public.ecr.aws/karpenter
+    chart: karpenter-crd
+    version: 1.16.0
+  # Off, because terraform installs it as an add-on of EKS. Two would fight over the same name.
+  metrics-server:
+    enabled: false
+    wave: 1
+    namespace: kube-system
+    repoURL: https://kubernetes-sigs.github.io/metrics-server
+    chart: metrics-server
+    version: 3.14.0
+
+  karpenter:
+    wave: 2
+    namespace: karpenter
+    repoURL: public.ecr.aws/karpenter
+    chart: karpenter
+    version: 1.16.0
+    skipCrds: true # they come from karpenter-crds, which can also update them
+  # From here on there is room for more
+  karpenter-nodes:
+    wave: 3
+    namespace: karpenter
+    path: infra/argocd/platform/karpenter-nodes
+
+  keda:
+    wave: 4
+    namespace: keda
+    repoURL: https://kedacore.github.io/charts
+    chart: keda
+    version: 2.21.2
+  argo-rollouts:
+    wave: 4
+    namespace: argo-rollouts
+    repoURL: https://argoproj.github.io/argo-helm
+    chart: argo-rollouts
+    version: 2.44.0
+  envoy-gateway:
+    wave: 4
+    namespace: envoy-gateway-system
+    repoURL: docker.io/envoyproxy
+    chart: gateway-helm
+    version: v1.10.1
+  # Secrets for Grafana and Alertmanager, alerts, the dashboard
+  monitoring-config:
+    wave: 4
+    namespace: monitoring
+    path: infra/argocd/platform/monitoring
+
+  kube-prometheus-stack:
+    wave: 5
+    namespace: monitoring
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    version: 96.6.0
+    skipCrds: true # from prometheus-crds
+  # The charts of Grafana for Loki and Tempo moved to grafana-community in 2026
+  loki:
+    wave: 5
+    namespace: monitoring
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: loki
+    version: 22.7.0
+  tempo:
+    wave: 5
+    namespace: monitoring
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: tempo
+    version: 3.2.2
+  opentelemetry-collector:
+    wave: 6
+    namespace: monitoring
+    repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
+    chart: opentelemetry-collector
+    version: 0.185.0
+
+  # Makes the load balancer
+  gateway:
+    wave: 7
+    namespace: envoy-gateway-system
+    path: infra/helm/gateway
+  quickdraw:
+    wave: 8
+    project: quickdraw
+    namespace: quickdraw
+    path: infra/helm/quickdraw
+    # Argo Rollouts moves the weights during an update. Without this Argo CD would set them back.
+    ignoreDifferences:
+      - group: gateway.networking.k8s.io
+        kind: HTTPRoute
+        name: http-backend
+        jqPathExpressions:
+          - .spec.rules[].backendRefs[].weight
+          - .metadata.labels["rollouts.argoproj.io/gatewayapi-canary"]

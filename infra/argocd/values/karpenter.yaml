@@ -1,0 +1,8 @@
+# Name of the cluster and of the queue come from infra/argocd/apps. It runs on the fixed machines, never on its own.
+replicas: 2
+serviceAccount: { create: true, name: karpenter }
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1Gi }
+serviceMonitor: { enabled: true }

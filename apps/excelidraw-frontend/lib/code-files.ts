@@ -92,6 +92,30 @@ export function addFile(doc: Y.Doc, language: CodeLanguage, content?: { name: st
     return id;
 }
 
+/**
+ * For a file that every browser in the room adds by itself. Its bytes are always the same, so two that are added at
+ * the same moment become one. Otherwise one person would write in a file, and the other would look at an empty one.
+ */
+export function addSharedFile(doc: Y.Doc, language: CodeLanguage, content: { name: string; text: string }): string {
+    const all = JSON.stringify([language, content.name, content.text]);
+    let hash = 0;
+    for (let i = 0; i < all.length; i++) hash = (Math.imul(hash, 31) + all.charCodeAt(i)) >>> 0;
+    const id = `shared-${hash}`;
+    // Someone deleted it before, and the same bytes cannot bring it back
+    const isUsed = Y.getState(doc.store, hash) > 0;
+    if (isUsed || listFiles(doc).some(f => f.name.toLowerCase() === content.name.toLowerCase())) return addFile(doc, language, content);
+    const only = new Y.Doc();
+    only.clientID = hash;
+    only.transact(() => {
+        filesMap(only).set(id, new Y.Map<unknown>(Object.entries({ name: content.name, language, createdAt: 0, text: new Y.Text(content.text) })));
+    });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(only));
+    // Not in one step with the line above: Yjs would think that somebody else writes under our client id, and change it
+    filesMap(doc).get(id)!.set('createdAt', Date.now());
+    only.destroy();
+    return id;
+}
+
 export function deleteFile(doc: Y.Doc, id: string) {
     filesMap(doc).delete(id);
 }

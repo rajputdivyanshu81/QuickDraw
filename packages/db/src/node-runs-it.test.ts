@@ -8,7 +8,7 @@ const { stripTypeScriptTypes } = nodeModule as unknown as { stripTypeScriptTypes
 
 // The servers load these files without a build. Node only takes the types away, so an enum, or a constructor
 // that declares fields, stops them at the start. Tests and the type check do not notice that.
-const files = ['db', 'common'].flatMap(name => {
+const files = ['db', 'common', 'monitoring'].flatMap(name => {
     const folder = join(__dirname, '../..', name, 'src');
     return readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts')).map(f => join(folder, f));
 });

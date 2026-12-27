@@ -1,0 +1,102 @@
+{{- $parent := list (dict "group" "gateway.networking.k8s.io" "kind" "Gateway" "name" .Values.gateway.name "namespace" .Values.gateway.namespace "sectionName" "https") }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: http-backend
+  labels: {{- include "qd.labels" (dict "root" $ "app" "http-backend") | nindent 4 }}
+spec:
+  parentRefs: {{- toYaml $parent | nindent 4 }}
+  hostnames: [{{ required "hosts.api is missing" .Values.hosts.api | quote }}]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      timeouts: { request: {{ .Values.httpBackend.requestTimeout }} }
+      # Argo Rollouts changes the weights during an update, and Argo CD leaves them alone
+      backendRefs:
+        - { group: "", kind: Service, name: http-backend, port: 3001, weight: 100 }
+        - { group: "", kind: Service, name: http-backend-canary, port: 3001, weight: 0 }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ws-backend
+  labels: {{- include "qd.labels" (dict "root" $ "app" "ws-backend") | nindent 4 }}
+spec:
+  parentRefs: {{- toYaml $parent | nindent 4 }}
+  hostnames: [{{ required "hosts.ws is missing" .Values.hosts.ws | quote }}]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      # No limit: the server itself allows 90 seconds for the login, and then a connection lasts for hours
+      timeouts: { request: 0s }
+      backendRefs:
+        - { group: "", kind: Service, name: ws-backend, port: 8080, weight: 1 }
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: http-backend
+  labels: {{- include "qd.labels" (dict "root" $ "app" "http-backend") | nindent 4 }}
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: http-backend }]
+  loadBalancer: { type: LeastRequest }
+  timeout:
+    tcp: { connectTimeout: 5s }
+    # Node closes a quiet connection after 5 seconds. The gateway has to be first, or it uses one that is just closing.
+    http: { connectionIdleTimeout: 4s }
+  # Only when no connection was made at all, so nothing is ever done twice
+  retry:
+    numRetries: 2
+    retryOn: { triggers: [connect-failure] }
+  healthCheck:
+    active:
+      type: HTTP
+      http: { path: /health, expectedStatuses: [200] }
+      interval: 5s
+      timeout: 3s
+      healthyThreshold: 1
+      unhealthyThreshold: 3
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        {{- range list "0.0.0.0/0" "::/0" }}
+        - clientSelectors: [{ sourceCIDR: { type: Distinct, value: {{ . | quote }} } }]
+          limit: { requests: {{ $.Values.rateLimits.api.requests }}, unit: {{ $.Values.rateLimits.api.unit }} }
+        {{- end }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: ws-backend
+  labels: {{- include "qd.labels" (dict "root" $ "app" "ws-backend") | nindent 4 }}
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: ws-backend }]
+  # The server with the fewest open connections, so that a new one fills up
+  loadBalancer: { type: LeastRequest }
+  # An open WebSocket counts as a running request, and Envoy stops at 1024 of them by itself
+  circuitBreaker:
+    maxConnections: 100000
+    maxParallelRequests: 100000
+    maxPendingRequests: 10000
+  timeout:
+    tcp: { connectTimeout: 5s }
+    # The server says something every 30 seconds, and waits up to 90 for a login
+    http: { streamIdleTimeout: 5m }
+  retry:
+    numRetries: 2
+    retryOn: { triggers: [connect-failure] }
+  healthCheck:
+    active:
+      type: HTTP
+      http: { path: /health, expectedStatuses: [200] }
+      interval: 5s
+      timeout: 3s
+      healthyThreshold: 1
+      unhealthyThreshold: 3
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        {{- range list "0.0.0.0/0" "::/0" }}
+        - clientSelectors: [{ sourceCIDR: { type: Distinct, value: {{ . | quote }} } }]
+          limit: { requests: {{ $.Values.rateLimits.ws.requests }}, unit: {{ $.Values.rateLimits.ws.unit }} }
+        {{- end }}

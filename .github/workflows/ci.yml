@@ -14,6 +14,36 @@ jobs:
     name: Lint, Test, and Type Check
     runs-on: ubuntu-latest
 
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-retries 10
+      postgres:
+        image: postgres:15-alpine
+        env:
+          # Only this job can reach it, and it is gone afterwards
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: work
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-retries 20
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,5 +80,23 @@ jobs:
       - name: Type Check
         run: pnpm check-types
 
+      - name: Make the tables for the tests
+        run: pnpm --filter @repo/db exec prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://postgres@localhost:5432/work
+
+      # Without these services, the tests that need them are skipped. New ones also belong into "env" in turbo.json.
       - name: Test
         run: pnpm test
+        env:
+          REDIS_TEST_URL: redis://localhost:6379
+          WORK_TEST_DATABASE_URL: postgresql://postgres@localhost:5432/work
+          RABBITMQ_TEST_URL: amqp://localhost
+
+      # With a real Redis the tests of what happens when it goes away are skipped, so once more with a pretended one
+      - name: Test without Redis
+        run: pnpm --filter ws-backend exec vitest run src/two-servers.test.ts
+
+      # The load tests themselves never run here. This compares the code that their people type with the real Yjs.
+      - name: Check the load tests
+        run: node --test apps/load-tests/checks.test.mjs

@@ -1,0 +1,17 @@
+{{- /* Who may stay when there is not enough room. Without PgBouncer nothing works, and people are inside the drawing server. */}}
+{{- $texts := dict
+  "quickdraw-realtime" (list 1000000 "The drawing server, PgBouncer and running interviews")
+  "quickdraw-api" (list 900000 "The API")
+  "quickdraw-background" (list 1000 "Work that can wait") }}
+{{- range $name, $v := $texts }}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+value: {{ index $v 0 | int }}
+globalDefault: false
+description: {{ index $v 1 }}
+{{- end }}

@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (git ignores it) and fill in.
+aws_account_id = "123456789012"
+# Which image. The README says how to push one and ask for its digest.
+runner_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"

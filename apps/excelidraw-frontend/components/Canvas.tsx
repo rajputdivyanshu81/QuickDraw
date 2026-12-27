@@ -42,6 +42,7 @@ import { useDsaProgress } from "@/hooks/useDsaProgress";
 import { errorMessage } from "@/lib/interviews-api";
 import { useInterviewsApi, type InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
+import { usePictureUpload } from "@/hooks/usePictureUpload";
 import { canControl } from "@/lib/interviews-api";
 import { ICON_DRAG, type BoardIcon } from "@/lib/board-icons";
 import { diagramToCode } from "@/lib/diagram-to-code";
@@ -445,9 +446,13 @@ export function Canvas({
         if (panel !== "slides") setSelectedTool((tool) => tool === "ppt-capture" ? "select" : tool);
     }, [panel]);
 
+    /** How many pictures were not in the last export. */
+    const [missingPictures, setMissingPictures] = useState(0);
     const handleExport = async (format: "png" | "pdf") => {
-        const picture = drawerRef.current?.picture();
-        if (!picture) return;
+        const board = await drawerRef.current?.picture();
+        if (!board) return;
+        const { address: picture, missing } = board;
+        setMissingPictures(missing);
         const name = `quickdraw-board-${Date.now()}.${format}`;
         if (format === "png") {
             const link = document.createElement("a");
@@ -522,43 +527,22 @@ export function Canvas({
         // Loaded again when the owner changes what this person may do: the server refused what was still on its way
     }, [canvasRef, roomId, socket, measured, token, viewOnly]); 
 
+    const pictures = usePictureUpload(roomId, getToken, (picture, { width, height }) => {
+        const board = drawerRef.current;
+        if (!board || locked) return false;
+        const { x, y, scale } = board.camera;
+        // In the middle of what the board shows, and not larger than that
+        const smaller = Math.min(1, 500 / scale / Math.max(width, height, 1));
+        const w = width * smaller, h = height * smaller;
+        return board.insertImage(picture, (dimensions.width / 2 - x) / scale - w / 2, (dimensions.height / 2 - y) / scale - h / 2, w, h);
+    });
     const [pictureTooLarge, setPictureTooLarge] = useState(false);
     const handleImageUpload = (file: File) => {
-        // The server ends the connection when a message is too long
+        // The store refuses it, and so does the drawing server when the picture is inside the drawing
         const tooLarge = file.size > MAX_PICTURE_BYTES;
         setPictureTooLarge(tooLarge);
         if (tooLarge) return;
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            const dataUrl = e.target?.result as string;
-            const img = new Image();
-            img.onload = () => {
-                if (!drawerRef.current || !drawerRef.current.camera) {
-                    console.error("Camera state not available");
-                    return;
-                }
-                
-                const { x: camX, y: camY, scale } = drawerRef.current.camera;
-                
-                // The middle of what the board shows
-                const centerX = (dimensions.width / 2 - camX) / scale;
-                const centerY = (dimensions.height / 2 - camY) / scale;
-                
-                // Scale image if too large
-                let width = img.width;
-                let height = img.height;
-                const maxDim = 500 / scale; // Adjust max size based on zoom
-                if (width > maxDim || height > maxDim) {
-                    const ratio = Math.min(maxDim / width, maxDim / height);
-                    width *= ratio;
-                    height *= ratio;
-                }
-
-                drawerRef.current.insertImage(dataUrl, centerX - width/2, centerY - height/2, width, height);
-            };
-            img.src = dataUrl;
-        };
-        reader.readAsDataURL(file);
+        void pictures.add(file);
     };
 
     const addIcon = (icon: Pick<BoardIcon, "name" | "path" | "line">, at?: { clientX: number; clientY: number }) => {
@@ -881,6 +865,21 @@ export function Canvas({
                         <button type="button" className="rm-btn" onClick={() => setPictureTooLarge(false)}>Close</button>
                     </Notice>
                 )}
+                {missingPictures > 0 && (
+                    <Notice role="alert">
+                        {missingPictures === 1 ? "One picture" : `${missingPictures} pictures`} on the board could not be loaded, so the file does not have {missingPictures === 1 ? "it" : "them"}.
+                        <button type="button" className="rm-btn" onClick={() => setMissingPictures(0)}>Close</button>
+                    </Notice>
+                )}
+                {pictures.uploads.map((upload) => upload.error === null
+                    ? <Notice key={upload.id}>Adding {upload.file.name}…</Notice>
+                    : (
+                        <Notice key={upload.id} role="alert">
+                            {upload.file.name} is not on the board. {upload.error}
+                            <button type="button" className="rm-btn" onClick={() => pictures.retry(upload)}>Try again</button>
+                            <button type="button" className="rm-btn" onClick={() => pictures.forget(upload.id)}>Close</button>
+                        </Notice>
+                    ))}
             </div>
             {sharing && access && <ShareDialog access={access} practice={!!interview} onChanged={() => socket.send(JSON.stringify({ type: "sharing_changed", roomId }))} onClose={() => setSharing(false)} />}
             {helpOpen && <ShortcutHelp interview={inInterview} panels={viewKeys(waiting ? [] : tabs).map(({ view, key }) => [view === "Board" || view === "Split" ? view : tabLabel(view, !!track), key])} onClose={() => setHelpOpen(false)} />}

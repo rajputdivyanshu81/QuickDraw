@@ -1,0 +1,12 @@
+environment: staging
+
+loadBalancer:
+  name: quickdraw-staging
+
+envoy:
+  capacityType: spot
+  minReplicas: 1
+  maxReplicas: 2
+  zoneSpread: ScheduleAnyway
+  # A Spot machine is gone two minutes after the warning
+  drainTimeout: 60s

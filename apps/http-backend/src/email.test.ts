@@ -51,7 +51,11 @@ interface Sent { to: string; subject: string; text: string; at: string | null; b
 let sent: Sent[], refuse: (method: string) => number, during: (() => unknown) | null, deletes: string[];
 const waitingAtBrevo = () => sent.filter(m => m.batch);
 const now = () => sent.filter(m => !m.batch);
+let requests = 0, open = 0;
 const brevo = createServer((req, res) => {
+    requests++;
+    open++;
+    res.on('close', () => { open--; });
     let body = '';
     req.on('data', d => { body += d; }).on('end', async () => {
         expect(req.headers['api-key']).toBe('made-up');
@@ -137,6 +141,16 @@ const cancel = (cancelled: boolean) => call('owner', 'PUT', '/interviews/2/cance
 // At most 20 a minute, also here. Where the answer does not matter, tests call runReminders themselves.
 const run = () => call('long-secret', 'POST', '/reminders/run');
 const soon = (check: () => void) => vi.waitFor(check, { timeout: 6000, interval: 10 });
+/** Reminders are handed over after the answer. This waits until nothing happens any more, however slow the computer is. */
+async function quiet() {
+    const steps = () => [requests, getUser.mock.calls.length, ...Object.values(db.interview).map(f => f.mock.calls.length)].join();
+    for (let same = 0, before = ''; same < 10;) {
+        await new Promise(r => setTimeout(r, 10));
+        const after = steps();
+        same = !open && after === before ? same + 1 : 0;
+        before = after;
+    }
+}
 /** Invites, and waits until Brevo has the reminders */
 async function invited(count = 4) {
     expect((await invite()).status).toBe(200);
@@ -144,8 +158,7 @@ async function invited(count = 4) {
     await new Promise(r => setTimeout(r, 30));
 }
 
-// Reminders are handed over after the answer, so let them finish before the next test
-afterEach(() => new Promise(r => setTimeout(r, 120)));
+afterEach(quiet);
 
 describe('the invitation', () => {
     it('goes to the saved address with a new link, our words and the notes, and never names the problem', async () => {
@@ -259,7 +272,7 @@ describe('reminders', () => {
     it.each([[73, 0], [25, 4], [24.2, 2], [2, 2], [1.2, 0], [-1, 0]])('booked %d hours ahead: %d emails wait', async (hours, count) => {
         row.startsAt = inHours(hours);
         expect((await invite()).status).toBe(200);
-        await new Promise(r => setTimeout(r, 120));
+        await quiet();
         expect(waitingAtBrevo()).toHaveLength(count);
         expect(!!row.reminderBatch).toBe(count > 0);
     });

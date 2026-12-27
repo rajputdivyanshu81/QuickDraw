@@ -1,0 +1,112 @@
+{{- if .Values.migrations.enabled }}
+{{- $v := .Values.migrations }}
+{{- $ctx := dict "root" $ "app" "migrations" "hash" "batch.kubernetes.io/job-name" }}
+{{- $hook := dict "argocd.argoproj.io/hook" "PreSync" "argocd.argoproj.io/hook-delete-policy" "BeforeHookCreation" }}
+{{- $first := merge (dict "argocd.argoproj.io/sync-wave" "-3") $hook }}
+{{- /*
+Changes the tables before the new version comes. If it fails, Argo CD stops and the old version goes on.
+The old version works with the changed tables for a while, so a change may only add things. Something old is
+removed one release later, when nothing uses it any more.
+
+It runs before everything else, also the very first time. So all that it needs is made by hooks as well.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: migrations
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations:
+    {{- toYaml $first | nindent 4 }}
+    eks.amazonaws.com/role-arn: {{ required "secrets.roleArns.migrations is missing" (index .Values.secrets.roleArns "migrations") }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: migrations
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations: {{- toYaml $first | nindent 4 }}
+data:
+  rds-ca.pem: |- {{- .Files.Get .Values.database.caFile | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migrations
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations: {{- toYaml $first | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "qd.dnsRule" $ | nindent 4 }}
+    - to: {{- range .Values.network.databaseCidrs }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports: [{ protocol: TCP, port: {{ .Values.database.port }} }]
+---
+{{- include "qd.secretStore" (dict "root" $ "app" "migrations" "annotations" (merge (dict "argocd.argoproj.io/sync-wave" "-2") $hook)) }}
+---
+# quickdraw/<env>/migrations: DATABASE_USER and DATABASE_PASSWORD of the user that owns the tables
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: migrations
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations: {{- toYaml (merge (dict "argocd.argoproj.io/sync-wave" "-1") $hook) | nindent 4 }}
+spec:
+  refreshInterval: {{ .Values.secrets.refreshInterval }}
+  secretStoreRef: { kind: SecretStore, name: migrations }
+  dataFrom:
+    - extract: { key: quickdraw/{{ .Values.environment }}/migrations }
+  target:
+    name: migrations
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      mergePolicy: Replace
+      data:
+        # PostgreSQL itself and not PgBouncer: Prisma holds a lock during the whole change
+        DATABASE_URL: "postgresql://{{ `{{ .DATABASE_USER | urlquery }}:{{ .DATABASE_PASSWORD | urlquery }}` }}@{{ .Values.database.host }}:{{ .Values.database.port }}/{{ .Values.database.name }}?schema={{ .Values.database.schema }}&sslmode=require&sslaccept=strict&sslcert=/etc/rds/rds-ca.pem&options=-c%20lock_timeout%3D{{ $v.lockTimeout }}"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrations
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations: {{- toYaml (merge (dict "argocd.argoproj.io/sync-wave" "0") $hook) | nindent 4 }}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: {{ $v.timeoutSeconds }}
+  template:
+    metadata:
+      labels: {{- include "qd.labels" $ctx | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: migrations
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- include "qd.podSecurity" $ctx | nindent 6 }}
+      {{- include "qd.placement" $ctx | nindent 6 }}
+      containers:
+        - name: migrations
+          image: {{ include "qd.image" (dict "root" $ "repository" $v.repository) }}
+          {{- include "qd.containerSecurity" $ | nindent 10 }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: migrations, key: DATABASE_URL }
+            # Prisma wants to write there, and asks for news on the internet
+            - { name: HOME, value: /tmp }
+            - { name: CHECKPOINT_DISABLE, value: "1" }
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: rds, mountPath: /etc/rds, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: rds
+          configMap: { name: migrations }
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+{{- end }}

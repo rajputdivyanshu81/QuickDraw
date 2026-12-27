@@ -14,7 +14,8 @@
       "dependsOn": ["^check-types"]
     },
     "test": {
-      "dependsOn": ["^test"]
+      "dependsOn": ["^test"],
+      "env": ["REDIS_TEST_URL", "WORK_TEST_DATABASE_URL", "RABBITMQ_TEST_URL"]
     },
     "dev": {
       "cache": false,

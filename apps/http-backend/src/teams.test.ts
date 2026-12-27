@@ -265,6 +265,8 @@ const canInvite = () => {
 
 it('emails a link to the address, and gives its token to nobody else', async () => {
     canInvite();
+    const createdAt = new Date();
+    db.teamInvite.findUnique.mockImplementation(async ({ where }: any) => where.id === 'i2' ? { createdAt } : null);
     const { status, body } = await call('ann', 'POST', '/teams/1/invites/email', { ...INVITE, role: 'ADMIN' });
     expect(status).toBe(201);
     const [{ to, subject, text }] = mail.sendEmail.mock.calls[0]!;
@@ -277,7 +279,7 @@ it('emails a link to the address, and gives its token to nobody else', async () 
     expect(JSON.stringify([body, saved])).not.toContain(token);
     expect(body).toMatchObject({ canEmail: true, invites: [{ email: 'dan@x.test' }] });
     // An older link to the same person stops, but only after the new one went out
-    expect(db.teamInvite.deleteMany).toHaveBeenLastCalledWith({ where: { teamId: 1, email: 'dan@x.test', usedAt: null, id: { not: 'i2' } } });
+    expect(db.teamInvite.deleteMany).toHaveBeenLastCalledWith({ where: { teamId: 1, email: 'dan@x.test', usedAt: null, createdAt: { lt: createdAt } } });
 });
 
 it('does not email someone who is in the team, or twice in ten minutes, and does not count that', async () => {

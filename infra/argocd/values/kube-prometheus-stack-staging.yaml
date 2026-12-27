@@ -1,0 +1,8 @@
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    retentionSize: 8GB
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          resources: { requests: { storage: 10Gi } }

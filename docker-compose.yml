@@ -10,12 +10,52 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # Over the network, because during its first start PostgreSQL answers only inside the container
+      test: ["CMD", "pg_isready", "-h", "db", "-U", "postgres"]
+      interval: 3s
+      retries: 20
 
-  # Optional: Redis for scaling WebSockets in the future
+  # Optional: only needed to run more than one copy of a server
   redis:
     image: redis:7-alpine
     ports:
       - "6379:6379"
+
+  # Optional: the servers from their images. `docker compose up` does not start them, this does:
+  #   CLERK_SECRET_KEY=sk_test_... docker compose --profile servers up --build
+  # They do not read your .env files on purpose: those may hold the keys of the real services,
+  # and with an empty database next to them the API could delete what is stored there.
+  migrate:
+    profiles: ["servers"]
+    build: { context: ., target: migrate }
+    environment:
+      DATABASE_URL: &database postgresql://postgres:mysecretpassword@db:5432/quickdraw?schema=public
+    depends_on:
+      db: { condition: service_healthy }
+
+  http-backend:
+    profiles: ["servers"]
+    build: { context: ., target: http-backend }
+    environment: &server
+      DATABASE_URL: *database
+      REDIS_URL: redis://redis:6379
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+    stop_grace_period: 30s
+    ports:
+      - "3001:3001"
+    depends_on: &ready
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+
+  ws-backend:
+    profiles: ["servers"]
+    build: { context: ., target: ws-backend }
+    environment: *server
+    stop_grace_period: 30s
+    ports:
+      - "8080:8080"
+    depends_on: *ready
 
 volumes:
   postgres_data:

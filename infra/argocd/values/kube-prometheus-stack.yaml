@@ -1,0 +1,102 @@
+fullnameOverride: kps
+crds: { enabled: false } # from prometheus-crds, which can also update them
+
+# AWS runs these parts, and nobody can measure them there
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }
+
+prometheus:
+  prometheusSpec:
+    # Take the monitors and rules of all our charts, not only of this one
+    podMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    retention: 15d
+    # A little less than the disk, so that it deletes old numbers before the disk is full
+    retentionSize: 17GB
+    resources:
+      requests: { cpu: 200m, memory: 1Gi }
+      limits: { memory: 2Gi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: { requests: { storage: 20Gi } }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 128Mi }
+    storage:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: { requests: { storage: 1Gi } }
+    # Where alerts go. `optional`: without the address everything still starts, but nobody gets a message.
+    volumes: [{ name: receiver, secret: { secretName: alert-receiver, optional: true } }]
+    volumeMounts: [{ name: receiver, mountPath: /etc/alert-receiver, readOnly: true }]
+  config:
+    route:
+      receiver: people
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      routes:
+        # Is always on, to show that alerts work. Not for people.
+        - { receiver: nobody, matchers: ['alertname=~"Watchdog|InfoInhibitor"'] }
+        - { receiver: people, matchers: ['severity="critical"'], repeat_interval: 1h }
+    receivers:
+      - name: nobody
+      - name: people
+        slack_configs:
+          - api_url_file: /etc/alert-receiver/url
+            send_resolved: true
+            title: '{{ .Status | toUpper }} {{ .CommonLabels.alertname }}'
+            text: '{{ range .Alerts }}{{ .Annotations.summary }}{{ "\n" }}{{ end }}'
+
+grafana:
+  # Made by infra/argocd/platform/monitoring. The chart would make a new password again and again.
+  admin: { existingSecret: grafana-admin, userKey: username, passwordKey: password }
+  defaultDashboardsTimezone: browser
+  # Everything in it comes from Git, so it needs no disk
+  persistence: { enabled: false }
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { memory: 384Mi }
+  grafana.ini:
+    analytics: { reporting_enabled: false, check_for_updates: false }
+    auth.anonymous: { enabled: false }
+    users: { allow_sign_up: false }
+  sidecar:
+    dashboards: { enabled: true, label: grafana_dashboard, labelValue: "1", searchNamespace: monitoring }
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.monitoring.svc.cluster.local:3100
+    - name: Tempo
+      uid: tempo
+      type: tempo
+      access: proxy
+      url: http://tempo.monitoring.svc.cluster.local:3200
+      jsonData:
+        tracesToLogsV2: { datasourceUid: loki }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 25m, memory: 96Mi }
+    limits: { memory: 256Mi }
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 192Mi }
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }

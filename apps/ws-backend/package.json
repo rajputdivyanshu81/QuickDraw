@@ -16,9 +16,11 @@
   "dependencies": {
     "@clerk/backend": "^2.33.5",
     "@repo/common": "workspace:*",
+    "@repo/monitoring": "workspace:*",
     "@repo/typescript-config": "workspace:*",
     "@types/jsonwebtoken": "^9.0.8",
     "@types/ws": "^8.5.14",
+    "ioredis": "^5.8.0",
     "jsonwebtoken": "^9.0.2",
     "lib0": "^0.2.117",
     "ws": "^8.23.0",

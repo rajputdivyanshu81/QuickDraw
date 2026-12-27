@@ -19,7 +19,6 @@ vi.mock('@clerk/backend', () => ({
 }));
 
 const roles: Record<string, string> = { cand: 'CANDIDATE', editor: 'EDITOR', viewer: 'VIEWER' };
-// '.ts' is needed: src/ also holds an old compiled index.js
 let server: Server, base: string;
 beforeAll(async () => {
     Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_API_KEY: 'k', LIVEKIT_API_SECRET: 's'.repeat(32), LIVEKIT_URL: 'wss://test.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '' });
@@ -170,7 +169,7 @@ it('hands out the whole board one page at a time', async () => {
 
     expect((await call('u', '/chats/1')).body.nextCursor).toBe(1000);
     const second = await call('u', '/chats/1?after=1000');
-    expect(second.body).toEqual({ messages: [{ id: 1001, message: 'new' }], nextCursor: null });
+    expect(second.body).toEqual({ messages: [{ id: 1001, message: 'new' }], nextCursor: null, hasPictureStore: false });
     expect(db.chat.findMany.mock.calls[1]![0].where).toEqual({ roomId: 1, id: { gt: 1000 } });
 });
 

@@ -113,6 +113,9 @@ Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead
 | Emails to candidates | `BREVO_API_KEY` from [Brevo](https://www.brevo.com), and `EMAIL_FROM`, a sender address that you confirmed there | `apps/http-backend/.env` |
 | Reminders for interviews more than three days ahead | `REMINDER_SECRET`, a long random text | `apps/http-backend/.env`, and the same text as a secret on GitHub |
 | Reminders for interviews more than three days ahead | `BACKEND_URL`, the public address of your `http-backend` | A variable on GitHub |
+| More than one copy of each backend | `REDIS_URL` | `apps/http-backend/.env` and `apps/ws-backend/.env` |
+| Pictures on boards outside the database | `R2_*` from [Cloudflare R2](https://www.cloudflare.com/developer-platform/products/r2/) | `apps/http-backend/.env` |
+| Error reports | `SENTRY_DSN` from [Sentry](https://sentry.io), or `NEXT_PUBLIC_SENTRY_DSN` for the site | The `.env` file of the API, the drawing server, the worker and the site |
 
 Everything else works without them.
 
@@ -133,10 +136,16 @@ apps/
   http-backend/           REST API with Express: rooms, interviews, practice, calls, recordings, emails, AI
   ws-backend/             WebSocket server: drawing, pointers, chat, shared code and notes, interview stages
   ai-interviewer-agent/   AI voice interviewer, on LiveKit
+  worker/                 Optional: sends emails and reminders in the background
+  code-runner/            Optional: runs Java and C++ in our own container
   docs/                   The documentation site
+  e2e/                    Tests in a real browser, with Playwright
+  load-tests/             Tests with many people at once, with k6
 packages/
   common/                 Types and Zod schemas that the apps share
   db/                     Prisma schema, migrations and the PostgreSQL client
+  monitoring/             Numbers, traces and error reports for the servers
+infra/                    The setup for AWS and Cloudflare: Terraform, Helm, Argo CD
 ```
 
 Drawings travel as small events over WebSockets, and the database holds the final state. Shared code uses Yjs, so two people can type in one file at once. More detail is in [the system design](docs/SYSTEM_DESIGN.md), [the interview design](docs/lld/DESIGN.md) and [the decision records](docs/decisions).

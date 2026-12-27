@@ -152,7 +152,7 @@ export function createDataFile(paint: Paint) {
                 html += `<p class="note">This board could not be made into a picture.${texts.length ? " Its words:" : ""}</p>${texts.length ? list(texts) : ""}`;
             }
             if (missing) html += `<p class="note">${missing === 1 ? "One pasted picture" : `${missing} pasted pictures`} could not be read, so the drawing is not complete.</p>`;
-            const linked = [...new Set(shapes.flatMap((s) => (s.type === "image" && !s.data.startsWith("data:image/") ? [s.data] : [])))];
+            const linked = [...new Set(shapes.flatMap((s) => (s.type === "image" && s.data && !s.data.startsWith("data:image/") ? [s.data] : [])))];
             if (linked.length) {
                 const links = linked.map((at) => `<li>${/^https?:\/\//i.test(at) ? `<a href="${esc(at)}" rel="noreferrer">${esc(at)}</a>` : esc(at)}</li>`);
                 html += `<p class="note">These pictures are on other websites, so they are not in this file:</p><ul>${links.join("")}</ul>`;

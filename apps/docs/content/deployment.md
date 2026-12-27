@@ -36,10 +36,44 @@ pnpm --filter @repo/db exec prisma migrate deploy
 | Port | `PORT`, or 3001 | `PORT`, or 8080 |
 
 - Set the [environment variables](/docs/environment) in the settings of your host, not in a file in the repository.
-- Run **one** copy of the WebSocket server. It keeps the connections and the open code documents in memory. See [Architecture](/docs/architecture#limits-of-this-design).
+- Run **one** copy of each server, or set the same `REDIS_URL` for all copies of both. The WebSocket server keeps the connections and the open code documents in memory. See [Architecture](/docs/architecture#limits-of-this-design).
 - Both servers answer `GET /health` without a login, and without asking the database.
 - Your host must allow WebSocket connections. The server sends a ping every 30 seconds.
-- Give the WebSocket server time to stop. When it gets the signal to shut down, it saves code that is still in memory, for up to ten seconds.
+- Give the WebSocket server 30 seconds to stop. When it gets the signal to shut down, it waits for the last drawings and saves the code that is still in memory. That mostly takes less than a second, and never more than 24.
+
+### Many people
+
+For several copies of each server on AWS, with Kubernetes and Terraform, start with the [guide in `infra`](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/infra/README.md). It is checked without an AWS account, but nobody has run it there yet. The [load tests](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/apps/load-tests/README.md) show how many people your servers can carry.
+
+### Run the servers in Docker
+
+The `Dockerfile` in the main folder makes an image for each server. Render does not use it. `apps/code-runner` has a `Dockerfile` of its own, see [ADR 040](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/docs/decisions/040-own-code-runner.md).
+
+| Target | What it is | Port |
+| --- | --- | --- |
+| `http-backend` | HTTP server | `PORT`, or 3001 |
+| `ws-backend` | WebSocket server | `PORT`, or 8080 |
+| `worker` | Sends emails and reminders. Only needed with [these settings](/docs/environment#emails-through-aws-and-a-worker) | `PORT`, or 8081. Only a health check |
+| `ai-interviewer-agent` | AI interviewer with voice | `PORT`, or 8080. Only a health check |
+| `migrate` | Runs the database migrations once and ends | None |
+
+Build and start one:
+
+```bash
+docker build --target http-backend -t quickdraw-http-backend .
+docker run -p 3001:3001 -e DATABASE_URL="..." -e CLERK_SECRET_KEY="..." quickdraw-http-backend
+```
+
+- Give the [environment variables](/docs/environment) to `docker run` or to your host. The images hold no settings and no keys.
+- For every update, run `migrate` with `DATABASE_URL` first, then start the new servers.
+- These images do not run as root, and need no write access to their own files.
+- Give the servers 30 seconds to stop: `docker stop -t 30`. Docker alone waits only ten. They need the time to finish requests and to save.
+
+To try both servers with an empty database and Redis on your computer, use a test key of Clerk:
+
+```bash
+CLERK_SECRET_KEY="sk_test_..." docker compose --profile servers up --build
+```
 
 ### Servers that sleep
 
@@ -62,6 +96,26 @@ The job is in `.github/workflows/reminders.yml` and runs once a day. Brevo keeps
 
 > [!NOTE]
 > Without the two settings on GitHub, the job ends without doing anything. Then an interview gets no reminders if you invite the candidate more than three days ahead. GitHub also turns off such jobs in a public repository after 60 days without activity.
+
+## Pictures on boards
+
+This part is optional. Without it, pictures are kept in the database, inside the drawing. With it, new pictures go to a store such as [Cloudflare R2](https://developers.cloudflare.com/r2/), and the database stays small. Older pictures stay where they are.
+
+1. Make a bucket in R2. Keep it private. Use a bucket of its own for each database, because pictures of rooms that are not in the database get deleted.
+2. In the settings of the bucket, add this CORS policy with the address of your site. Without it, browsers refuse to send and show pictures.
+
+   ```json
+   [{ "AllowedOrigins": ["https://your-site.example"], "AllowedMethods": ["GET", "PUT"], "AllowedHeaders": ["content-type"] }]
+   ```
+
+3. Make an API token for R2 that can read and write objects in this bucket only.
+4. Set `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` on the HTTP server. The endpoint is `https://<account id>.r2.cloudflarestorage.com`, without the name of the bucket.
+5. Release the site before you set them. An older site does not show the new pictures.
+
+> [!WARNING]
+> Do not take the settings away again. Pictures in the store cannot be shown without them, and are not deleted with their rooms.
+
+The [daily job](#emails-and-reminders) also looks for pictures that arrived just after their room was deleted, and deletes them.
 
 ## Site
 

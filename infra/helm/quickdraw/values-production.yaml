@@ -1,0 +1,23 @@
+# Production: at least two of everything, in different zones.
+environment: production
+
+image:
+  # A release is a change of this line: the commit that the images were built from
+  tag: change-me
+
+hosts:
+  api: api.example.com
+  ws: ws.example.com
+
+config:
+  http-backend:
+    # Your own domain, after the move to Clerk production (docs/runbooks/clerk-production.md)
+    SITE_URL: https://example.com
+    LOGIN_SITES: https://example.com
+  ws-backend:
+    LOGIN_SITES: https://example.com
+
+network:
+  # data_subnet_cidrs of `terraform output platform`
+  databaseCidrs: ["10.20.144.0/24", "10.20.145.0/24", "10.20.146.0/24"]
+  redisCidrs: ["10.20.144.0/24", "10.20.145.0/24", "10.20.146.0/24"]

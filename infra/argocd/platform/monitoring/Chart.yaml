@@ -1,0 +1,5 @@
+apiVersion: v2
+name: monitoring
+description: Alerts, the dashboard, and the secrets of Grafana and Alertmanager
+type: application
+version: 0.1.0

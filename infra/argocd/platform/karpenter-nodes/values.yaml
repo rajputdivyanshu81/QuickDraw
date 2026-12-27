@@ -1,0 +1,11 @@
+# Both come from infra/argocd/apps
+clusterName: ""
+tags: {}
+
+# The system of the machines, a fixed version. A new one replaces the machines one after the other.
+# https://github.com/awslabs/amazon-eks-ami/releases
+amiAlias: al2023@v20261216
+
+diskSize: 30Gi
+
+pools: {}

@@ -1,0 +1,177 @@
+# Do the alerts and the checks of an update see what they should? For promtool, with rules.yaml from rules.py beside it.
+# The names update:... and scaling:... are made by rules.py. Each value is 30 seconds after the one before.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+
+tests:
+  - name: all is well
+    interval: 30s
+    input_series:
+      - { series: 'up{namespace="quickdraw",job="quickdraw/http-backend",rollouts_pod_template_hash="new"}', values: 1x60 }
+      - { series: 'up{namespace="quickdraw",job="quickdraw/ws-backend",rollouts_pod_template_hash="new"}', values: 1x60 }
+      - { series: 'up{namespace="quickdraw",job="quickdraw/pgbouncer"}', values: 1x60 }
+      - { series: 'quickdraw_redis_up{namespace="quickdraw",job="quickdraw/ws-backend",rollouts_pod_template_hash="new"}', values: 1x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="200",rollouts_pod_template_hash="new"}', values: 0+30x60 }
+      - { series: 'quickdraw_ws_connections{namespace="quickdraw",pod="a"}', values: 300x60 }
+      - { series: 'quickdraw_ws_connections{namespace="quickdraw",pod="b"}', values: 200x60 }
+      - { series: 'kube_deployment_status_replicas_available{namespace="quickdraw",deployment="worker"}', values: 1x60 }
+    alert_rule_test:
+      - { eval_time: 20m, alertname: QuickDrawWorkerAway, exp_alerts: [] }
+      - { eval_time: 20m, alertname: QuickDrawServerDown, exp_alerts: [] }
+      - { eval_time: 20m, alertname: QuickDrawRedisAway, exp_alerts: [] }
+      - { eval_time: 20m, alertname: QuickDrawApiErrors, exp_alerts: [] }
+      - { eval_time: 20m, alertname: QuickDrawServerNearlyFull, exp_alerts: [] }
+    promql_expr_test:
+      - { expr: 'update:http_backend_is_measured', eval_time: 20m, exp_samples: [{ labels: 'update:http_backend_is_measured', value: 1 }] }
+      - { expr: 'update:http_backend_error_rate', eval_time: 20m, exp_samples: [{ labels: 'update:http_backend_error_rate', value: 0 }] }
+      - { expr: 'update:ws_backend_talks_to_the_others', eval_time: 20m, exp_samples: [{ labels: 'update:ws_backend_talks_to_the_others', value: 1 }] }
+      - { expr: 'scaling:ws_backend', eval_time: 20m, exp_samples: [{ labels: 'scaling:ws_backend', value: 500 }] }
+
+  # Kubernetes and Envoy ask /health all the time, and it always answers
+  - name: everything fails except the health checks
+    interval: 30s
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/health",status="200",rollouts_pod_template_hash="new"}', values: 0+3000x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="500",rollouts_pod_template_hash="new"}', values: 0+30x60 }
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: QuickDrawApiErrors
+        exp_alerts:
+          - { exp_labels: { severity: critical }, exp_annotations: { summary: 100% of the requests to the API fail } }
+    promql_expr_test:
+      - { expr: 'update:http_backend_error_rate', eval_time: 20m, exp_samples: [{ labels: 'update:http_backend_error_rate', value: 1 }] }
+
+  - name: only the new version fails, and only the old one is asked much
+    interval: 30s
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="200",rollouts_pod_template_hash="old"}', values: 0+10000x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="200",rollouts_pod_template_hash="new"}', values: 0+15x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="500",rollouts_pod_template_hash="new"}', values: 0+5x60 }
+    promql_expr_test:
+      - { expr: 'update:http_backend_error_rate', eval_time: 20m, exp_samples: [{ labels: 'update:http_backend_error_rate', value: 0.25 }] }
+
+  - name: one request that failed says nothing yet
+    interval: 30s
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="500",rollouts_pod_template_hash="new"}', values: 0x35 1x25 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/health",status="200",rollouts_pod_template_hash="new"}', values: 0+30x60 }
+    promql_expr_test:
+      - { expr: 'update:http_backend_error_rate', eval_time: 20m, exp_samples: [] }
+
+  # Whoever opens a board by its link needs no login, so not everything is refused
+  - name: Clerk is down
+    interval: 30s
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="200"}', values: 0+10x40 0x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="403"}', values: 0x40 0+5x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/interviews/upcoming",status="403"}', values: 0x40 0+4x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/room/:slug",status="200"}', values: 0+3x100 }
+    alert_rule_test:
+      - { eval_time: 20m, alertname: QuickDrawLoginsRefused, exp_alerts: [] }
+      - { eval_time: 40m, alertname: QuickDrawApiErrors, exp_alerts: [] }
+      - eval_time: 40m
+        alertname: QuickDrawLoginsRefused
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations: { summary: '75% of the requests to the API are refused (403). Is Clerk down, or are CLERK_SECRET_KEY or LOGIN_SITES wrong?' }
+
+  # As much as our pages ask by themselves, and nobody else is there. Strangers guess at the other addresses.
+  - name: one person with an old login
+    interval: 30s
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/document/:roomId",status="403"}', values: 0+12x100 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/interviews/:roomId",status="403"}', values: 0+2x100 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/interviews/upcoming",status="403"}', values: 0+1x100 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/reminders/run",status="403"}', values: 0+10x100 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="other",status="403"}', values: 0+100x100 }
+    alert_rule_test:
+      - { eval_time: 40m, alertname: QuickDrawLoginsRefused, exp_alerts: [] }
+
+  # Many are told that a board is not theirs, and many more are not
+  - name: a busy day
+    interval: 30s
+    input_series:
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="200"}', values: 0+100x100 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/chats/:roomId",status="403"}', values: 0+10x100 }
+    alert_rule_test:
+      - { eval_time: 40m, alertname: QuickDrawLoginsRefused, exp_alerts: [] }
+
+  # A review by an AI takes a minute, and that is fine
+  - name: slow where it may be slow, and then where it may not
+    interval: 30s
+    input_series:
+      - { series: 'http_request_duration_seconds_bucket{namespace="quickdraw",route="/interviews/:roomId/review",le="1.5",rollouts_pod_template_hash="new"}', values: 0x120 }
+      - { series: 'http_request_duration_seconds_bucket{namespace="quickdraw",route="/interviews/:roomId/review",le="60",rollouts_pod_template_hash="new"}', values: 0+30x120 }
+      - { series: 'http_request_duration_seconds_bucket{namespace="quickdraw",route="/interviews/:roomId/review",le="+Inf",rollouts_pod_template_hash="new"}', values: 0+30x120 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/interviews/:roomId/review",status="200",rollouts_pod_template_hash="new"}', values: 0+30x120 }
+      - { series: 'http_request_duration_seconds_bucket{namespace="quickdraw",route="/rooms",le="1.5",rollouts_pod_template_hash="new"}', values: 0x120 }
+      - { series: 'http_request_duration_seconds_bucket{namespace="quickdraw",route="/rooms",le="2.5",rollouts_pod_template_hash="new"}', values: 0x60 0+30x60 }
+      - { series: 'http_request_duration_seconds_bucket{namespace="quickdraw",route="/rooms",le="+Inf",rollouts_pod_template_hash="new"}', values: 0x60 0+30x60 }
+      - { series: 'http_request_duration_seconds_count{namespace="quickdraw",route="/rooms",status="200",rollouts_pod_template_hash="new"}', values: 0x60 0+30x60 }
+    alert_rule_test:
+      - { eval_time: 25m, alertname: QuickDrawApiSlow, exp_alerts: [] }
+      - eval_time: 55m
+        alertname: QuickDrawApiSlow
+        exp_alerts:
+          - { exp_labels: { severity: warning }, exp_annotations: { summary: One of 20 requests to the API takes longer than 2.45s } }
+    promql_expr_test:
+      - { expr: 'update:http_backend_slow_answers', eval_time: 25m, exp_samples: [] }
+      - { expr: 'update:http_backend_slow_answers', eval_time: 55m, exp_samples: [{ labels: 'update:http_backend_slow_answers', value: 2.45 }] }
+
+  - name: the drawing servers are in trouble
+    interval: 30s
+    input_series:
+      - { series: 'up{namespace="quickdraw",job="quickdraw/http-backend"}', values: 1x60 }
+      - { series: 'up{namespace="quickdraw",job="quickdraw/ws-backend"}', values: 0x60 }
+      - { series: 'up{namespace="quickdraw",job="quickdraw/pgbouncer"}', values: 1x60 }
+      - { series: 'quickdraw_redis_up{namespace="quickdraw",job="quickdraw/ws-backend",pod="a"}', values: 1x60 }
+      - { series: 'quickdraw_redis_up{namespace="quickdraw",job="quickdraw/ws-backend",pod="b"}', values: 0x60 }
+      - { series: 'quickdraw_ws_connections{namespace="quickdraw",pod="a"}', values: 750x60 }
+      - { series: 'kube_deployment_status_replicas_available{namespace="quickdraw",deployment="worker"}', values: 0x60 }
+      - { series: 'kube_pod_container_status_restarts_total{namespace="quickdraw",container="ws-backend",pod="b"}', values: 0x30 2x30 }
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: QuickDrawServerDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: quickdraw/ws-backend }
+            exp_annotations: { summary: No server of quickdraw/ws-backend is running }
+      - eval_time: 20m
+        alertname: QuickDrawRedisAway
+        exp_alerts:
+          - exp_labels: { severity: critical, job: quickdraw/ws-backend }
+            exp_annotations: { summary: 'A server of quickdraw/ws-backend has no Redis, so it does not know what the others do' }
+      - eval_time: 20m
+        alertname: QuickDrawWorkerAway
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: quickdraw, deployment: worker }
+            exp_annotations: { summary: 'No worker is running, so invitations and reminders are not sent' }
+      - eval_time: 20m
+        alertname: QuickDrawServerNearlyFull
+        exp_alerts:
+          - { exp_labels: { severity: warning, pod: a }, exp_annotations: { summary: 'a has 750 open connections, and 800 is the limit' } }
+    promql_expr_test:
+      # More than 0 is enough to stop the update
+      - { expr: 'update:ws_backend_crashes > bool 0', eval_time: 17m, exp_samples: [{ labels: '{}', value: 1 }] }
+
+  - name: nothing is measured at all
+    interval: 30s
+    input_series: []
+    alert_rule_test:
+      # Not everybody has a worker
+      - { eval_time: 20m, alertname: QuickDrawWorkerAway, exp_alerts: [] }
+      - eval_time: 20m
+        alertname: QuickDrawNoEntrance
+        exp_alerts:
+          - { exp_labels: { severity: critical }, exp_annotations: { summary: 'No Envoy is running, so nobody gets in' } }
+      # One alert for each of them
+      - eval_time: 20m
+        alertname: QuickDrawServerDown
+        exp_alerts:
+          - { exp_labels: { severity: critical, job: quickdraw/http-backend }, exp_annotations: { summary: No server of quickdraw/http-backend is running } }
+          - { exp_labels: { severity: critical, job: quickdraw/pgbouncer }, exp_annotations: { summary: No server of quickdraw/pgbouncer is running } }
+          - { exp_labels: { severity: critical, job: quickdraw/ws-backend }, exp_annotations: { summary: No server of quickdraw/ws-backend is running } }
+    promql_expr_test:
+      # No answer stops the update, and starts no servers
+      - { expr: 'update:ws_backend_is_measured', eval_time: 20m, exp_samples: [] }
+      - { expr: 'update:ws_backend_talks_to_the_others', eval_time: 20m, exp_samples: [] }
+      - { expr: 'scaling:ws_backend', eval_time: 20m, exp_samples: [] }

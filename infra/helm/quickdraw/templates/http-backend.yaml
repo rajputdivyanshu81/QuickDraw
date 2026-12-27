@@ -1,0 +1,110 @@
+{{- $v := .Values.httpBackend }}
+{{- $ctx := dict "root" $ "app" "http-backend" "hash" "rollouts-pod-template-hash" }}
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: http-backend
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  # No `replicas`: the autoscaler decides, and Argo CD would set it back
+  revisionHistoryLimit: 3
+  minReadySeconds: 10
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+  strategy:
+    canary:
+      stableService: http-backend
+      canaryService: http-backend-canary
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: http-backend
+            namespace: {{ .Release.Namespace }}
+      # All old servers stay until the new version has everything, so going back takes no time
+      dynamicStableScale: false
+      steps: {{- toYaml $v.canary.steps | nindent 8 }}
+      analysis:
+        # From the first pause on. Three bad answers and everything goes back to the old version by itself.
+        startingStep: 1
+        templates:
+          - templateName: http-backend
+        args:
+          - name: version
+            valueFrom: { podTemplateHashValue: Latest }
+  template:
+    metadata:
+      labels: {{- include "qd.labels" $ctx | nindent 8 }}
+      annotations: {{- include "qd.revision" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: http-backend
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: quickdraw-api
+      # The server needs up to 21 seconds after the pause: 15 for requests, 3 for the database, 3 for the last traces
+      terminationGracePeriodSeconds: {{ add $v.drainSeconds 30 }}
+      {{- include "qd.podSecurity" $ctx | nindent 6 }}
+      {{- include "qd.placement" $ctx | nindent 6 }}
+      containers:
+        - name: http-backend
+          image: {{ include "qd.image" (dict "root" $ "repository" "quickdraw/http-backend") }}
+          {{- include "qd.containerSecurity" $ | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 3001 }
+            - { name: metrics, containerPort: 9464 }
+          {{- include "qd.env" $ctx | nindent 10 }}
+          {{- include "qd.probes" (dict "path" "/health") | nindent 10 }}
+          lifecycle:
+            preStop:
+              # New requests go elsewhere within seconds. This is for those that still run: the server itself waits only
+              # 15 seconds for them (apps/http-backend/src/stop.ts).
+              sleep: { seconds: {{ $v.drainSeconds }} }
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 256Mi }
+{{- /* The first is for the old version and the second for the new one. Argo Rollouts keeps them apart. */}}
+{{- range $name := list "http-backend" "http-backend-canary" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  selector: {{- include "qd.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 3001, targetPort: http }
+{{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: http-backend
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: argoproj.io/v1alpha1, kind: Rollout, name: http-backend }
+  minReplicas: {{ $v.minReplicas }}
+  maxReplicas: {{ $v.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ $v.targetCpuPercent }} }
+  behavior:
+    scaleUp:
+      policies: [{ type: Percent, value: 100, periodSeconds: 60 }]
+    scaleDown:
+      stabilizationWindowSeconds: 600
+      policies: [{ type: Pods, value: 1, periodSeconds: 120 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: http-backend
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}

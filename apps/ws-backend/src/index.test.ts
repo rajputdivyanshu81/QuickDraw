@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import { MAX_MESSAGE_BYTES, MAX_PICTURE_BYTES } from '@repo/common/limits';
 
 const db = vi.hoisted(() => {
-    process.env.PORT = String(20000 + Math.floor(Math.random() * 20000));
+    process.env.PORT = String(20000 + Math.floor(Math.random() * 3000));
     const db = {
         user: { upsert: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
         room: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
@@ -61,6 +61,7 @@ beforeEach(() => {
     });
     db.room.updateMany.mockResolvedValue({ count: 1 });
     db.roomMessage.create.mockResolvedValue({ id: 9 });
+    db.chat.create.mockResolvedValue({ id: 3 });
     db.chat.findFirst.mockResolvedValue({ id: 3 });
 });
 afterEach(async () => { clients.length = 0; open.splice(0).forEach(w => w.terminate()); await pause(); });
@@ -119,7 +120,7 @@ it('link room: a stranger can join and draw, and others see it', async () => {
     await join(a, '1'); await join(b, '1');
     b.send(draw('1'));
     await until(() => expect(a.got).toContainEqual(expect.objectContaining({ type: 'chat', roomId: '1' })));
-    expect(db.chat.create).toHaveBeenCalledWith({ data: expect.objectContaining({ roomId: 1, userId: 'stranger' }) });
+    expect(db.chat.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ roomId: 1, userId: 'stranger', shapeId: 'abc' }) }));
 });
 
 it('keeps a shape sent immediately after joining', async () => {
@@ -176,11 +177,12 @@ it.each(events)('$type stays inside the room', async (event) => {
 it('only changes shapes in its own room', async () => {
     const a = await connect('owner');
     await join(a, '1');
-    const where = { roomId: 1, message: { contains: '"id":"abc"' } };
+    // Also finds a row from before there was a column for the id
+    const where = { roomId: 1, OR: [{ shapeId: 'abc' }, { shapeId: null, message: { contains: '"id":"abc"' } }] };
     a.send({ type: 'delete_shape', roomId: '1', shapeId: 'abc' });
     await until(() => expect(db.chat.deleteMany).toHaveBeenCalledWith({ where }));
     a.send({ type: 'update_shape', roomId: '1', shape: { id: 'abc' } });
-    await until(() => expect(db.chat.findFirst).toHaveBeenCalledWith({ where }));
+    await until(() => expect(db.chat.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where })));
 });
 
 it('does not bring back a deleted shape, but waits for one that is still being saved', async () => {
@@ -196,7 +198,7 @@ it('does not bring back a deleted shape, but waits for one that is still being s
     db.chat.findFirst.mockClear();
     db.chat.findFirst.mockResolvedValue({ id: 3 });
     let saved = () => {};
-    db.chat.create.mockReturnValueOnce(new Promise<void>(done => { saved = done; }));
+    db.chat.create.mockReturnValueOnce(new Promise(done => { saved = () => done({ id: 3 }); }));
     a.send(draw(1, 'fresh'));
     a.send({ type: 'update_shape', roomId: 1, shape: { id: 'fresh' } });
     await settle(a);
@@ -368,7 +370,7 @@ describe('an account that was deleted', () => {
         await until(() => expect(b.got).toContainEqual({ type: 'room_denied', roomId: 'open', reason: 'deleted' }));
         // The board of the other person goes on
         b.send(draw('4'));
-        await until(() => expect(db.chat.create).toHaveBeenCalledWith({ data: expect.objectContaining({ roomId: 4, userId: 'friend' }) }));
+        await until(() => expect(db.chat.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ roomId: 4, userId: 'friend' }) })));
         expect(b.got).not.toContainEqual(expect.objectContaining({ type: 'room_denied', roomId: '4' }));
     });
 

@@ -1,0 +1,110 @@
+{{- $prometheus := .Values.monitoring.prometheusUrl }}
+{{- $api := .Values.httpBackend.canary }}
+{{- $ws := .Values.wsBackend.canary }}
+{{- $new := printf `namespace="%s",rollouts_pod_template_hash="{{args.version}}"` .Release.Namespace }}
+{{- $all := printf `namespace="%s"` .Release.Namespace }}
+{{- /* Kubernetes and Envoy ask /health all the time. Counted in, a version that breaks everything else would look fine. */}}
+{{- $asked := printf `%s,route!="/health"` $new }}
+{{- $quick := printf `%s,route!~"/health|%s"` $new $api.slowRoutes }}
+# The checks during an update. No `count`: they go on until the update is over.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: http-backend
+  labels: {{- include "qd.labels" (dict "root" $ "app" "http-backend") | nindent 4 }}
+spec:
+  args: [{ name: version }]
+  metrics:
+    # If the new version is not measured, all other checks would find nothing wrong
+    - name: is-measured
+      initialDelay: 90s
+      interval: 60s
+      failureLimit: 2
+      successCondition: len(result) > 0 && result[0] >= 1
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            sum(up{job="{{ .Release.Namespace }}/http-backend", {{- $new -}} })
+    - name: error-rate
+      initialDelay: 90s
+      interval: 60s
+      failureLimit: 2
+      # Empty when there were too few requests to say anything
+      successCondition: len(result) == 0 || isNaN(result[0]) || result[0] <= {{ $api.maxErrorRate }}
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            (
+              (sum(increase(http_request_duration_seconds_count{ {{- $asked }},status=~"5.."}[5m])) or vector(0))
+              /
+              sum(increase(http_request_duration_seconds_count{ {{- $asked -}} }[5m]))
+            ) and (
+              sum(increase(http_request_duration_seconds_count{ {{- $asked -}} }[5m])) >= {{ $api.minRequests }}
+            )
+    - name: slow-answers
+      initialDelay: 90s
+      interval: 60s
+      failureLimit: 2
+      successCondition: len(result) == 0 || isNaN(result[0]) || result[0] <= {{ $api.maxP95Seconds }}
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            histogram_quantile(0.95, sum by (le) (
+              rate(http_request_duration_seconds_bucket{ {{- $quick -}} }[5m])
+            )) and on() (
+              sum(increase(http_request_duration_seconds_count{ {{- $quick -}} }[5m])) >= {{ $api.minRequests }}
+            )
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: ws-backend
+  labels: {{- include "qd.labels" (dict "root" $ "app" "ws-backend") | nindent 4 }}
+spec:
+  args: [{ name: version }]
+  metrics:
+    - name: is-measured
+      initialDelay: 90s
+      interval: 60s
+      failureLimit: 2
+      successCondition: len(result) > 0 && result[0] >= 1
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            sum(up{job="{{ .Release.Namespace }}/ws-backend", {{- $new -}} })
+    # Without Redis the new server is alone: its people do not see what the others draw
+    - name: talks-to-the-others
+      initialDelay: 90s
+      interval: 60s
+      failureLimit: 2
+      successCondition: len(result) > 0 && result[0] == 1
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            min(quickdraw_redis_up{ {{- $new -}} })
+    # All servers from here on. A message of the new version may break the old one.
+    - name: crashes
+      initialDelay: 90s
+      interval: 60s
+      failureLimit: 0
+      successCondition: len(result) == 0 || result[0] == 0
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            sum(increase(kube_pod_container_status_restarts_total{ {{- $all }},container="ws-backend"}[5m]))
+    - name: slow-messages
+      initialDelay: 90s
+      interval: 60s
+      failureLimit: 2
+      successCondition: len(result) == 0 || isNaN(result[0]) || result[0] <= {{ $ws.maxP95MessageSeconds }}
+      provider:
+        prometheus:
+          address: {{ $prometheus }}
+          query: |
+            histogram_quantile(0.95, sum by (le) (rate(quickdraw_ws_message_seconds_bucket{ {{- $all -}} }[5m])))

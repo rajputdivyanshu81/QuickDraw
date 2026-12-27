@@ -1,0 +1,4 @@
+# Only the numbers of ports, and the names METRICS_PORT and PORT
+KSV-01010
+# PgBouncer and its exporter come from Docker Hub and Quay, with a fixed digest
+KSV-0125

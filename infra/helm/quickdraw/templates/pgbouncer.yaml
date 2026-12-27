@@ -1,0 +1,110 @@
+{{- $v := .Values.pgbouncer }}
+{{- $ctx := dict "root" $ "app" "pgbouncer" "hash" "pod-template-hash" "uid" 70 "architectures" (list "amd64" "arm64") }}
+{{- $ini := tpl (.Files.Get "files/pgbouncer.ini") . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pgbouncer
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  pgbouncer.ini: |- {{- $ini | nindent 4 }}
+  rds-ca.pem: |- {{- required "database.caFile does not exist" (.Files.Get .Values.database.caFile) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgbouncer
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations:
+    # Before the servers, which need it
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "qd.labels" $ctx | nindent 8 }}
+      annotations:
+        quickdraw/config: {{ $ini | sha256sum | trunc 16 }}
+        quickdraw/secrets: {{ .Values.secretsRevision | quote }}
+    spec:
+      serviceAccountName: pgbouncer
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: quickdraw-realtime
+      terminationGracePeriodSeconds: 60
+      {{- include "qd.podSecurity" $ctx | nindent 6 }}
+      {{- include "qd.placement" $ctx | nindent 6 }}
+      containers:
+        - name: pgbouncer
+          image: {{ $v.image }}
+          # Not the script of the image: it writes the settings into a file, and nothing can be written here
+          command: [/usr/bin/pgbouncer, /etc/pgbouncer/pgbouncer.ini]
+          {{- include "qd.containerSecurity" $ | nindent 10 }}
+          ports:
+            - { name: postgres, containerPort: 6432 }
+          # Only if it answers itself. Without PostgreSQL a restart would not help.
+          readinessProbe:
+            tcpSocket: { port: postgres }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: postgres }
+            periodSeconds: 20
+            failureThreshold: 6
+          lifecycle:
+            preStop:
+              # First new connections go elsewhere. Then INT: it ends when the last transaction is over. The usual
+              # signal would wait until the servers hang up, which they never do, and end in the middle of one.
+              exec: { command: [sh, -c, "sleep 10; kill -INT 1; sleep 40"] }
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/pgbouncer, readOnly: true }
+            - { name: secret, mountPath: /etc/pgbouncer-secret, readOnly: true }
+        - name: exporter
+          image: {{ $v.exporterImage }}
+          args: ["--web.listen-address=:9127"]
+          env:
+            - name: PGBOUNCER_EXPORTER_CONNECTION_STRING
+              valueFrom:
+                secretKeyRef: { name: pgbouncer, key: exporter-url }
+          {{- include "qd.containerSecurity" $ | nindent 10 }}
+          ports:
+            - { name: metrics, containerPort: 9127 }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 64Mi }
+      volumes:
+        - name: config
+          configMap: { name: pgbouncer }
+        - name: secret
+          secret:
+            secretName: pgbouncer
+            items: [{ key: userlist.txt, path: userlist.txt }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgbouncer
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  selector: {{- include "qd.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: postgres, port: 6432, targetPort: postgres }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pgbouncer
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}

@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { MAX_BOARD_CHARS } from '@repo/common/ai';
 import { middleware } from './middleware.js';
 import { AiProviderError, askAi, requireAiSettings, type AiMessage } from './ai-provider.js';
+import { limitOf } from './shared.js';
 
 const CHAT_TIMEOUT_MS = 60_000;
 const MAX_CHAT_MESSAGES = 20;
@@ -60,13 +60,11 @@ export function sendAiError(res: Response, e: unknown): boolean {
     return true;
 }
 
-const perUser = (limit: number) => rateLimit({
+const perUser = (name: string, limit: number) => limitOf(name, {
     windowMs: 60 * 1000,
     limit,
     keyGenerator: req => (req as Request & { userId: string }).userId,
-    message: { message: 'Too many AI requests. Wait a minute and try again.' },
-    standardHeaders: 'draft-7',
-    legacyHeaders: false
+    message: { message: 'Too many AI requests. Wait a minute and try again.' }
 });
 
 export function createAiRouter(): Router {
@@ -83,7 +81,7 @@ export function createAiRouter(): Router {
         }
     };
 
-    router.post('/ai-chat', middleware, perUser(20), async (req, res) => {
+    router.post('/ai-chat', middleware, perUser('ai-chat', 20), async (req, res) => {
         const body = ChatSchema.safeParse(req.body);
         if (!body.success) {
             res.status(400).json({ message: 'Send between 1 and 20 messages of text' });
@@ -105,7 +103,7 @@ export function createAiRouter(): Router {
     });
 
     // A real, tiny request, because that also proves the model works and the account has credit.
-    router.post('/ai/check', middleware, perUser(10), handle(async req => {
+    router.post('/ai/check', middleware, perUser('ai-check', 10), handle(async req => {
         await askAi(requireAiSettings(req.body?.ai), [{ role: 'user', content: 'Reply with the word OK.' }], CHAT_TIMEOUT_MS);
         return { ok: true };
     }));

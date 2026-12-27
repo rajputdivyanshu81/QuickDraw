@@ -1,0 +1,59 @@
+{{- if .Values.worker.enabled }}
+{{- $v := .Values.worker }}
+{{- if lt (int $v.replicas) 1 }}{{ fail "worker.replicas has to be 1 or more: without a worker nobody sends the emails that wait" }}{{ end }}
+{{- $ctx := dict "root" $ "app" "worker" "hash" "pod-template-hash" "capacityType" $v.capacityType }}
+# Sends emails and reminders (docs/decisions/039-background-work.md). Nobody connects to it, so it has no Service.
+# Not a Rollout: there are no requests to compare. The database decides who sends what, so an old and a new one can
+# work side by side.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ $v.replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "qd.labels" $ctx | nindent 8 }}
+      annotations: {{- include "qd.revision" $ctx | nindent 8 }}
+    spec:
+      serviceAccountName: worker
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: quickdraw-background
+      # It ends by itself after 25 seconds at most (apps/worker/src/index.ts). Another one does what was left over.
+      terminationGracePeriodSeconds: 30
+      {{- include "qd.podSecurity" $ctx | nindent 6 }}
+      {{- include "qd.placement" $ctx | nindent 6 }}
+      containers:
+        - name: worker
+          image: {{ include "qd.image" (dict "root" $ "repository" "quickdraw/worker") }}
+          {{- include "qd.containerSecurity" $ | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 8081 }
+            - { name: metrics, containerPort: 9464 }
+          {{- include "qd.env" $ctx | nindent 10 }}
+          {{- /* Says no only when it hangs, and not when RabbitMQ or SQS is away: a restart would not bring those back */}}
+          {{- include "qd.probes" (dict "path" "/health") | nindent 10 }}
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker
+  labels: {{- include "qd.labels" $ctx | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "qd.selector" $ctx | nindent 6 }}
+{{- end }}

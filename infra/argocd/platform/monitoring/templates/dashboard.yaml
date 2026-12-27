@@ -1,0 +1,8 @@
+# Grafana finds it by the label
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-quickdraw
+  labels: { grafana_dashboard: "1" }
+data:
+  quickdraw.json: |- {{- .Files.Get "files/quickdraw.json" | nindent 4 }}

@@ -1,0 +1,11 @@
+# The bucket must exist before Terraform can keep its state there. So: apply once without this file, then copy it
+# to backend.tf, fill in the bucket (terraform output state_bucket), and run: terraform init -migrate-state
+terraform {
+  backend "s3" {
+    bucket       = "quickdraw-tfstate-<your account number>"
+    key          = "bootstrap/terraform.tfstate"
+    region       = "ap-south-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
