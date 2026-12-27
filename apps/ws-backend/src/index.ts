@@ -262,7 +262,8 @@ function saveOnce(roomId: number, userId: string, shapeId: string, message: stri
     if (!known) return tx.chat.create({ data: { roomId, message, userId, shapeId }, select: { id: true } });
     if (!replace) return known;
     return tx.chat.update({ where: { id: known.id }, data: { message, shapeId }, select: { id: true, message: true } });
-  }).then(saved => {
+    // Prisma stops after 5 seconds otherwise, which is too short for a large picture
+  }, { maxWait: 10_000, timeout: 60_000 }).then(saved => {
     // Whoever has the shape already does not look at a new one
     if ('message' in saved) broadcastDrawing(roomId, "update_shape", saved.id, message, { shape: JSON.parse(message).shape });
     return saved;

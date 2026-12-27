@@ -124,9 +124,9 @@ it('when the server stops, only what no browser brings again is tried on', async
     const kept = saves.save('a', change(), write('kept')), old = saves.save('b', change({ kept: false }), write('old site'));
     await vi.advanceTimersByTimeAsync(100);
     saves.stop();
+    isAway = false; // the next server has something newer by now
     await vi.advanceTimersByTimeAsync(3_600);
     expect(await kept).toBe('away');
-    isAway = false;
     await vi.advanceTimersByTimeAsync(4_000);
     expect(await old).toBe('saved');
     expect(saved).toEqual(['old site']);

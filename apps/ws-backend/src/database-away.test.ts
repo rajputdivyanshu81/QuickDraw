@@ -107,6 +107,15 @@ describe.skipIf(!url)('a real database that goes away', { timeout: 90_000 }, () 
         expect(await db.roomMessage.count({ where: { roomId, message: 'only once' } })).toBe(1);
     });
 
+    it('a large picture that is sent again has the time it needs', async () => {
+        const a = await join();
+        const data = 'x'.repeat(24_000_000);
+        a.send({ type: 'chat', message: JSON.stringify({ shape: { id: 'picture', x: 1, data } }), again: 5_000 });
+        a.send({ type: 'chat', message: JSON.stringify({ shape: { id: 'picture', x: 2, data } }), again: 5_000 });
+        await vi.waitFor(() => expect(saved(a)).toBe(2), { timeout: 60_000, interval: 50 });
+        expect(await xOf('picture')).toEqual([2]);
+    });
+
     it('two windows that bring the same shape again at the same moment make one row', async () => {
         const windows = await Promise.all(Array.from({ length: 5 }, join));
         windows.forEach((w, x) => w.send({ ...shape('twice', x), again: 5_000 }));

@@ -88,7 +88,7 @@ export class Saves {
 
   private async inTurn(waiting: Waiting, before: Promise<Outcome> | undefined, work: Work): Promise<Outcome> {
     // Without the shape before it, a change has nothing to change
-    if (before && await before.catch(() => 'refused') === 'away' && !this.stopping) return 'away';
+    if (before && await before.catch(() => 'refused') === 'away' && (waiting.kept || !this.stopping)) return 'away';
     let failed = false;
     try {
       for (let tries = 1; ; tries++) {
@@ -107,6 +107,7 @@ export class Saves {
             return 'away';
           }
           await new Promise(resolve => setTimeout(resolve, pause));
+          if (this.stopping && waiting.kept) return 'away';
         }
       }
     } finally {
