@@ -146,7 +146,7 @@ export function createBoardHistory(env: NodeJS.ProcessEnv, limits = LIMITS): Boa
       endThread();
       if (!waiting.length) return;
       lost += waiting.length;
-      console.warn(`${waiting.length} events of the history of the boards did not reach Kafka before the server stopped.`);
+      console.warn(`${waiting.length} events of the history of the boards were still waiting for Kafka when the server stopped.`);
       waiting.length = 0;
     }
   };
