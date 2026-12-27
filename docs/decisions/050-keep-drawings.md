@@ -17,13 +17,13 @@ The drawing server saved each change once. If that failed, it wrote a line in it
 
 **The browser keeps every change until the server says that it is saved.** It numbers its changes, and the server answers each number with `saved` or `save_failed`. What failed is sent again after 5 seconds. What was never answered goes to the next connection. All unsaved changes of one shape are kept as one. After 10 seconds the person reads: "Your last changes are not saved yet. Keep this tab open, we keep trying." Closing the tab then asks first.
 
-**While the database is away, all waiting changes together may take 32 MB.** Above that the server answers `save_failed` at once, because the browser still has them.
+**While the database is away, the text of all waiting changes together may be 32 MB.** Above that the server answers `save_failed` at once, because the browser still has them. The process needs more than that: when 100 windows sent 200 MB, it grew to about 500 MB, and to 1,100 MB before. This also starts when a change takes longer than 2 seconds, because a connection that hangs is no error for a long time. A tab from before is then not refused, because it would lose the change.
 
 **A server that stops does not try again what a browser will bring to the next one.** Both would save it, and the older one could win. The time limits of ADR 038 stay.
 
 **With several servers, each saved change says when it arrived.** A server that still holds an older change of that shape drops it.
 
-**Old and new versions work together.** An old site sends no numbers and gets no answers, but the server tries again for it too. An old server does not say that it answers, and then the new site behaves as before.
+**Old and new versions work together.** An old site sends no numbers and gets no answers, but the server tries again for it too. An old server does not say that it answers, and then the new site shows nothing and does not send again. Only a change that was never answered before the site came to an old server is sent once more. If it was saved after all, there are two rows, and erasing the shape erases both.
 
 Measured on a laptop with a real PostgreSQL and five connections. Four windows drew, changed, erased and wrote in the chat:
 
@@ -35,11 +35,13 @@ Measured on a laptop with a real PostgreSQL and five connections. Four windows d
 | refuses connections for 5 seconds | 126 | 14 | 0 | 0 |
 | refuses connections for 30 seconds | 394 | 195 | 0 | 0 |
 | refuses connections for 90 seconds | 1043 | 843 | 0 | 353 |
-| hangs for 5 seconds | 126 | 0 | 0 | not tried |
-| hangs for 30 seconds | 396 | 163 | 0 | not tried |
-| hangs for 90 seconds | 1045 | 665 | 0 | not tried |
+| hangs for 5 seconds | 126 | 0 | 0 | 0 |
+| hangs for 30 seconds | 396 | 163 | 0 | 0 |
+| hangs for 90 seconds | 1045 | 665 | 0 | 273 |
 
 Nothing was saved twice.
+
+A drawing reaches the others as fast as before: half of them in 5 ms, on the same laptop.
 
 ## Alternatives
 - **Only try again on the server.** Smaller, but a longer break, a full memory or a stop of the server would still lose work without a word.
@@ -50,7 +52,7 @@ Nothing was saved twice.
 ## Consequences
 - Whoever closes the tab or leaves the board while the message is shown loses these changes.
 - A change that waited replaces what somebody else did to the same shape meanwhile, as after a lost connection. Also a shape can come back when it was saved without an answer, and somebody else erased it before it was sent again.
-- When a connection hangs without ever closing, its change waits until the system closes it. The person sees the message meanwhile.
+- When a connection hangs without ever closing, its change waits until the system closes it. The person sees the message meanwhile. We only tried connections that went on after up to 90 seconds.
 - A drawing whose first try hangs, and which its browser brings to another server, can still be saved twice. It is one shape on the board, and erasing it erases both rows.
 - When two servers save changes of one shape within the same few milliseconds, the older one can still win (ADR 038).
 - The notes beside the board try again after 5 seconds instead of at the next key. The steps and the pause of an interview are not tried again. The page asks the server after 8 seconds and then shows what is true, and the person presses the button once more.
