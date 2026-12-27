@@ -53,7 +53,7 @@ LOAD_TEST_PUBLIC_KEY_FILE: /load-test/public-key.json
 quickdraw/config: {{ include "qd.settings" . | sha256sum | trunc 16 }}
 quickdraw/secrets: {{ .root.Values.secretsRevision | quote }}
 {{- if and .root.Values.loadTest.publicKey (has .app (list "http-backend" "ws-backend")) }}
-quickdraw/load-test: {{ sha256sum .root.Values.loadTest.publicKey | trunc 16 }}
+quickdraw/load-test: {{ sha256sum .root.Values.loadTest.publicKey | trunc 16 | quote }}
 {{- end }}
 {{- if and .root.Values.linkerd.enabled (ne .app "ai-interviewer-agent") }}
 {{ include "qd.meshed" "9464" }}
