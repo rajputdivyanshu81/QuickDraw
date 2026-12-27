@@ -115,7 +115,7 @@ Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead
 | Reminders for interviews more than three days ahead | `BACKEND_URL`, the public address of your `http-backend` | A variable on GitHub |
 | More than one copy of each backend | `REDIS_URL` | `apps/http-backend/.env` and `apps/ws-backend/.env` |
 | Pictures on boards outside the database | `R2_*` from [Cloudflare R2](https://www.cloudflare.com/developer-platform/products/r2/) | `apps/http-backend/.env` |
-| Error reports | `SENTRY_DSN` from [Sentry](https://sentry.io), or `NEXT_PUBLIC_SENTRY_DSN` for the site | The `.env` file of each app |
+| Error reports | `SENTRY_DSN` from [Sentry](https://sentry.io), or `NEXT_PUBLIC_SENTRY_DSN` for the site | The `.env` file of the API, the drawing server, the worker and the site |
 
 Everything else works without them.
 

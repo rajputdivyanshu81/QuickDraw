@@ -67,6 +67,7 @@ RabbitMQ is for tasks and Redis for what is live (ADR 038). We have no use for K
 - `EMAIL_TASK_SECRET` must be the same for the API and the worker. After a change, emails that wait cannot be read. They are given up after an hour and a half, and the page still says "invited". So change it only while `EmailTask` is empty.
 - To turn RabbitMQ off, take the settings from the API first, and stop the worker when `EmailTask` is empty.
 - With the queue, "sent" on the page means that we will send it. When it is given up, the page only shows that nobody is invited.
+- A worker that is killed after an email went out, but before it wrote that down, does not know that it arrived. If all later tries are refused too, the link in that email stops. This needs a crash and then an hour and a half of failures, so we leave it.
 - The email about a cancelled interview when somebody deletes their account does not go through the queue. That person has to hear now if it failed.
 - With SES and without the Scheduler or a key for Brevo, nobody is reminded. The daily run fails then, so that somebody sees it.
 - Turn off the list of blocked addresses at SES itself, for our configuration set. Otherwise addresses are kept in a second place, which the deletion of an account does not reach.

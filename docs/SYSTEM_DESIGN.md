@@ -19,7 +19,7 @@ Clerk does the logins, Stream the video calls and LiveKit the AI voice interview
 ## How a drawing travels
 
 1. The browser connects to the drawing server with a login token from Clerk, and joins the room. The server checks in the database who may look and who may edit.
-2. The browser shows a new shape at once, and sends it as one event: `chat` for a new shape, `update_shape` or `delete_shape`. The name `chat` is from the first version. Messages between people are `room_message`.
+2. The browser shows a new shape at once, and sends it as one event: `chat` for a new shape, `update_shape` or `delete_shape`. The name `chat` is from the first version. Messages between people are `group_message`.
 3. The server checks the event, saves it, and only then sends it to everyone in the room.
 4. After a lost connection the browser loads the whole board again and keeps what it changed meanwhile.
 
@@ -38,8 +38,8 @@ Now the site is on Vercel, the two servers are on Render and the database is on 
 
 ## Security
 
-- **Login.** Every connection and every request needs a valid token from Clerk.
-- **Rooms.** `getRoomAccess` in `packages/db` is the only place that decides who may open a room, for both servers (ADR 035). Someone who is removed loses the open board at once.
+- **Login.** Every connection, and every request for someone's data, needs a valid token from Clerk. Without one there are only the health check, the look for a board by its name, and two routes for other services, which prove themselves with a secret or a signature.
+- **Rooms.** `getRoomAccess` in `packages/db` is the only place that decides who may open a room, for both servers (ADR 035). Someone who is removed loses the open board at once. After they were taken out of a team, or if that message gets lost, it is within a minute after something happens there.
 - **Input.** Zod checks every message before anything else happens with it.
 - **Monitoring** records no names, emails, drawings or code (ADR 041).
 
