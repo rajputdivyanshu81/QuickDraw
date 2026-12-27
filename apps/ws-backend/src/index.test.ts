@@ -9,9 +9,10 @@ const db = vi.hoisted(() => {
         user: { upsert: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
         room: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
         chat: { create: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
-        roomMessage: { create: vi.fn() },
+        roomMessage: { create: vi.fn(), findFirst: vi.fn() },
         interview: { findUnique: vi.fn(), update: vi.fn() },
         $queryRaw: vi.fn(),
+        $executeRaw: vi.fn(),
         $transaction: (work: (tx: unknown) => unknown): unknown => work(db)
     };
     return db;
@@ -1049,5 +1050,76 @@ describe('without a message from the browser', () => {
         await recheckBusyRooms();
         expect(db.room.findMany).toHaveBeenCalledTimes(1);
         expect(e.got.filter(m => m.type === 'room_denied')).toEqual([]);
+    });
+});
+
+describe('while the database is away', () => {
+    const away = () => Object.assign(new Error('away'), { code: 'P1001' });
+    const answers = (c: Client) => c.got.filter(m => m.type === 'saved' || m.type === 'save_failed');
+
+    it('a drawing is saved a moment later, and nobody sees it before', async () => {
+        const a = await connect('owner'), b = await connect('friend');
+        await join(a, 1); await join(b, 1);
+        expect(a.access[0]).toMatchObject({ answers: true });
+        reset();
+        db.chat.create.mockRejectedValueOnce(away());
+        // The second try looks first, because the first may have worked although its answer got lost
+        db.chat.findFirst.mockResolvedValueOnce(null);
+        a.send({ ...draw(1, 'late'), n: 7 });
+        a.send({ type: 'update_shape', roomId: 1, shape: { id: 'late', x: 5 }, n: 8 });
+        await until(() => expect(db.chat.create).toHaveBeenCalledTimes(1));
+        expect(withoutPings(b)).toEqual([]);
+        await until(() => expect(withoutPings(b).map(m => m.type)).toEqual(['chat', 'update_shape']));
+        expect(db.chat.create).toHaveBeenCalledTimes(2);
+        await until(() => expect(answers(a)).toEqual([{ type: 'saved', n: 7 }, { type: 'saved', n: 8 }]));
+        expect(answers(b)).toEqual([]);
+    });
+
+    it('one that was saved, but whose answer got lost, is not saved twice', async () => {
+        const a = await connect('owner');
+        await join(a, 1);
+        reset();
+        db.chat.create.mockRejectedValueOnce(away());
+        db.roomMessage.create.mockRejectedValueOnce(away());
+        db.roomMessage.findFirst.mockResolvedValue({ id: 9 });
+        a.send(draw(1)); // findFirst says that it is there
+        a.send({ type: 'group_message', roomId: 1, message: 'hello' });
+        await until(() => expect(a.got.map(m => m.type).sort()).toEqual(['chat', 'group_message']));
+        expect(db.chat.create).toHaveBeenCalledTimes(1);
+        expect(db.chat.update).not.toHaveBeenCalled();
+        expect(db.roomMessage.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('a browser that sends a shape again brings the newest version of it', async () => {
+        const a = await connect('owner'), b = await connect('friend');
+        await join(a, 1); await join(b, 1);
+        reset();
+        db.chat.update.mockResolvedValue({ id: 3, message: 'x' });
+        a.send({ ...draw(1), n: 1, again: 5000 });
+        await until(() => expect(b.got).toContainEqual(expect.objectContaining({ type: 'update_shape', shape: { id: 'abc', type: 'rect' } })));
+        expect(db.chat.create).not.toHaveBeenCalled();
+    });
+
+    it('a browser is told what cannot be saved, and an older one hears nothing new', async () => {
+        const a = await connect('vi'), o = await connect('owner');
+        await join(a, 3); await join(o, 1);
+        reset();
+        a.send({ ...draw(3), n: 1 });
+        await until(() => expect(answers(a)).toEqual([{ type: 'save_failed', n: 1, again: false }]));
+        o.send({ type: 'delete_shape', roomId: 1, shapeId: '%', n: 2 });
+        db.chat.create.mockRejectedValueOnce(new Error('something is wrong with it'));
+        o.send({ ...draw(1), n: 3 });
+        await until(() => expect(answers(o)).toEqual([{ type: 'save_failed', n: 2, again: false }, { type: 'save_failed', n: 3, again: false }]));
+        o.send(draw(1));
+        await settle(o);
+        expect(answers(o)).toHaveLength(2);
+    });
+
+    it('someone who just comes in gets in when it is back', async () => {
+        db.room.findUnique.mockRejectedValueOnce(away()).mockRejectedValueOnce(away()).mockRejectedValueOnce(away()).mockRejectedValueOnce(away());
+        const a = await connect('owner');
+        a.send({ type: 'join_room', roomId: 1 });
+        await until(() => expect(a.access).toHaveLength(1));
+        expect(a.got).toEqual([]);
     });
 });

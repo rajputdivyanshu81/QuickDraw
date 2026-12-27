@@ -4,12 +4,15 @@ import { Redis } from 'ioredis';
 /** Someone in a room, as one server tells the others. Two windows of one person count once. */
 export interface Person { userId: string, name: string, inCall: boolean }
 
+/** Which shape was saved, and when that change arrived (ms). */
+export interface ShapeChange { shapeId: string, at: number }
+
 /** What one drawing server tells the others. They run the same code, so this is not checked again. */
 export type BusMessage =
   /** For everyone in the room. `exceptUserId`: not for the windows of this person. */
-  | { kind: 'event', payload: Record<string, unknown>, exceptUserId?: string }
+  | { kind: 'event', payload: Record<string, unknown>, exceptUserId?: string, change?: ShapeChange }
   /** A drawing that is too long for Redis. The others read it from the database. */
-  | { kind: 'stored', type: 'chat' | 'update_shape', chatId: number }
+  | { kind: 'stored', type: 'chat' | 'update_shape', chatId: number, change?: ShapeChange }
   /** The first person of this server came in. */
   | { kind: 'hello' }
   | { kind: 'people', people: Person[] }

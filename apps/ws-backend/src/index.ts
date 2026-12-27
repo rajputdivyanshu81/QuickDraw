@@ -10,9 +10,11 @@ import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase
 import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
+import type { SaveAnswer } from '@repo/common/share';
 import { nameWork, startMonitoring, stopMonitoring, watchMessage } from '@repo/monitoring';
-import { createBus, type BusMessage, type Person } from './bus';
+import { createBus, type BusMessage, type Person, type ShapeChange } from './bus';
 import { CodeRooms } from './code-rooms';
+import { isDatabaseAway, pauseAfter, Saves, TRY_FOR_MS, type Outcome } from './saves';
 
 startMonitoring({ service: 'quickdraw-ws', connections: () => wss.clients.size, rooms: () => inRoom.size, redisUp: () => bus.up });
 
@@ -151,6 +153,11 @@ async function recheckEverywhere(roomId: number) {
 const recheckTimer = setInterval(() => void recheckBusyRooms(), RECHECK_MS);
 recheckTimer.unref();
 
+const saves = new Saves();
+/** What a browser wants to have saved. It has to know when that does not work. */
+type SavedEvent = Extract<ClientMessage, { type: "chat" | "update_shape" | "delete_shape" | "group_message" }>;
+const getsSaved = (event: ClientMessage): event is SavedEvent => ["chat", "update_shape", "delete_shape", "group_message"].includes(event.type);
+
 /** Messages that are being handled, such as a drawing on its way into the database. */
 const working = new Set<Promise<void>>();
 async function allHandled() {
@@ -173,6 +180,7 @@ export function shutdown(): Promise<void> {
     server.close();
     const allLeft = new Promise<void>(done => wss.close(() => done()));
     for (const socket of waiting) socket.destroy();
+    saves.stop();
     // All at once, so that nobody draws for people who are on the next server already
     for (const client of wss.clients) client.close(1001);
     void codeRooms.flush(); // what we have by now, in case we are ended early
@@ -211,7 +219,18 @@ function sendHere(roomId: number, payload: Record<string, unknown>, except?: Web
 /** Sends to everyone in the room, on every server. */
 function broadcast(roomId: number, payload: Record<string, unknown>, except?: WebSocket, exceptUserId?: string) {
   sendHere(roomId, payload, except, exceptUserId);
-  tellOthers(roomId, { kind: 'event', payload, exceptUserId });
+  tellOthers(roomId, { kind: 'event', payload, exceptUserId, change: bus.on ? shapeChange(payload) : undefined });
+}
+
+/** The shape that a message is about. */
+const shapeIdOf = (message: Record<string, any>): string | undefined =>
+  message.type === "chat" ? JSON.parse(message.message).shape.id : message.shapeId ?? message.shape?.id;
+
+/** So that another server does not save an older change of the same shape over this one. */
+function shapeChange(payload: Record<string, any>): ShapeChange | undefined {
+  const shapeId = shapeIdOf(payload);
+  const at = saves.arrivedAt(shapeId);
+  return shapeId === undefined || at === undefined ? undefined : { shapeId, at };
 }
 
 /** For what is old a moment later. Not sent to other servers when nobody is in the room there. */
@@ -231,8 +250,25 @@ const LONG_DRAWING = 256 * 1024;
 function broadcastDrawing(roomId: number, type: 'chat' | 'update_shape', chatId: number, message: string, payload: Record<string, unknown>) {
   if (message.length <= LONG_DRAWING) return broadcast(roomId, { type, ...payload });
   sendHere(roomId, { type, ...payload });
-  tellOthers(roomId, { kind: 'stored', type, chatId });
+  tellOthers(roomId, { kind: 'stored', type, chatId, change: bus.on ? shapeChange({ type, ...payload }) : undefined });
 }
+
+/** For a drawing that may be saved already: its answer got lost, or its browser sends it again. Another server may do the same now. */
+function saveOnce(roomId: number, userId: string, shapeId: string, message: string, replace: boolean) {
+  return prismaClient.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${roomId}::int, hashtext(${shapeId}))`;
+    const known = await tx.chat.findFirst({ where: rowOf(roomId, shapeId), select: { id: true } });
+    if (!known) return tx.chat.create({ data: { roomId, message, userId, shapeId }, select: { id: true } });
+    if (!replace) return known;
+    return tx.chat.update({ where: { id: known.id }, data: { message, shapeId }, select: { id: true, message: true } });
+  }).then(saved => {
+    // Whoever has the shape already does not look at a new one
+    if ('message' in saved) broadcastDrawing(roomId, "update_shape", saved.id, message, { shape: JSON.parse(message).shape });
+    return saved;
+  });
+}
+/** How much earlier than its first sending a chat message can be saved, because the clocks of two servers differ. */
+const SAID_SLACK_MS = 5_000;
 
 /** The people in the room on this server. Someone with two windows counts once. */
 function peopleHere(roomId: number): Person[] {
@@ -326,6 +362,7 @@ function fromOtherServer(roomId: number | null, from: string, message: BusMessag
   switch (message.kind) {
     case 'event': {
       busyRooms.add(roomId); // our people get to see it, so whether they still may counts here too
+      if (message.change) saves.overtake(message.change.shapeId, message.change.at);
       const tell = () => sendHere(roomId, message.payload, undefined, message.exceptUserId);
       if (reading.has(roomId)) afterReading(roomId, tell);
       else tell();
@@ -333,6 +370,7 @@ function fromOtherServer(roomId: number | null, from: string, message: BusMessag
     }
     case 'stored':
       busyRooms.add(roomId);
+      if (message.change) saves.overtake(message.change.shapeId, message.change.at);
       if (inRoom.has(roomId)) afterReading(roomId, () => sendStored(roomId, message.type, message.chatId));
       return;
     case 'hello':
@@ -653,7 +691,7 @@ function connected(ws: WebSocket, login: Login, name: string) {
   }
 
   const tellAccess = (key: string, { roomId, role, canEdit }: Extract<RoomAccess, { status: 'ok' }>) =>
-    ws.send(JSON.stringify({ type: "room_access", roomId: key, id: roomId, role, canEdit }));
+    ws.send(JSON.stringify({ type: "room_access", roomId: key, id: roomId, role, canEdit, answers: true }));
 
   /** For an entry in `joined`: what the newest check said, and the entry that took its place because of it. */
   const checked = new WeakMap<Promise<Entry>, { order: number, access: Entry, next?: Promise<Entry> }>();
@@ -701,7 +739,13 @@ function connected(ws: WebSocket, login: Login, name: string) {
   });
 
   async function handleMessage(data: any) {
-    let parsedData;
+    let parsedData: any;
+    const answer = (outcome: Outcome) => {
+      if (!Number.isInteger(parsedData?.n)) return; // an older site
+      const { n } = parsedData;
+      const message: SaveAnswer = outcome === "saved" ? { type: "saved", n } : { type: "save_failed", n, again: outcome === "away" };
+      ws.send(JSON.stringify(message));
+    };
     try {
       if (typeof data !== "string") {
         parsedData = JSON.parse(data.toString());
@@ -722,16 +766,25 @@ function connected(ws: WebSocket, login: Login, name: string) {
           const reason = result.error.issues.some(i => i.message === "too_large") ? "too_large" : "invalid";
           ws.send(JSON.stringify({ type: "code_error", roomId: parsedData.roomId, reason }));
         }
-        return;
+        return answer("refused");
       }
-      nameWork(result.data.type);
-      await processMessage(result.data);
+      const event = result.data;
+      nameWork(event.type);
+      if (!getsSaved(event)) return void await processMessage(event);
+      const attempt: Attempt = { at: 0, tries: 0, shapeId: shapeIdOf(event) };
+      const outcome = await saves.save(attempt.shapeId ?? ws, { type: event.type, from: ws, size: data.length, kept: event.n !== undefined },
+        (at, tries) => processMessage(event, Object.assign(attempt, { at, tries })));
+      answer(outcome);
     } catch (e) {
+      answer("refused");
       console.error("Error processing WS message:", e);
       // The room is gone. Without this, they would go on drawing on a board that saves nothing.
       if ((e as { code?: unknown } | null)?.code === "P2003" && "roomId" in parsedData) await closeIfDeleted(String(parsedData.roomId)).catch(() => {});
     }
   }
+
+  /** One change that is being saved. Whoever was let in once is not asked again, or a change could be refused only because it took long. */
+  interface Attempt { at: number, tries: number, shapeId?: string, access?: Awaited<ReturnType<typeof accessFor>> }
 
   // Messages are handled side by side, so a change can arrive while its new shape is still being saved
   const saving = new Set<Promise<unknown>>();
@@ -740,20 +793,21 @@ function connected(ws: WebSocket, login: Login, name: string) {
     working.add(work);
   });
 
-  async function processMessage(event: ClientMessage) {
+  async function processMessage(event: ClientMessage, attempt: Attempt = { at: Date.now(), tries: 1 }): Promise<'refused' | void> {
     if (event.type === "join_room") {
       if (!joined.has(event.roomId)) joined.set(event.roomId, null);
       // Someone who only watches sends nothing else, so a failed lookup is retried here.
-      for (let attempt = 1; ; attempt++) {
+      for (let tries = 1; ; tries++) {
         try {
           await accessFor(event.roomId);
           break;
         } catch (e) {
-          if (attempt === 3) {
+          const mayComeBack = isDatabaseAway(e) && Date.now() - attempt.at < TRY_FOR_MS && ws.readyState === WebSocket.OPEN;
+          if (tries >= 3 && !mayComeBack) {
             ws.send(JSON.stringify({ type: "room_error", roomId: event.roomId }));
             throw e;
           }
-          await new Promise(resolve => setTimeout(resolve, attempt * 300));
+          await new Promise(resolve => setTimeout(resolve, pauseAfter(tries)));
         }
       }
       const latest = joined.get(event.roomId);
@@ -782,20 +836,25 @@ function connected(ws: WebSocket, login: Login, name: string) {
     if (event.type === "room_deleted") return closeIfDeleted(event.roomId);
 
     // Nothing below runs for a room this connection was not let into.
-    const access = await accessFor(event.roomId);
+    const access = attempt.access ??= await accessFor(event.roomId);
     if (!access) {
       // In quotes, so that the log leaves it out: it can be a name that somebody chose
       console.warn(`Ignored ${event.type} from ${userId}: not in room "${event.roomId}"`);
-      return;
+      return 'refused';
     }
     const { roomId } = access;
     busyRooms.add(roomId);
-    if (!access.canEdit && WORK_EVENTS.includes(event.type)) return;
-    if (access.role === "CANDIDATE" && WORK_EVENTS.includes(event.type) && Date.now() >= (workLocks.get(roomId) ?? Infinity)) return;
+    if (!access.canEdit && WORK_EVENTS.includes(event.type)) return 'refused';
+    if (access.role === "CANDIDATE" && WORK_EVENTS.includes(event.type) && attempt.at >= (workLocks.get(roomId) ?? Infinity)) return 'refused';
+    /** It may be saved already. Not asked for the others, because it takes time. */
+    const maybeSaved = attempt.tries > 1 || ('again' in event && event.again !== undefined);
 
     switch (event.type) {
       case "chat": {
-        const create = prismaClient.chat.create({ data: { roomId, message: event.message, userId, shapeId: JSON.parse(event.message).shape.id }, select: { id: true } });
+        const shapeId = attempt.shapeId!;
+        const create: Promise<{ id: number }> = maybeSaved
+          ? saveOnce(roomId, userId, shapeId, event.message, event.again !== undefined)
+          : prismaClient.chat.create({ data: { roomId, message: event.message, userId, shapeId }, select: { id: true } });
         saving.add(create);
         try {
           const { id } = await create;
@@ -832,8 +891,11 @@ function connected(ws: WebSocket, login: Login, name: string) {
       }
 
       case "group_message": {
-        const saved = await prismaClient.roomMessage.create({
-          data: { roomId, message: event.message, userId }
+        const createdAt = new Date(attempt.at);
+        const before = event.again === undefined ? createdAt : { gte: new Date(attempt.at - event.again - SAID_SLACK_MS) };
+        const known = maybeSaved && await prismaClient.roomMessage.findFirst({ where: { roomId, userId, message: event.message, createdAt: before }, select: { id: true } });
+        const saved = known || await prismaClient.roomMessage.create({
+          data: { roomId, message: event.message, userId, createdAt }
         });
         broadcast(roomId, { type: "group_message", message: event.message, userId, name, id: saved.id });
         return;

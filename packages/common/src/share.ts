@@ -36,4 +36,9 @@ export interface RoomAccessMessage {
     id: number;
     role: 'OWNER' | 'INTERVIEWER' | 'CANDIDATE' | 'GUEST' | SharedRole;
     canEdit: boolean;
+    /** The server answers every numbered change with `saved` or `save_failed`. Older servers do not. */
+    answers?: boolean;
 }
+
+/** To the browser that sent change `n`. `again`: the database is away, so it can work later. */
+export type SaveAnswer = { type: 'saved'; n: number } | { type: 'save_failed'; n: number; again: boolean };
