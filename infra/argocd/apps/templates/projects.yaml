@@ -37,6 +37,7 @@ spec:
     - { group: gateway.networking.k8s.io, kind: GatewayClass }
     - { group: karpenter.k8s.aws, kind: EC2NodeClass }
     - { group: karpenter.sh, kind: NodePool }
+    - { group: networking.k8s.io, kind: IngressClass }
     - { group: rbac.authorization.k8s.io, kind: ClusterRole }
     - { group: rbac.authorization.k8s.io, kind: ClusterRoleBinding }
     - { group: storage.k8s.io, kind: StorageClass }
