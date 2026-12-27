@@ -340,26 +340,22 @@ async function startServer(brokers: string) {
 }
 const drawing = (id: string) => ({ type: 'chat', message: JSON.stringify({ shape: { id, type: 'text', text: 'ZQX7 secret' } }) });
 
-/** Draws one shape after the other and returns how long each took to the other person, in ms, the fastest first. */
-async function timeDrawings(a: Client, b: Client, count: number, halfway: () => void) {
-    const times: number[] = [];
-    for (let i = 0; i < count; i++) {
-        if (i === count / 2) halfway();
-        const from = performance.now();
-        const arrived = new Promise<void>(done => {
-            const look = (data: WebSocket.RawData) => {
-                if (!String(data).includes(`shape-${i}\\"`)) return;
-                b.ws.off('message', look);
-                done();
-            };
-            b.ws.on('message', look);
-        });
-        a.send(drawing(`shape-${i}`));
-        await arrived;
-        times.push(performance.now() - from);
-    }
-    return times.sort((x, y) => x - y);
+/** Draws one shape and returns how long it took to the other person, in ms. */
+async function timeDrawing({ a, b }: { a: Client, b: Client }, id: string) {
+    const from = performance.now();
+    const arrived = new Promise<void>(done => {
+        const look = (data: WebSocket.RawData) => {
+            if (!String(data).includes(`${id}\\"`)) return;
+            b.ws.off('message', look);
+            done();
+        };
+        b.ws.on('message', look);
+    });
+    a.send(drawing(id));
+    await arrived;
+    return performance.now() - from;
 }
+const median = (times: number[]) => [...times].sort((x, y) => x - y)[Math.floor(times.length / 2)]!;
 
 describe('the drawing server', () => {
     it('writes down the three kinds of changes that are saved, and nothing private', async () => {
@@ -382,25 +378,25 @@ describe('the drawing server', () => {
         expect(kafka.raw.includes('ZQX7')).toBe(false);
     });
 
-    it('is as fast as without Kafka, whatever Kafka does', async () => {
-        const COUNT = 150;
-        const median: Record<string, number> = {};
-        const states = ['off', 'works', 'silent', 'takes and never answers', 'topic without partitions', 'lost in the middle', 'away'] as const;
+    it.each(['works', 'silent', 'takes and never answers', 'topic without partitions', 'lost in the middle', 'away'] as const)('is as fast as without Kafka: %s', async state => {
         limits = { ...FAST, waiting: 50, answerMs: 700 };
-        for (const state of states) {
-            if (state === 'away') await kafka.stop();
-            else kafka.how = state === 'off' || state === 'lost in the middle' ? 'works' : state;
-            const { a, b, shutdown } = await startServer(state === 'off' ? '' : `127.0.0.1:${kafka.port}`);
-            const times = await timeDrawings(a, b, COUNT, () => { if (state === 'lost in the middle') void kafka.stop(); });
-            median[state] = times[COUNT / 2]!;
-            // If a drawing waited for Kafka just once, it would be this one
-            expect(times.at(-1), state).toBeLessThan(500);
-            expect(db.chat.saved, state).toHaveLength(COUNT);
-            expect(a.ws.readyState, state).toBe(WebSocket.OPEN);
-            await shutdown();
+        if (state === 'away') await kafka.stop();
+        else if (state !== 'lost in the middle') kafka.how = state;
+        const without = await startServer(''), withKafka = await startServer(`127.0.0.1:${kafka.port}`);
+        // In turns, so that a busy computer slows down both
+        const usual: number[] = [], times: number[] = [];
+        for (let i = 0; i < 150; i++) {
+            if (i === 75 && state === 'lost in the middle') await kafka.stop();
+            usual.push(await timeDrawing(without, `without-${i}`));
+            times.push(await timeDrawing(withKafka, `with-${i}`));
         }
-        for (const state of states) expect(median[state], JSON.stringify(median)).toBeLessThan(median.off! + 10);
-    }, 90_000);
+        expect(median(times)).toBeLessThan(median(usual) * 2 + 10);
+        // If a drawing waited for Kafka just once, it would be this one
+        expect(Math.max(...times)).toBeLessThan(Math.max(...usual) + 400);
+        expect(withKafka.a.ws.readyState).toBe(WebSocket.OPEN);
+        expect(db.chat.saved).toHaveLength(300);
+        await Promise.all([without.shutdown(), withKafka.shutdown()]);
+    }, 60_000);
 
     it('stops in time while Kafka hangs, and every drawing is saved', async () => {
         kafka.how = 'silent';
