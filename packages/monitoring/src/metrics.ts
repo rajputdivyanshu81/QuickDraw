@@ -7,6 +7,8 @@ export interface Gauges {
     connections?: () => number;
     rooms?: () => number;
     redisUp: () => boolean;
+    /** Events that never got to Kafka. Only the drawing server writes any. */
+    historyLost?: () => number;
 }
 
 export interface Metrics {
@@ -28,7 +30,7 @@ export async function startMetrics(port: number, gauges: Gauges): Promise<Metric
 
     const gauge = (name: string, help: string, read: () => number) =>
         new Gauge({ name, help, registers: [registry], collect() { this.set(read()); } });
-    const { connections, rooms, redisUp } = gauges;
+    const { connections, rooms, redisUp, historyLost } = gauges;
     let messages: Counter<'type'> | undefined, messageSeconds: Histogram | undefined, requests: Histogram<'method' | 'route' | 'status'> | undefined;
     if (connections && rooms) {
         gauge('quickdraw_ws_connections', 'Open connections on this drawing server', connections);
@@ -40,6 +42,12 @@ export async function startMetrics(port: number, gauges: Gauges): Promise<Metric
     }
     // Without Redis in the settings there is nothing that could be down
     if (process.env.REDIS_URL?.trim()) gauge('quickdraw_redis_up', '1 when this server is connected to Redis', () => redisUp() ? 1 : 0);
+    if (historyLost && process.env.KAFKA_BROKERS?.trim()) {
+        new Counter({
+            name: 'quickdraw_history_lost_total', help: 'Events of the history of the boards that were thrown away, because Kafka did not take them', registers: [registry],
+            collect() { this.reset(); this.inc(historyLost()); }
+        });
+    }
 
     const server = createServer((req, res) => {
         if (req.method !== 'GET' || req.url?.split('?')[0] !== '/metrics') {

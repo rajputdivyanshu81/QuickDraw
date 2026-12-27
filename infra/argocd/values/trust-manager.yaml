@@ -1,0 +1,5 @@
+# Copies the public half of Linkerd's root certificate to where Linkerd reads it
+defaultPackage: { enabled: false } # the public certificates of the internet, which nobody here needs
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 128Mi }

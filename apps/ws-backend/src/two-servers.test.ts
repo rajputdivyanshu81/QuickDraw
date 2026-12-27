@@ -41,7 +41,7 @@ vi.mock('ioredis', async original => {
 
 const db = vi.hoisted(() => {
     const now = new Date();
-    const data = { rooms: [] as any[], chats: [] as any[], code: new Map<number, any>(), interview: null as any, deleted: new Set<string>() };
+    const data = { rooms: [] as any[], chats: [] as any[], code: new Map<number, any>(), interview: null as any, deleted: new Set<string>(), history: [] as unknown[] };
     const withMembers = (r: any, ids: string[]) => ({ ...r, interview: data.interview?.roomId === r.id ? data.interview : null, members: r.members.filter((m: any) => ids.includes(m.userId)) });
     const away = { on: false };
     const check = () => { if (away.on) throw Object.assign(new Error('away'), { code: 'P1001' }); };
@@ -68,7 +68,11 @@ const db = vi.hoisted(() => {
             findFirst: async ({ where }: any) => { check(); return data.chats.find(c => matches(c, where)) ?? null; },
             findUnique: async ({ where }: any) => data.chats.find(c => c.id === where.id) ?? null,
             update: async ({ where, data: d }: any) => Object.assign(data.chats.find(c => c.id === where.id), d),
-            deleteMany: async ({ where }: any) => { data.chats = data.chats.filter(c => !matches(c, where)); }
+            deleteMany: async ({ where }: any) => {
+                const before = data.chats.length;
+                data.chats = data.chats.filter(c => !matches(c, where));
+                return { count: before - data.chats.length };
+            }
         },
         roomMessage: { create: async () => ({ id: 1 }) },
         interview: {
@@ -95,6 +99,7 @@ const db = vi.hoisted(() => {
     return { data, client, now, away };
 });
 vi.mock('@repo/db/client', () => ({ prismaClient: db.client }));
+vi.mock('./board-history', () => ({ createBoardHistory: () => ({ add: (...event: unknown[]) => { db.data.history.push(event); }, lost: 0, stop: async () => {} }) }));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => ({ sub: t, name: t }),
     createClerkClient: () => ({ users: { getUser: async () => ({ fullName: null, username: null }) } })
@@ -236,6 +241,18 @@ describe('one room on two servers', () => {
         for (const window of [here, there]) await until(() => expect(window.last('laser_pointer')).toMatchObject({ userId: 'owner', x: 3, y: 4 }));
         expect(a.last('laser_pointer')).toBeUndefined();
     });
+});
+
+it('each change is in the history once, from the server that saved it', async () => {
+    const a = await join(0, 'owner'), b = await join(1, 'friend');
+    db.data.history = [];
+    a.send(draw('one'));
+    await until(() => expect(b.last('chat')).toBeDefined());
+    b.send({ type: 'update_shape', roomId: '1', shape: shape('one', { x: 5 }) });
+    await until(() => expect(a.last('update_shape')).toBeDefined());
+    a.send({ type: 'delete_shape', roomId: '1', shapeId: 'one' });
+    await until(() => expect(b.last('delete_shape')).toBeDefined());
+    expect(db.data.history).toEqual([[1, 'shape_added'], [1, 'shape_changed'], [1, 'shape_deleted']]);
 });
 
 it('a big picture that is erased at once does not come back', async () => {

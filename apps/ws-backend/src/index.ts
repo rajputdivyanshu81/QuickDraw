@@ -12,12 +12,16 @@ import { createClerkClient, verifyToken } from '@clerk/backend';
 import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
 import type { SaveAnswer } from '@repo/common/share';
 import { nameWork, startMonitoring, stopMonitoring, watchMessage } from '@repo/monitoring';
+import { createBoardHistory } from './board-history';
 import { createBus, type BusMessage, type Person } from './bus';
 import { CodeRooms } from './code-rooms';
 import { isDatabaseAway, pauseAfter, Saves, TRY_FOR_MS, type Outcome } from './saves';
 import type { ShapeChange } from './bus';
 
-startMonitoring({ service: 'quickdraw-ws', connections: () => wss.clients.size, rooms: () => inRoom.size, redisUp: () => bus.up });
+startMonitoring({ service: 'quickdraw-ws', connections: () => wss.clients.size, rooms: () => inRoom.size, redisUp: () => bus.up, historyLost: () => history.lost });
+
+/** When something happened on which board, for Kafka. Without KAFKA_BROKERS it does nothing. */
+const history = createBoardHistory(process.env);
 
 const port = Number(process.env.PORT) || 8080;
 // Plain HTTP is only for /health: the site and the daytime bot call it to wake the server. No database, no details.
@@ -170,6 +174,8 @@ async function allHandled() {
  * and the goodbye to Redis and the monitoring need up to 3 each.
  */
 const STOP_MS = { people: 8_000, messages: 11_000, code: 18_000 };
+/** At the same time as the goodbye to Redis, so it must not take longer than that. */
+const HISTORY_STOP_MS = 2_500;
 
 let stopping: Promise<void> | undefined;
 /** Disconnects everyone and saves what is still on its way or only in memory. */
@@ -192,7 +198,7 @@ export function shutdown(): Promise<void> {
     await waitFor(codeRooms.flush(), STOP_MS.code);
     // Otherwise the others would count our people for another minute
     for (const roomId of inRoom.keys()) bus.send(roomId, { kind: 'people', people: [] });
-    await bus.quit();
+    await Promise.all([bus.quit(), history.stop(HISTORY_STOP_MS)]);
   })();
   return stopping;
 }
@@ -861,18 +867,21 @@ function connected(ws: WebSocket, login: Login, name: string) {
         try {
           const { id } = await create;
           broadcastDrawing(roomId, "chat", id, event.message, { message: event.message });
+          history.add(roomId, 'shape_added');
         } finally {
           saving.delete(create);
         }
         return;
       }
 
-      case "delete_shape":
-        await prismaClient.chat.deleteMany({
+      case "delete_shape": {
+        const deleted = await prismaClient.chat.deleteMany({
           where: rowOf(roomId, event.shapeId)
         });
         broadcast(roomId, { type: "delete_shape", shapeId: event.shapeId });
+        if (deleted.count) history.add(roomId, 'shape_deleted');
         return;
+      }
 
       case "update_shape": {
         await Promise.allSettled(saving);
@@ -889,6 +898,7 @@ function connected(ws: WebSocket, login: Login, name: string) {
           select: { id: true }
         });
         broadcastDrawing(roomId, "update_shape", existing.id, message, { shape: event.shape });
+        history.add(roomId, 'shape_changed');
         return;
       }
 

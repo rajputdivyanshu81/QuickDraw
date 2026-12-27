@@ -15,6 +15,7 @@
   "license": "ISC",
   "dependencies": {
     "@clerk/backend": "^2.33.5",
+    "@platformatic/kafka": "2.23.0",
     "@repo/common": "workspace:*",
     "@repo/monitoring": "workspace:*",
     "@repo/typescript-config": "workspace:*",

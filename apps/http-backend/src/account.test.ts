@@ -18,6 +18,8 @@ const steps = vi.hoisted(() => ({
     forgetPerson: vi.fn(), isVideoReady: vi.fn(), getUser: vi.fn(), deleteUser: vi.fn()
 }));
 vi.mock('@repo/db/client', async (load: () => Promise<{ Prisma: object }>) => ({ prismaClient: db, Prisma: (await load()).Prisma }));
+const fromCopy = vi.hoisted(() => vi.fn());
+vi.mock('@repo/db/read-copy', () => ({ fromCopy }));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t, name: t }; },
     createClerkClient: () => ({ users: { getUser: steps.getUser, deleteUser: steps.deleteUser } })
@@ -50,6 +52,7 @@ beforeEach(() => {
     me = `me${++who}`; // limits and the memory of users are per person
     own = [{ id: 1, interview: null }, { id: 2, interview: { id: 20 } }];
     tombstone = false;
+    fromCopy.mockImplementation(async read => read(db)); // as without DATABASE_READ_URL
     vi.spyOn(console, 'error').mockImplementation(() => {});
     db.user.findUnique.mockImplementation(async () => ({ password: tombstone ? 'deleted-account' : '' }));
     db.user.upsert.mockImplementation(async () => { if (tombstone) throw Object.assign(new Error('unique'), { code: 'P2002' }); });
@@ -406,6 +409,41 @@ describe('the copy of the data', () => {
         expect(starts[0]).toBe('rooms:0');
         expect(starts[1]).toMatch(/^shapes:4:/);
         expect(starts).toContain('rooms:4');
+    });
+
+    describe('with a second database for reading', () => {
+        const shape = (roomId: number, id: string) => ({ roomId, message: JSON.stringify({ shape: { id } }) });
+        /** It has drawings and nothing else, so any other question to it fails. */
+        const copy = { $queryRaw: vi.fn(), chat: { findMany: vi.fn() } };
+        beforeEach(() => {
+            fromCopy.mockImplementation(async read => read(copy));
+            copy.$queryRaw.mockResolvedValue([{ id: 1, chars: 9 }]);
+            copy.chat.findMany.mockResolvedValue([shape(5, 'from-copy')]);
+            db.room.findMany.mockImplementation(async ({ where }: any) => (where.adminId ? [{ id: 5 }] : [{ id: 9, slug: 'x', title: 'Shared', interview: null }]));
+            db.room.findUnique.mockResolvedValue({ id: 5, slug: 'b', title: 'Mine', createdAt: new Date(), visibility: 'LINK', track: null, problemId: null, document: '', codeDocument: null, interview: null });
+        });
+
+        it('takes the drawings from there, and whose rooms they are from the main one', async () => {
+            const { body } = await call('/account/data?from=rooms:0');
+            expect(body.data.rooms[0]).toMatchObject({ name: 'Mine', shapes: [{ id: 'from-copy' }] });
+            expect([db.chat.findMany.mock.calls, db.$queryRaw.mock.calls]).toEqual([[], []]);
+            // The copy is asked if it has everything until now. So the rooms have to be known before that.
+            expect(db.room.findMany.mock.invocationCallOrder[0]).toBeLessThan(fromCopy.mock.invocationCallOrder[0]!);
+        });
+
+        it('takes the names of rooms of others from the main one, where they may have been removed', async () => {
+            copy.chat.findMany.mockResolvedValue([shape(9, 'a'), shape(10, 'b')]);
+            const { body } = await call('/account/data?from=drawings:0');
+            expect(body.data.drawingsOnOtherBoards.map((d: any) => [d.shape.id, d.roomName])).toEqual([['a', 'Shared'], ['b', undefined]]);
+        });
+
+        it('does not ask it for a board that is not theirs any more, or for an account that is deleted', async () => {
+            db.room.count.mockResolvedValue(0);
+            await call('/account/data?from=shapes:5:0');
+            tombstone = true;
+            await call('/account/data?from=rooms:0');
+            expect(fromCopy).not.toHaveBeenCalled();
+        });
     });
 
     it('gives an address for a stored picture, also from a board they cannot open any more', async () => {

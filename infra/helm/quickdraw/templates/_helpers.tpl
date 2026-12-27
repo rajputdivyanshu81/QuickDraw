@@ -32,6 +32,10 @@ OTEL_EXPORTER_OTLP_ENDPOINT: {{ . }}
 SENTRY_ENVIRONMENT: {{ $v.environment }}
 SENTRY_RELEASE: {{ $v.image.tag | quote }}
 {{- end }}
+{{- if and $v.loadTest.publicKey (has .app (list "http-backend" "ws-backend")) }}
+NODE_OPTIONS: --import=/load-test/test-key.mjs
+LOAD_TEST_PUBLIC_KEY_FILE: /load-test/public-key.json
+{{- end }}
 {{- $own := index $v.config .app }}
 {{- if eq .app "worker" }}
 {{- /* It writes the same emails as the API, so these come from there and cannot differ */}}
@@ -48,6 +52,22 @@ SENTRY_RELEASE: {{ $v.image.tag | quote }}
 {{- define "qd.revision" -}}
 quickdraw/config: {{ include "qd.settings" . | sha256sum | trunc 16 }}
 quickdraw/secrets: {{ .root.Values.secretsRevision | quote }}
+{{- if and .root.Values.loadTest.publicKey (has .app (list "http-backend" "ws-backend")) }}
+quickdraw/load-test: {{ sha256sum .root.Values.loadTest.publicKey | trunc 16 }}
+{{- end }}
+{{- if and .root.Values.linkerd.enabled (ne .app "ai-interviewer-agent") }}
+{{ include "qd.meshed" "9464" }}
+# Only the way to PgBouncer needs the proxy. Everything else has its own encryption and goes past it, so that Redis or
+# the internet do not depend on it. A new address outside is right without a change here. 20001 is in no list of ports to
+# skip: Linkerd tests itself with it before a server may start.
+config.linkerd.io/skip-outbound-ports: "1-6431,6433-20000,20002-65535"
+{{- end }}
+{{- end }}
+
+{{/* Call it with the port for Prometheus, which has no proxy and does not need one here */}}
+{{- define "qd.meshed" -}}
+linkerd.io/inject: enabled
+config.linkerd.io/skip-inbound-ports: {{ . | quote }}
 {{- end }}
 
 {{- define "qd.podSecurity" -}}
@@ -114,6 +134,19 @@ livenessProbe:
   periodSeconds: 20
   timeoutSeconds: 5
   failureThreshold: 6
+{{- end }}
+
+{{/* Only for load tests, see load-test.yaml */}}
+{{- define "qd.loadTestMount" -}}
+{{- if .Values.loadTest.publicKey }}
+- { name: load-test, mountPath: /load-test, readOnly: true }
+{{- end }}
+{{- end }}
+{{- define "qd.loadTestVolume" -}}
+{{- if .Values.loadTest.publicKey }}
+- name: load-test
+  configMap: { name: load-test }
+{{- end }}
 {{- end }}
 
 {{- define "qd.env" -}}

@@ -89,6 +89,25 @@ run "read_replicas_change_who_keeps_the_password" {
   }
 }
 
+# The chart reaches the copy like the database itself: the same doors, and an address that the output names
+run "a_read_replica_is_as_closed_as_the_database" {
+  variables {
+    database = { instance_class = "db.t4g.medium", read_replica_count = 1 }
+  }
+  assert {
+    condition = (
+      !aws_db_instance.replica[0].publicly_accessible && aws_db_instance.replica[0].storage_encrypted
+      && aws_db_instance.replica[0].vpc_security_group_ids == toset([aws_security_group.database.id])
+      && aws_db_instance.replica[0].parameter_group_name == aws_db_parameter_group.this.name
+    )
+    error_message = "The copy is open to more than the nodes, or takes connections without encryption."
+  }
+  assert {
+    condition     = output.database.replica_hosts[0] == aws_db_instance.replica[0].address
+    error_message = "Nobody finds the address for database.copyHost in infra/helm/quickdraw."
+  }
+}
+
 run "never_open_to_the_world" {
   command = plan
   variables {

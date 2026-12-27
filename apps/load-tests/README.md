@@ -71,7 +71,15 @@ k6 run --no-usage-report \
 - **The guard:** the scripts only run against your own computer, or a host that `TEST_SYSTEM` names in full. They never run against `onrender.com` and `vercel.app`, whatever the settings say. They cannot know that a name of your own leads to the live app, so look twice at what you write there.
 - **Where k6 runs:** on a machine of its own, near the servers but never on the same machines. When `k6_late_ms` fails, that machine is too small. Then use several, each with its own part: `--execution-segment 0:1/2` and `--execution-segment 1/2:1`, both with `--execution-segment-sequence 0,1/2,1`. The parts share one file of logins without using a login twice.
 - **The limits of the gateway** (`rateLimits` in the chart) count for each address, and all these people come from one. Without higher limits in the test system, you measure the limit. For the API, `turned_away` shows it.
-- **Only a test system with an empty database of its own**, with a name that starts with `load` (`database.name` in the chart). Each run leaves its boards and people there.
+- **Cloudflare has a limit of its own**, but only for the API: 300 requests in 10 seconds from one address (`requests_per_10_seconds` in `infra/terraform/cloudflare`). Raise it for the test, and set it back afterwards: it holds for the whole domain, so also for a live app there.
+- **Only a test system with an empty database of its own**, with a name that starts with `load` (`database.name` in the chart). Each run leaves its boards and people there. On AWS, make it before you change `database.name`, and change `secretsRevision` in the same commit, or the servers go on asking for the old one. To make it, log in to PostgreSQL as in [step 4 of the Terraform guide](../../infra/terraform/README.md#4-users-in-the-database). When the two users are there, run these lines, and then once more the four lines from `ALTER SCHEMA` on:
+
+  ```sql
+  CREATE DATABASE load_test;
+  \connect load_test
+  GRANT CREATE ON DATABASE load_test TO quickdraw_owner;
+  ```
+
 - To load both servers at once, start `drawing.js` and `api.js` at the same time with the same file of logins. It needs enough for both together.
 
 ### Test logins
@@ -84,7 +92,23 @@ The servers ask Clerk for the public key that logins are signed with, and then c
 
 A real login does not work there, and these logins work nowhere else. `test-key.mjs` ends the server when the name of its database does not start with `load`, so it cannot run beside the real data by mistake. Treat `logins.json` like a password all the same: whoever has it can use the test system.
 
-The chart in `infra/helm` has no place for this ConfigMap yet.
+In the cluster of staging, the chart in `infra/helm` does all this. Production refuses it.
+
+1. Make a database next to the usual one, as `quickdraw_admin` ([how to get in](../../infra/terraform/README.md#4-users-in-the-database)):
+   `CREATE DATABASE load_test OWNER quickdraw_owner;`, then `\c load_test`, and the three lines from there that begin with `GRANT USAGE` and `ALTER DEFAULT PRIVILEGES`.
+2. On a branch of its own ([how](../../infra/README.md#a-new-version)), in `infra/helm/quickdraw/values-staging.yaml`:
+
+   ```yaml
+   database: { name: load_test }
+   loadTest:
+     publicKey: '{"kty":"RSA", ...}'   # the whole text of public-key.json, which is no secret. logins.json is one.
+   rateLimits:                         # all these people come from one address
+     api: { requests: 1000000, unit: Minute }
+     ws: { requests: 1000000, unit: Minute }
+   ```
+
+3. Wait until the update is over. New logins need a new key, and with it the servers start again.
+4. Afterwards go back to `main`, and `DROP DATABASE load_test;`.
 
 The logins have a name in them, so the servers do not look it up. With real people each copy asks Clerk for a name once in 10 minutes for each person. That is not measured.
 

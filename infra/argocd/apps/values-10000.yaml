@@ -1,0 +1,73 @@
+# For 10,000 people online at the same time, in staging for the load tests or in production.
+#
+# NOTHING USES THIS FILE BY ITSELF, AND EVERY NUMBER IS A GUESS until the tests of apps/load-tests ran against it on AWS.
+# How each one was found: docs/decisions/049-release-and-growth.md. Redis breaks first, and this file cannot repair that.
+#
+# How to use it:
+# 1. Terraform first, in terraform.tfvars (check that the region has these machines):
+#      database = { instance_class = "db.m7g.large", max_storage_gib = 500, multi_az = true, backup_days = 14 }
+#      cache    = { node_type = "cache.m7g.xlarge", multi_az = true }
+# 2. Ask AWS for 80 processors: Service Quotas > EC2 > Running On-Demand Standard instances. A new account has far fewer.
+# 3. In infra/argocd/bootstrap/root-<environment>.yaml add values-10000.yaml at the end of `valueFiles`, and apply it like the first time.
+parts:
+  quickdraw:
+    values:
+      # For staging, which is on Spot otherwise. A machine that AWS takes away would spoil a test.
+      placement: { capacityType: on-demand, zoneSpread: DoNotSchedule }
+      httpBackend:
+        minReplicas: 6
+        maxReplicas: 20
+      wsBackend:
+        # Everybody comes within a minute when a lesson or a contest starts, and the autoscaler adds two servers in a
+        # minute. So most of them wait for it: 10,000 / 18 are 560 people on each.
+        minReplicas: 18
+        # 10,000 / targetConnections, and two more
+        maxReplicas: 27
+        resources:
+          # Each server hears nearly every message of the others. With 250m Karpenter would put too many on one machine.
+          requests: { cpu: 750m, memory: 512Mi }
+        canary:
+          # An update takes about 40 minutes, and with one server at a time more than 80
+          maxSurge: 3
+          minReadySeconds: 120
+          steps:
+            - setWeight: 10
+            - pause: { duration: 10m }
+            - setWeight: 50
+            - pause: { duration: 10m }
+      pgbouncer:
+        # (3 + 1) x (20 + 5) are 100 connections to PostgreSQL. From the servers come up to 560 during an update.
+        replicas: 3
+        poolSize: 20
+        reservePoolSize: 5
+
+  gateway:
+    values:
+      envoy:
+        capacityType: on-demand
+        zoneSpread: DoNotSchedule
+        # About 300,000 small messages a second go out through these, each one encrypted
+        minReplicas: 4
+        maxReplicas: 10
+        resources:
+          requests: { cpu: "1", memory: 512Mi }
+          limits: { memory: 2Gi }
+        drainTimeout: 300s
+
+  karpenter-nodes:
+    values:
+      pools:
+        on-demand:
+          capacityType: on-demand
+          taint: false
+          categories: [c, m, r] # not t: those are only fast for a while
+          maxCpuPerNode: 8
+          # The servers ask for about 35 processors with 10,000 people, and for 50 when an update comes on top
+          limits: { cpu: "64", memory: 256Gi }
+          consolidationPolicy: WhenEmpty
+          consolidateAfter: 10m
+
+  monitoring-config:
+    values:
+      limits:
+        wsMaxServers: 27

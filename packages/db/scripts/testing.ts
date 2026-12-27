@@ -28,19 +28,22 @@ export async function emptyDatabase(name: Name) {
     });
 }
 
-function psql(name: Name, ...args: string[]) {
-    const { conninfo, env } = forTools(addressOf(name));
+function psql(address: Address, ...args: string[]) {
+    const { conninfo, env } = forTools(address);
     const result = spawnSync(join(TOOLS, 'psql'), ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', conninfo, ...args], { encoding: 'utf8', env });
     if (result.status !== 0) throw new Error(result.stderr || String(result.error));
 }
 
-/** All migrations, without the Prisma command: that one reads .env files, and they can point at the live database. */
+/** Without the Prisma command: that one reads .env files, and they can point at the live database. */
+export function runMigrations(address: Address) {
+    const folder = join(SCRIPTS, '../prisma/migrations');
+    const names = readdirSync(folder, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort();
+    psql(address, ...names.flatMap(name => ['-f', join(folder, name, 'migration.sql')]));
+}
+
 export async function migratedDatabase(name: Name) {
     await emptyDatabase(name);
-    const folder = join(SCRIPTS, '../prisma/migrations');
-    for (const entry of readdirSync(folder, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort()) {
-        psql(name, '-f', join(folder, entry, 'migration.sql'));
-    }
+    runMigrations(addressOf(name));
 }
 
 /** Starts a script as a person does, and types these lines. */

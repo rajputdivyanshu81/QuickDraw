@@ -1,0 +1,77 @@
+# Puts the images of the servers into ECR at AWS, with the commit as their tag (docs/decisions/049-release-and-growth.md).
+# Until the variable AWS_REGION of the repository is set, it only builds and checks them. The secret AWS_ACCOUNT_ID has to be
+# there as well: the repository is public, and everybody can read the log.
+#
+# NEVER ADD pull_request HERE. Everybody can open one, and its code would run next to the right to push.
+name: Publish images
+
+on:
+  push:
+    branches: ["main"]
+  # By hand it takes all images, also those that did not change. From another branch than main it pushes nothing.
+  workflow_dispatch:
+    inputs:
+      fresh:
+        description: Build everything again, for the newest fixes of Linux. The tag gets a number at its end.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    name: Images
+    uses: ./.github/workflows/images.yml
+    with:
+      keep: ${{ github.ref == 'refs/heads/main' && vars.AWS_REGION != '' }}
+      fresh: ${{ inputs.fresh || false }}
+
+  push:
+    name: Push
+    needs: images
+    # Also when one of the images failed. The script knows which ones may go without the others.
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && vars.AWS_REGION != ''
+      && needs.images.outputs.apps != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # the login at AWS. No other job has it, because the others run code of many strangers (npm).
+    env:
+      # A tag is never overwritten, so the same commit needs another one when it is built again
+      TAG: ${{ github.sha }}${{ inputs.fresh && format('-{0}', github.run_number) || '' }}
+    steps:
+      # GitHub hides a secret in the log, but not a variable
+      - name: Is the number of the AWS account there, and hidden?
+        env:
+          ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: |
+          if [ -z "$ACCOUNT" ]; then echo "::error::AWS_ACCOUNT_ID is missing. It has to be a secret of the repository, not a variable."; exit 1; fi
+          echo "::add-mask::$ACCOUNT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+
+      # Terraform makes this role, and it trusts only main of this repository (infra/terraform/bootstrap/github.tf)
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/quickdraw-github-image-push
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Push
+        env:
+          REGISTRY: ${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${{ vars.AWS_REGION }}.amazonaws.com
+        run: |
+          mkdir -p "$RUNNER_TEMP/images" # not there when all of them failed
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
+          bash .github/scripts/push-images.sh "$REGISTRY" "$TAG" "$RUNNER_TEMP/images"

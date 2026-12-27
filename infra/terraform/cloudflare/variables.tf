@@ -21,8 +21,10 @@ variable "environments" {
     # Deletes the pictures too on destroy
     disposable = optional(bool, false)
 
-    api_hostname     = optional(string)
-    ws_hostname      = optional(string)
+    api_hostname = optional(string)
+    ws_hostname  = optional(string)
+    # Not used yet: our gateway has no way to them. They would also need a team name under Zero Trust, and a token that
+    # may edit Access: Apps and Policies.
     grafana_hostname = optional(string)
     argocd_hostname  = optional(string)
     # The address that AWS gave the load balancer. Leave it out while there is none.
@@ -48,7 +50,7 @@ variable "turnstile_domains" {
 }
 
 variable "admin_emails" {
-  description = "Who may open Grafana and Argo CD."
+  description = "Who may open Grafana and Argo CD, once these have an address."
   type        = list(string)
 
   validation {

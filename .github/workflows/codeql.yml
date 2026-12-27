@@ -18,6 +18,8 @@ on:
     branches: [ "main" ]
   schedule:
     - cron: '28 10 * * 0'
+  # By hand too: GitHub pauses the schedule when nothing happens here for 60 days
+  workflow_dispatch:
 
 jobs:
   analyze:

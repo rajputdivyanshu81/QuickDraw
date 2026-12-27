@@ -57,5 +57,9 @@ envoy:
   # closed, and the browser connects again.
   drainTimeout: 300s
 
+# A proxy beside each Envoy, for the way to our servers. From `linkerd` in infra/argocd/apps
+linkerd:
+  enabled: false
+
 monitoring:
   namespace: monitoring

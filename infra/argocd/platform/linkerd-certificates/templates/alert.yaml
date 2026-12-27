@@ -1,0 +1,23 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: { name: linkerd-certificates }
+spec:
+  groups:
+    - name: linkerd
+      rules:
+        # They are renewed a month before their end. When Linkerd's own one ends, the servers cannot reach each other any more.
+        - alert: LinkerdCertificateNotRenewed
+          expr: min by (name) (certmanager_certificate_expiration_timestamp_seconds{name=~"linkerd-.+"} - time()) < 14 * 86400
+          for: 1h
+          labels: { severity: critical }
+          annotations:
+            summary: "The certificate {{ `{{ $labels.name }}` }} ends in less than two weeks and was not renewed"
+        # A server that started while Linkerd was away. Everything works, so nobody would notice.
+        - alert: QuickDrawWithoutEncryption
+          expr: |
+            kube_pod_container_info{namespace="quickdraw",container=~"http-backend|ws-backend|worker|pgbouncer"}
+            unless on (namespace, pod) kube_pod_init_container_info{container="linkerd-proxy"}
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "{{ `{{ $labels.pod }}` }} has no proxy, so what it says to others is not encrypted. Delete it, and a new one starts"

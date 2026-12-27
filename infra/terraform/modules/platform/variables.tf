@@ -195,3 +195,14 @@ variable "messaging" {
     error_message = "Set alarm_email to an email address. Otherwise emails get lost and nobody hears of it."
   }
 }
+
+# ---- Kafka ----
+
+variable "kafka" {
+  description = "Amazon MSK for the history of the boards (kafka.tf). It costs by the hour, also when nobody draws. Nothing reads it yet."
+  type = object({
+    enabled          = optional(bool, false)
+    password_version = optional(number, 1)
+  })
+  default = {}
+}

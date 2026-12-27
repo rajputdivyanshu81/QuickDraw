@@ -107,9 +107,9 @@ variable "image_repositories" {
 }
 
 variable "images_to_keep" {
-  description = "Older images are deleted, because storage costs money. Rolling back works only as far as this."
+  description = "Older images are deleted, because storage costs money. Each change of a server on main makes one. What production runs is kept in any case, but staging must not be older than this."
   type        = number
-  default     = 15
+  default     = 50
 }
 
 variable "delete_images_on_destroy" {

@@ -63,6 +63,7 @@ beforeEach(() => {
     db.room.updateMany.mockResolvedValue({ count: 1 });
     db.roomMessage.create.mockResolvedValue({ id: 9 });
     db.chat.create.mockResolvedValue({ id: 3 });
+    db.chat.deleteMany.mockResolvedValue({ count: 1 });
     db.chat.findFirst.mockResolvedValue({ id: 3 });
 });
 afterEach(async () => { clients.length = 0; open.splice(0).forEach(w => w.terminate()); await pause(); });

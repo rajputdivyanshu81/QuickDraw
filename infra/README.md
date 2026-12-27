@@ -17,7 +17,7 @@ worker -> emails and reminders. Turned off until you need it.
 
 | Folder | What is in it |
 |---|---|
-| `terraform/` | Network, Kubernetes, database, Valkey, buckets, roles, empty secrets, Cloudflare. Turned off: emails through SES, reminders, RabbitMQ, our code runner |
+| `terraform/` | Network, Kubernetes, database, Valkey, buckets, roles, empty secrets, Cloudflare. Turned off: emails through SES, reminders, RabbitMQ, Kafka, our code runner |
 | `helm/quickdraw/` | Our servers, PgBouncer, the changes to the tables, the ways in, network rules, scaling, the checks of an update |
 | `helm/gateway/` | The load balancer and Envoy, which let in only Cloudflare |
 | `argocd/bootstrap/` | The two files that you apply by hand. From then on Git decides. |
@@ -38,57 +38,74 @@ One cluster for each environment: `quickdraw-staging` and `quickdraw-production`
 
 ## The order
 
-Do it with staging first. Everything below is for staging. For production write `production` instead.
+Do it with staging first. Everything below is for staging. For production write `production` instead. The commands are for Git Bash.
+Open a new window in the main folder of the project for each step, and log in as [the Terraform guide](terraform/README.md#step-by-step) says.
 
-### 1. Terraform, users, secrets
+### 1. What you can do before the money starts
 
-Follow [terraform/README.md](terraform/README.md), steps 1 to 5. **Fill in every secret before step 4 below**, except `worker` and `monitoring`, which are
-off at first. An empty secret counts as broken, and Argo CD then stops in front of it.
+The environment costs money every hour ([how much](terraform/README.md#what-it-costs)). None of this needs it, so do it before:
+
+1. In [terraform/README.md](terraform/README.md): "Before the first time", then steps 1 and 2.
+2. **Images.** [Publish images](../.github/workflows/publish-images.yml) puts all of them into ECR after each change of a server on `main`, once GitHub knows your account
+   ([how](terraform/README.md#1-bootstrap-first-the-emails-about-money)). Its page on GitHub shows the tag: the commit that they were built from, all 40 letters and numbers.
+3. **A site for staging.** The live site belongs to the live servers. So make a second project from this repository on Vercel, with the root directory
+   `apps/excelidraw-frontend` and the settings of `.env.example` there. `NEXT_PUBLIC_HTTP_BACKEND` is `https://` and your address for the API, `NEXT_PUBLIC_WS_URL` is `wss://` and
+   the one for the drawing server. Both keys of Clerk are from the same instance as the `CLERK_SECRET_KEY` of the servers. A production instance works only on your own domain, so
+   the site needs an address there: add it at Vercel, in the project under *Domains*, and make the record that Vercel shows at Cloudflare, as *DNS only*. Put the address of the site
+   into `site_origins` of staging in `terraform/cloudflare`, and [apply `cloudflare` again](terraform/README.md#2-cloudflare-buckets-and-addresses).
+   **Never try *Delete account* on this site:** with the Clerk of the live site, that also deletes the login there.
+4. **Settings in Git**, in `helm/quickdraw/values-staging.yaml`. Then merge them into `main`: Argo CD reads from GitHub, not from your computer.
+   - `hosts`: your addresses for the API and the drawing server.
+   - `image.tag`: the commit from 2.
+   - `config`: what is not secret, such as `SITE_URL`, the address from 3. The names are explained in `apps/*/.env.example`.
+   - `network`: only if you changed the network in Terraform (`data_subnet_cidrs`).
+5. **The files for the secrets**, one for each row of the table below, in a [folder outside of the project](terraform/README.md#5-fill-in-the-secrets). Not for parts
+   that are off: `worker`, `monitoring`, and in staging `ai-interviewer-agent`. Only `REDIS_URL` has to wait for step 2.
 
 `quickdraw/staging/<name>` in Secrets Manager, each one JSON with names and values:
 
 | Name | Must be in it | Only if you use it |
 |---|---|---|
-| `http-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `STREAM_API_KEY`, `STREAM_API_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `BREVO_API_KEY`, `REMINDER_SECRET`, `SENTRY_DSN`, `CODE_RUNNER_SECRET`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET` |
-| `ws-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `SENTRY_DSN` |
-| `ai-interviewer-agent` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPGRAM_API_KEY` | |
+| `http-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `STREAM_API_KEY`, `STREAM_API_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `BREVO_API_KEY`, `REMINDER_SECRET`, `SENTRY_DSN`, `CODE_RUNNER_SECRET`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET` |
+| `ws-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `SENTRY_DSN`, `KAFKA_PASSWORD` |
+| `ai-interviewer-agent` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPGRAM_API_KEY` | |
 | `worker` | `DATABASE_USER`, `DATABASE_PASSWORD`, `CLERK_SECRET_KEY` | `BREVO_API_KEY`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET`, `SENTRY_DSN`. Terraform makes this secret only with `reminders` or `rabbitmq`, see the [worker](#emails-in-the-background) |
 | `pgbouncer` | `DATABASE_USER`, `DATABASE_PASSWORD`, `STATS_PASSWORD` (any long text) | |
 | `migrations` | `DATABASE_USER`, `DATABASE_PASSWORD` of the user that owns the tables | |
-| `gateway` | `TLS_CRT`, `TLS_KEY`, `ORIGIN_PULL_CA` | |
+| `gateway` | `TLS_CRT`, `TLS_KEY`, `ORIGIN_PULL_CA`. Do not paste them, [make the file like this](terraform/README.md#5-fill-in-the-secrets) | |
 | `monitoring` | | `ALERT_WEBHOOK_URL`, see [Alerts](#look-at-it) |
 
 - `http-backend`, `ws-backend`, `worker` and `pgbouncer` need **the same** database user and password. The password must have no `"` in it.
 - `DATABASE_URL` is not a secret here. The charts put it together from the user, the password and the address.
 - **Write everything in Git as if everybody could read it.** The repository was public before and may be again. Settings that are not secret but that you do not want to show (`LIVEKIT_URL`, `EMAIL_FROM`, `R2_ENDPOINT`, everything with
   the number of your AWS account in it) can go into the secret as well, under the same name. If a name is in both places, the secret wins.
+- **The voice interviewer** (`ai-interviewer-agent`) needs all four. Without `LIVEKIT_URL` it stops at once, and then `quickdraw` never gets healthy. No key of Deepgram? Set
+  `aiInterviewerAgent.enabled: false` in the values, and leave its secret empty. In staging it is off already: with the LiveKit project of the live site, it would take interviews from
+  there. So leave the names with `LIVEKIT_` out of `http-backend` too, or use another LiveKit project for staging.
 
-### 2. Settings in Git
+### 2. The environment, its users and secrets
 
-In `helm/quickdraw/values-staging.yaml`:
-
-- `hosts`: your addresses for the API and the drawing server.
-- `image.tag`: the commit that the images were built from. They must be in ECR as `quickdraw/http-backend`, `quickdraw/ws-backend`,
-  `quickdraw/ai-interviewer-agent` and `quickdraw/migrate`, and with the worker also `quickdraw/worker`. **No workflow puts them there yet.** Until then, build and push them by hand, for `linux/amd64`.
-- `config`: what is not secret. The names are explained in `apps/*/.env.example`.
-- `network`: only if you changed the network in Terraform (`data_subnet_cidrs`).
-
-Then commit and merge it into `main`. Argo CD reads from GitHub, not from your computer.
+**From here on it costs money, until you [delete it](terraform/README.md#delete-staging).** Follow [terraform/README.md](terraform/README.md), steps 3 to 5. **Fill in every secret
+before step 4 below**, except those of parts that are off: `worker`, `monitoring`, and in staging `ai-interviewer-agent`. An empty secret counts as broken, and Argo CD then stops in
+front of it.
 
 ### 3. Argo CD, once by hand
 
-Look twice where you are: `kubectl config current-context` must name the right cluster.
+The first line chooses the cluster: its answer must have `cluster/quickdraw-staging` in it. The others run only if that worked. *You should see* `STATUS: deployed` after some
+minutes, and then two lines with `created` or `configured`.
 
 ```bash
-helm install argo-cd argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.12 \
-  --namespace argocd --create-namespace --values infra/argocd/values/argo-cd.yaml --wait
+aws eks update-kubeconfig --region ap-south-1 --name quickdraw-staging &&
+helm upgrade --install argo-cd argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.12 \
+  --namespace argocd --create-namespace --values infra/argocd/values/argo-cd.yaml --wait &&
 kubectl apply -f infra/argocd/bootstrap/project.yaml
 ```
 
 The version is the one in `argocd/apps/values.yaml`. From now on Argo CD updates itself.
 
 **Is the repository private?** Then Argo CD needs a key that can only read it. On GitHub, under Settings > Developer settings, make a
-fine-grained token for only this repository with only "Contents: read". Copy it, and paste it when the first line waits for it:
+fine-grained token for only this repository with only "Contents: read". Copy it. Run the first line alone, paste the token (you see nothing) and
+press Enter:
 
 ```bash
 read -rs token
@@ -107,6 +124,7 @@ Two values come from AWS, and they stay out of Git: the number of your account a
 ```bash
 account=$(aws sts get-caller-identity --query Account --output text)
 database=$(aws rds describe-db-instances --region ap-south-1 --db-instance-identifier quickdraw-staging --query 'DBInstances[0].Endpoint.Address' --output text)
+aws eks update-kubeconfig --region ap-south-1 --name quickdraw-staging &&
 sed "s/ACCOUNT_ID/$account/; s/DATABASE_HOST/$database/" infra/argocd/bootstrap/root-staging.yaml | kubectl apply -f -
 kubectl get applications -n argocd --watch
 ```
@@ -115,7 +133,19 @@ All other names (roles, buckets, images) follow from the account number. The loa
 has to be changed when staging was deleted and built again.
 
 Expect about half an hour (nobody has measured it yet). It goes in the order of the `wave` numbers in `argocd/apps/values.yaml`. A wave starts when the one before is healthy.
-If one hangs, `kubectl describe application <name> -n argocd` says why. An empty secret and an image that is missing are the usual reasons.
+*You should see* `Synced` and `Healthy` at all of them in the end.
+
+If one hangs, `kubectl describe application <name> -n argocd` says why. An empty secret and an image that is missing are the usual reasons. Repair it (a merge counts too), and it goes on
+by itself at one of the next tries. **But after an hour or more, up to three when an image is missing, Argo CD gives up**, and does not try the same commit again. Then start
+the part that hangs and `root` by hand, with *Sync* on [its page](#look-at-it) or like this:
+
+```bash
+kubectl annotate externalsecret --all -A force-sync="$(date +%s)" --overwrite     # reads all secrets again
+for app in gateway root; do                                                       # your part in place of gateway
+  kubectl patch application $app -n argocd --type merge -p \
+    '{"operation":{"retry":{"limit":10},"sync":{"syncOptions":["ServerSideApply=true","RespectIgnoreDifferences=true","PruneLast=true"]}}}'
+done
+```
 
 **To start without our servers** (the database has to stay empty for [moving the data](../docs/runbooks/move-servers.md)): before you apply the file, add a third line under
 `parameters`. When the data is there, apply it again without the line.
@@ -126,18 +156,23 @@ If one hangs, `kubectl describe application <name> -n argocd` says why. An empty
 
 ### 5. The addresses
 
-`kubectl get gateway -A` shows the address of the load balancer. Put it into `load_balancer_hostname` in `terraform/cloudflare` and apply there.
+`kubectl get gateway -A` shows the address of the load balancer. Put it into `load_balancer_hostname` of staging in `terraform/cloudflare` and
+[apply `cloudflare` again](terraform/README.md#2-cloudflare-buckets-and-addresses).
+**Only for staging:** for production it stays empty, and you change the two addresses by hand on [the day of the move](../docs/runbooks/move-servers.md).
+
+*You should see* `{"status":"ok"}` at `https://<your address for the API>/health` after some minutes. Then open the site from step 1 in two browsers, and draw on the same board.
 
 A request that does not come through Cloudflare gets no answer: the firewall of the load balancer knows only Cloudflare, and Envoy asks for the certificate
 that you gave to Cloudflare for origin pulls. So before `origin_pulls = true` in `terraform/cloudflare` nothing works, and that is right.
 
 ## A new version
 
-1. Images are built from a commit on `main` and pushed to ECR.
+1. GitHub builds the images from a commit on `main`, starts and scans them, and pushes them to ECR (`Publish images` under Actions). A commit that changes no server gets none.
 2. A pull request changes `image.tag` in `helm/quickdraw/values-staging.yaml`, later in `values-production.yaml`.
-3. Argo CD first changes the tables. If that fails, it stops, and the old version goes on.
+3. Argo CD first changes the tables. If that fails, it stops, and the old version goes on ([what to do](#when-the-tables-could-not-be-changed)).
 4. **The API** gives 5%, 25% and 50% of the requests to the new version, for five minutes each. **The drawing server** changes one server after another.
-5. If too many requests fail or are slow, everything goes back by itself. You see it in the alert `QuickDrawUpdateStopped`.
+5. If too many requests fail or are slow, the API or the drawing server goes back by itself, each one alone. The voice interviewer, the worker, PgBouncer and the tables do not.
+   You see it in the alert `QuickDrawUpdateStopped`. Then revert the pull request, so that all have one version again.
 
 Rules that the charts cannot check:
 
@@ -150,6 +185,30 @@ After you changed a secret in AWS, also change `secretsRevision` in the values. 
 
 To try a branch in staging, change `targetRevision` in the root file **and** add the parameter `revision` with the same name:
 the first is for the list, the second for our charts.
+
+### When the tables could not be changed
+
+Prisma remembers a change that failed, and refuses all later ones. So no new version can come, and reverting the pull request does not help. Why it failed is in Grafana, under
+Explore > Loki: `{k8s_container_name="migrations"}`. With `lock timeout` it waited more than 5 seconds for a table that others used, and nothing of it was kept. For
+any other reason, repair the change itself first.
+
+Open the door to the database ([part 2, step 2](../docs/runbooks/move-servers.md#part-2-practise-half-a-day-about-2-usd)). Then in a second window, with Git Bash:
+
+```bash
+cd packages/db
+export DATABASE_URL=$(kubectl get secret migrations -n quickdraw -o jsonpath='{.data.DATABASE_URL}' | base64 -d | sed 's#?.*##; s#@[^/]*/#@127.0.0.1:15432/#')
+pnpm exec prisma migrate status
+```
+
+**It must say `at "127.0.0.1:15432"`. If not, stop:** it is another database. Below that is the name of the change that failed. Forget the failure, with this name and
+**in the same window**: only there is the address set, and a new one would take the live database from your `.env`:
+
+```bash
+pnpm exec prisma migrate resolve --rolled-back 20260101000000_the_name
+```
+
+*You should see* "marked as rolled back". Close both windows, because the second one knows the password, and run `kubectl delete pod db-door -n default`. Then start `quickdraw` again when
+few people are there, as at the end of [step 4](#4-start-everything).
 
 ## Emails in the background
 
@@ -174,14 +233,14 @@ The rights at AWS come from Terraform, by the names of the service accounts `htt
 
 ## Look at it
 
-Nothing of this is open to the internet. Your computer gets a door through Kubernetes:
+Nothing of this is open to the internet. Your computer gets a door through Kubernetes, for as long as the window stays open:
 
 ```bash
+kubectl get secret grafana-admin -n monitoring -o jsonpath='{.data.password}' | base64 -d; echo
 kubectl port-forward -n monitoring svc/kube-prometheus-stack-grafana 3300:80     # http://localhost:3300, dashboard "QuickDraw"
-kubectl get secret grafana-admin -n monitoring -o jsonpath='{.data.password}' | base64 -d
 
+kubectl get secret argocd-initial-admin-secret -n argocd -o jsonpath='{.data.password}' | base64 -d; echo
 kubectl port-forward -n argocd svc/argo-cd-argocd-server 8443:443               # https://localhost:8443, user admin
-kubectl get secret argocd-initial-admin-secret -n argocd -o jsonpath='{.data.password}' | base64 -d
 ```
 
 **Alerts** are visible in Grafana. To get them in Slack as well, first fill in `quickdraw/staging/monitoring`, and only then set `alertMessages: true` in
@@ -238,6 +297,7 @@ numbers are first guesses.** Set them after a load test in staging.
 |---|---|
 | RabbitMQ | Not in the cluster but as Amazon MQ, in Terraform, where it is turned off. Everything for it is ready here, see [Emails in the background](#emails-in-the-background). |
 | Our own runner for Java and C++ (`apps/code-runner`) | Not in the cluster either: it runs the code of strangers, so it gets AWS Lambda for itself ([how](terraform/README.md#our-own-code-runner), [why](../docs/decisions/040-own-code-runner.md)). Here only `CODE_RUNNER_URL` in `config` and `CODE_RUNNER_SECRET` in the secret of `http-backend`. |
-| Kafka (Strimzi), Linkerd, Chaos Mesh | `argocd/apps/values.yaml`, in the waves that are written there. Only when they are needed. |
+| Kafka | Not in the cluster but as Amazon MSK, in Terraform, where it is turned off. How to turn it on: [Kafka](terraform/README.md#kafka). |
+| Linkerd, Chaos Mesh | Ready and turned off: `linkerd` and `chaosMesh` in `argocd/apps/values.yaml`. Read [ADR 049](../docs/decisions/049-release-and-growth.md) before you turn one on. |
 
 `helm/checks/quickdraw.py` fails when a new setting in an `.env.example` does not reach its server. So a new one cannot be forgotten here.

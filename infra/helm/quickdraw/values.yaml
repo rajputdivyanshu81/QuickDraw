@@ -72,6 +72,9 @@ config:
     # The same as for the API
     LOGIN_SITES: ""
     OTEL_TRACES_SAMPLER_ARG: ""
+    # A history of the boards (ADR 048): host:port, with commas between them. Its password is in the secret. Needs kafkaCidrs below
+    KAFKA_BROKERS: ""
+    KAFKA_USERNAME: ""
   ai-interviewer-agent:
     LIVEKIT_URL: ""
   # SITE_URL, EMAIL_FROM, EMAIL_PROVIDER, AWS_REGION and SES_CONFIGURATION_SET are those of the API
@@ -82,6 +85,9 @@ config:
 database:
   # The address of PostgreSQL itself, without a port. From infra/argocd/apps
   host: ""
+  # The address of a read-only copy of it, for heavy reads that decide nothing (docs/decisions/047-read-copy-and-partitions.md).
+  # Empty: everything reads from the database above
+  copyHost: ""
   port: 5432
   name: quickdraw
   schema: public
@@ -96,10 +102,18 @@ network:
   # Amazon MQ, with TLS. Empty: no way out to it
   rabbitmqCidrs: []
   rabbitmqPort: 5671
+  # Amazon MSK, with TLS and a password. Empty: no way out to it
+  kafkaCidrs: []
+  kafkaPort: 9096
 
 gateway:
   name: quickdraw
   namespace: envoy-gateway-system
+
+# A proxy beside each server that encrypts what the servers say to each other. From `linkerd` in infra/argocd/apps, which also
+# installs Linkerd itself.
+linkerd:
+  enabled: false
 
 monitoring:
   namespace: monitoring
@@ -157,6 +171,7 @@ wsBackend:
   terminationSeconds: 90
   canary:
     # One server at a time: each step moves only the people of that server.
+    maxSurge: 1
     steps:
       - setWeight: 10
       - pause: { duration: 10m }
@@ -215,6 +230,12 @@ migrations:
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 512Mi }
+
+# ---- Logins for load tests ----
+# Only in staging, with an empty database whose name starts with "load". The chart fails otherwise. See apps/load-tests/README.md.
+loadTest:
+  # The whole text of public-key.json. The API and the drawing server then take only the logins that were made with it.
+  publicKey: ""
 
 # A rough shield for each address and each copy of the gateway. The API has its own, exact limits for each
 # person. A whole office or university can share one address, so these are high.

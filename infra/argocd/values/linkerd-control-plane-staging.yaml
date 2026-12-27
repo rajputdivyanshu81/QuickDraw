@@ -1,0 +1,3 @@
+controllerReplicas: 1
+enablePodDisruptionBudget: false
+enablePodAntiAffinity: false

@@ -17,6 +17,18 @@ variable "cluster_api_allowed_cidrs" {
   type        = list(string)
 }
 
+variable "kubernetes_version" {
+  description = "One step at a time and never back, on staging first. See the rules about the price in the README."
+  type        = string
+  default     = "1.36"
+}
+
+variable "database_major_version" {
+  description = "PostgreSQL 16, 17 or 18. When you move data here: the same as the old database. Choose before the first apply, a change later needs more than this line."
+  type        = string
+  default     = "17"
+}
+
 # ---- Size ----
 # The defaults are the lean version. The one with three zones and standbys: -var-file=full.tfvars
 
@@ -39,6 +51,7 @@ variable "system_nodes" {
 }
 
 variable "database" {
+  description = "Without the version, which has a setting of its own: full.tfvars replaces all of this."
   type = object({
     instance_class     = string
     storage_gib        = optional(number, 20)
@@ -84,6 +97,15 @@ variable "messaging" {
     reminders    = optional(bool, false)
     rabbitmq     = optional(bool, false)
     alarm_email  = optional(string)
+  })
+  default = {}
+}
+
+variable "kafka" {
+  description = "A history of the boards in Amazon MSK. Off without it. Explained in modules/platform/variables.tf."
+  type = object({
+    enabled          = optional(bool, false)
+    password_version = optional(number, 1)
   })
   default = {}
 }

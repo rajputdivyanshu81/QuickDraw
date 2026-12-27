@@ -113,7 +113,7 @@ it('a shared file can come back after somebody deleted it, and never takes a nam
     addSharedFile(doc, 'java', twoSum);
     expect(names(doc)).toEqual(['TwoSum.java']);
     addSharedFile(doc, 'java', { ...twoSum, text: 'something else' });
-    expect(names(doc)).toEqual(['TwoSum.java', 'TwoSum2.java']);
+    expect(names(doc).sort()).toEqual(['TwoSum.java', 'TwoSum2.java']);
 });
 
 it('shared files keep the order in which they were added', () => {

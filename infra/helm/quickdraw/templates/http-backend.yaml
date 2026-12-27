@@ -61,9 +61,11 @@ spec:
           resources: {{- toYaml $v.resources | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
+            {{- include "qd.loadTestMount" $ | nindent 12 }}
       volumes:
         - name: tmp
           emptyDir: { sizeLimit: 256Mi }
+        {{- include "qd.loadTestVolume" $ | nindent 8 }}
 {{- /* The first is for the old version and the second for the new one. Argo Rollouts keeps them apart. */}}
 {{- range $name := list "http-backend" "http-backend-canary" }}
 ---

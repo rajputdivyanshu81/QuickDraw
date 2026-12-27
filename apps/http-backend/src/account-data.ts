@@ -1,5 +1,6 @@
 import type { AccountDataPart } from '@repo/common/account';
 import { Prisma, prismaClient } from '@repo/db/client';
+import { fromCopy, type ReadCopy } from '@repo/db/read-copy';
 import { NO_NAME } from '@repo/db/user-sync';
 import { HttpError } from './http.js';
 import { blocksOf } from './email.js';
@@ -22,8 +23,8 @@ async function shapeOf({ roomId, message }: { roomId: number; message: string })
 }
 
 /** As many shapes as fit into one part, and at least one. One shape can hold a picture, so their sizes are asked for first. */
-async function drawings(filter: Prisma.Sql, after: number) {
-    const sizes = await prismaClient.$queryRaw<{ id: number; chars: number }[]>`
+async function drawings(db: ReadCopy, filter: Prisma.Sql, after: number) {
+    const sizes = await db.$queryRaw<{ id: number; chars: number }[]>`
         SELECT c."id", length(c."message") AS "chars" FROM "Chat" c JOIN "Room" r ON r."id" = c."roomId"
         WHERE ${filter} AND c."id" > ${after} ORDER BY c."id" LIMIT ${ROWS}`;
     let chars = 0;
@@ -34,18 +35,18 @@ async function drawings(filter: Prisma.Sql, after: number) {
         ids.push(size.id);
     }
     const rows = ids.length
-        ? await prismaClient.chat.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' }, select: { roomId: true, message: true } })
+        ? await db.chat.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' }, select: { roomId: true, message: true } })
         : [];
     const isAll = ids.length === sizes.length && sizes.length < ROWS;
     return { rows, chars, next: isAll ? null : ids[ids.length - 1]! };
 }
 
 /** `next`: the last shape that is in this part, when there are more. */
-async function drawingOf(roomId: number, after = 0) {
+async function drawingOf(db: ReadCopy, roomId: number, after = 0) {
     const shapes: unknown[] = [];
     let chars = 0, next: number | null = after;
     do {
-        const part = await drawings(Prisma.sql`c."roomId" = ${roomId}`, next);
+        const part = await drawings(db, Prisma.sql`c."roomId" = ${roomId}`, next);
         for (const row of part.rows) shapes.push(await shapeOf(row));
         chars += part.chars;
         next = part.next;
@@ -53,8 +54,8 @@ async function drawingOf(roomId: number, after = 0) {
     return { shapes, chars, next };
 }
 
-/** A room this person made, with everything in it that is theirs. What others wrote about a candidate is not. */
-async function ownRoom(userId: string, id: number) {
+/** A room this person made, with everything in it that is theirs. What others wrote about a candidate is not. `db` is only for the drawings. */
+async function ownRoom(db: ReadCopy, userId: string, id: number) {
     const room = await prismaClient.room.findUnique({
         where: { id },
         select: {
@@ -70,7 +71,7 @@ async function ownRoom(userId: string, id: number) {
         }
     });
     if (!room) return null; // deleted a moment ago
-    const { shapes, chars, next } = await drawingOf(id);
+    const { shapes, chars, next } = await drawingOf(db, id);
     const { interview, codeDocument } = room;
     const code = codeDocument && Buffer.from(codeDocument.state).toString('base64');
     return {
@@ -96,6 +97,22 @@ async function ownRoom(userId: string, id: number) {
             shapes
         }
     };
+}
+
+/** As many of these rooms as fit into one part. */
+async function ownRooms(db: ReadCopy, userId: string, ids: number[]) {
+    const rooms: unknown[] = [];
+    let chars = 0;
+    for (const id of ids) {
+        const room = await ownRoom(db, userId, id);
+        if (room) {
+            rooms.push(room.view);
+            chars += room.chars;
+            if (room.next !== null) return { data: { rooms }, next: `shapes:${id}:${room.next}` };
+        }
+        if (chars > PART_CHARS) return { data: { rooms }, next: `rooms:${id}` };
+    }
+    return { data: { rooms }, next: `rooms:${ids[ids.length - 1]!}` };
 }
 
 /** What rooms of others are called, for the rooms that this person is still in. */
@@ -174,24 +191,14 @@ async function partOf(userId: string, from?: string): Promise<Omit<AccountDataPa
     if (section === 'shapes') {
         const isOwn = await prismaClient.room.count({ where: { id: after, adminId: userId } });
         if (!isOwn) return { data: {}, next: `rooms:${after}` }; // deleted meanwhile
-        const { shapes, next } = await drawingOf(after, shape);
+        const { shapes, next } = await fromCopy(db => drawingOf(db, after, shape));
         return { data: { moreShapes: [{ room: after, shapes }] }, next: next === null ? `rooms:${after}` : `shapes:${after}:${next}` };
     }
 
     if (section === 'rooms') {
-        const rooms: unknown[] = [];
-        let chars = 0;
         const ids = await prismaClient.room.findMany({ where: { adminId: userId, id: { gt: after } }, orderBy: { id: 'asc' }, take: 20, select: { id: true } });
-        for (const { id } of ids) {
-            const room = await ownRoom(userId, id);
-            if (room) {
-                rooms.push(room.view);
-                chars += room.chars;
-                if (room.next !== null) return { data: { rooms }, next: `shapes:${id}:${room.next}` };
-            }
-            if (chars > PART_CHARS) return { data: { rooms }, next: `rooms:${id}` };
-        }
-        return { data: { rooms }, next: ids.length ? `rooms:${ids[ids.length - 1]!.id}` : 'messages:0' };
+        if (!ids.length) return { data: { rooms: [] }, next: 'messages:0' };
+        return fromCopy(db => ownRooms(db, userId, ids.map(room => room.id)));
     }
 
     const page = { orderBy: { id: 'asc' as const }, take: ROWS };
@@ -203,7 +210,7 @@ async function partOf(userId: string, from?: string): Promise<Omit<AccountDataPa
             next: rows.length === ROWS ? `messages:${rows[ROWS - 1]!.id}` : 'drawings:0'
         };
     }
-    const { rows, next } = await drawings(Prisma.sql`c."userId" = ${userId} AND r."adminId" <> ${userId}`, after);
+    const { rows, next } = await fromCopy(db => drawings(db, Prisma.sql`c."userId" = ${userId} AND r."adminId" <> ${userId}`, after));
     const nameOf = await namesFor(userId, rows.map(row => row.roomId));
     return {
         data: { drawingsOnOtherBoards: await Promise.all(rows.map(async row => ({ room: row.roomId, ...nameOf(row.roomId), shape: await shapeOf(row) }))) },

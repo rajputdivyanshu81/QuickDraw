@@ -30,7 +30,15 @@ resource "aws_ecr_lifecycle_policy" "app" {
         action       = { type = "expire" }
       },
       {
+        # An image that this rule looks at is safe from the next one, however old it is.
+        # .github/workflows/keep-released-images.yml gives the tag.
         rulePriority = 2
+        description  = "Keep what production ran lately"
+        selection    = { tagStatus = "tagged", tagPrefixList = ["production-"], countType = "imageCountMoreThan", countNumber = 20 }
+        action       = { type = "expire" }
+      },
+      {
+        rulePriority = 3
         description  = "Keep the newest images"
         selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = var.images_to_keep }
         action       = { type = "expire" }

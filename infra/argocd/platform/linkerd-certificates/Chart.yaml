@@ -1,0 +1,5 @@
+apiVersion: v2
+name: linkerd-certificates
+description: The certificates of Linkerd, made and renewed in the cluster
+type: application
+version: 0.1.0

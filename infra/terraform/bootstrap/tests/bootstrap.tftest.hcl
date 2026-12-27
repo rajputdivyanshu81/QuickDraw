@@ -86,6 +86,24 @@ run "github_logins_are_exact" {
   }
 }
 
+# A new machine could not load an image that was deleted, and nobody would see it before that day
+run "images_of_production_stay" {
+  assert {
+    condition = alltrue([for policy in aws_ecr_lifecycle_policy.app : alltrue([
+      for rule in jsondecode(policy.policy).rules : rule.rulePriority < one([
+        for other in jsondecode(policy.policy).rules : other.rulePriority if other.selection.tagStatus == "any"
+      ]) if contains(try(rule.selection.tagPrefixList, []), "production-")
+    ])])
+    error_message = "The rule for all images comes first, so it also deletes what production runs."
+  }
+  assert {
+    condition = alltrue([for policy in aws_ecr_lifecycle_policy.app : one([
+      for rule in jsondecode(policy.policy).rules : rule.selection.countNumber if contains(try(rule.selection.tagPrefixList, []), "production-")
+    ]) >= 10])
+    error_message = "Nothing keeps the last images of production."
+  }
+}
+
 run "names_agreed_with_helm" {
   assert {
     condition = toset([for r in aws_ecr_repository.app : r.name]) == toset([

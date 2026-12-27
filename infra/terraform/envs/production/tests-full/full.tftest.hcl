@@ -23,3 +23,14 @@ run "full_survives_a_zone" {
     error_message = "There is no copy in the second region."
   }
 }
+
+run "full_keeps_the_chosen_versions" {
+  variables {
+    kubernetes_version     = "1.35"
+    database_major_version = "16"
+  }
+  assert {
+    condition     = module.platform.versions == { kubernetes = "1.35", postgresql = "16" }
+    error_message = "full.tfvars puts back a version that somebody chose."
+  }
+}

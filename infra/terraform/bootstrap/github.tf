@@ -41,6 +41,7 @@ data "aws_iam_policy_document" "github_trust" {
 
 # ---- 1. May push images, and nothing else ----
 
+# .github/workflows/publish-images.yml asks for it by this name
 resource "aws_iam_role" "image_push" {
   name                 = "quickdraw-github-image-push"
   assume_role_policy   = data.aws_iam_policy_document.github_trust["push"].json

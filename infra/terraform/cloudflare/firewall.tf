@@ -56,7 +56,7 @@ resource "cloudflare_ruleset" "rate_limit" {
   }]
 }
 
-# Asks "are you a person?" without puzzles. The site shows it, and the API checks the answer with the secret.
+# Asks "are you a person?" without puzzles. Not used yet: the site would show it, and the API check the answer with the secret.
 resource "cloudflare_turnstile_widget" "site" {
   account_id = var.account_id
   name       = "quickdraw"

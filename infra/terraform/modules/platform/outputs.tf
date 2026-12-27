@@ -21,7 +21,7 @@ output "vpc_id" {
 }
 
 output "data_subnet_cidrs" {
-  description = "Where the database, the cache and RabbitMQ live: databaseCidrs, redisCidrs and rabbitmqCidrs under network in the chart."
+  description = "Where the database, the cache, RabbitMQ and Kafka live: databaseCidrs, redisCidrs, rabbitmqCidrs and kafkaCidrs under network in the chart."
   value       = module.vpc.intra_subnets_cidr_blocks
 }
 
@@ -84,6 +84,15 @@ output "app_settings" {
   }
 }
 
+output "kafka" {
+  description = "For ws-backend, once you want to use it. The password is in this secret. null: turned off."
+  value = var.kafka.enabled ? {
+    KAFKA_BROKERS  = aws_msk_cluster.this[0].bootstrap_brokers_sasl_scram
+    KAFKA_USERNAME = local.kafka_username
+    secret_name    = aws_secretsmanager_secret.kafka[0].name
+  } : null
+}
+
 output "email_dns" {
   description = "email_dns of this environment in cloudflare/terraform.tfvars. SES sends nothing before these three records are there."
   value       = { for token in flatten(aws_sesv2_email_identity.this[*].dkim_signing_attributes[*].tokens) : "${token}._domainkey.${var.messaging.ses_domain}" => "${token}.dkim.amazonses.com" }
@@ -111,6 +120,13 @@ output "safety" {
     full_buckets_deleted = alltrue([for bucket in aws_s3_bucket.observability : bucket.force_destroy])
     secret_names_kept    = max([for secret in aws_secretsmanager_secret.app : secret.recovery_window_in_days]...)
     backup_vaults        = length(aws_backup_vault.this) + length(aws_backup_vault.copy)
+  }
+}
+
+output "versions" {
+  value = {
+    kubernetes = module.eks.cluster_version
+    postgresql = aws_db_instance.this.engine_version
   }
 }
 
