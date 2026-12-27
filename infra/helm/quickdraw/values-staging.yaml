@@ -48,3 +48,10 @@ pgbouncer:
   replicas: 1
   poolSize: 10
   reservePoolSize: 2
+
+database: { name: load_test }
+loadTest:
+  publicKey: '{"kty":"RSA","n":"nFaGlZ14yiOZFnr8UBw-fZMle67ezuhFwJUqDAL-utviVyf6sOabJIYLOAomqK50Uo5do8GfEUt6cJEvGoEK81roy30TeHdxVvrxGqSqfdiJpl0cPgMcw7yrLAPE4FRKK-r2F05zA6J6O4HWMCAkV7T6PXQDLLiBCItV3G8GVh4Fg3CF37I5KCKxpP1MQGN9-spD3sGSxSg9AyCUPZnzStMw8dnG1lZ9JhO0GTUfvVWy37TVDksMlLeCXnwSm_UJub4a9FX4Zx2FsclDRThSsSv6ibISOr5tfDRwK5Im1qeTxpDY83DjMAcC3eA-_Yu_FzyODMt8wveukTfKtMvlxw","e":"AQAB","kid":"load-test-db9ac808","alg":"RS256","use":"sig"}'
+rateLimits:
+  api: { requests: 1000000, unit: Minute }
+  ws: { requests: 1000000, unit: Minute }
