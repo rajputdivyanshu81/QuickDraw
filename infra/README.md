@@ -238,6 +238,6 @@ numbers are first guesses.** Set them after a load test in staging.
 |---|---|
 | RabbitMQ | Not in the cluster but as Amazon MQ, in Terraform, where it is turned off. Everything for it is ready here, see [Emails in the background](#emails-in-the-background). |
 | Our own runner for Java and C++ (`apps/code-runner`) | Not in the cluster either: it runs the code of strangers, so it gets AWS Lambda for itself ([how](terraform/README.md#our-own-code-runner), [why](../docs/decisions/040-own-code-runner.md)). Here only `CODE_RUNNER_URL` in `config` and `CODE_RUNNER_SECRET` in the secret of `http-backend`. |
-| Kafka (Strimzi), Linkerd, Chaos Mesh | `argocd/apps/values.yaml`, in the waves that are written there. Only when they are needed. |
+| Linkerd, Chaos Mesh | Ready and turned off: `linkerd` and `chaosMesh` in `argocd/apps/values.yaml`. Read [ADR 049](../docs/decisions/049-release-and-growth.md) before you turn one on. |
 
 `helm/checks/quickdraw.py` fails when a new setting in an `.env.example` does not reach its server. So a new one cannot be forgotten here.

@@ -37,15 +37,25 @@ step "All charts, filled in like Argo CD does it"
 step "Do all fields exist, with the right types?"
 # The root file with the two values in it, put there like infra/README.md says
 sed 's/ACCOUNT_ID/000000000000/; s/DATABASE_HOST/database.example.com/' "infra/argocd/bootstrap/root-$environment.yaml" > "$out/root.yaml"
+experiments=()
+if [ "$environment" = staging ]; then experiments=(infra/chaos/*.yaml); fi
 # Without the CRDs themselves: they are made by others, and nobody publishes a schema for them
 kubeconform -strict -summary -n 16 -skip CustomResourceDefinition -kubernetes-version "$KUBERNETES_VERSION" -schema-location default \
   -schema-location "$all/schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" "$all"/*.yaml \
-  infra/argocd/bootstrap/project.yaml "$out/root.yaml"
+  infra/argocd/bootstrap/project.yaml "$out/root.yaml" ${experiments[@]+"${experiments[@]}"}
 
 step "Do the servers get what they need?"
 "$PYTHON" infra/helm/checks/quickdraw.py "$all/quickdraw.yaml"
 "$PYTHON" infra/helm/checks/quickdraw.py "$all/quickdraw-all.yaml"
 "$PYTHON" infra/helm/checks/quickdraw.py "$all/quickdraw-10000.yaml" infra/argocd/apps/values-10000.yaml
+
+step "With Linkerd: does the proxy wait for the last drawings, and does everything find its way?"
+"$PYTHON" infra/argocd/checks/mesh.py "$all"
+
+if [ "$environment" = staging ]; then
+  step "The experiments of Chaos Mesh"
+  "$PYTHON" infra/argocd/checks/chaos.py "$all"
+fi
 
 step "Is anything unsafe in our own parts?"
 mkdir "$out/own"

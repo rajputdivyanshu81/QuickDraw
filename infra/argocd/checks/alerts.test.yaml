@@ -153,6 +153,27 @@ tests:
       # More than 0 is enough to stop the update
       - { expr: 'update:ws_backend_crashes > bool 0', eval_time: 17m, exp_samples: [{ labels: '{}', value: 1 }] }
 
+  # Only with Linkerd. The root has years to go
+  - name: a certificate of Linkerd was not renewed, and one server started without a proxy
+    interval: 30s
+    input_series:
+      - { series: 'certmanager_certificate_expiration_timestamp_seconds{name="linkerd-identity-issuer"}', values: 864000x240 }
+      - { series: 'certmanager_certificate_expiration_timestamp_seconds{name="linkerd-trust-anchor"}', values: 86400000x240 }
+      - { series: 'kube_pod_container_info{namespace="quickdraw",container="ws-backend",pod="a"}', values: 1x240 }
+      - { series: 'kube_pod_init_container_info{namespace="quickdraw",container="linkerd-proxy",pod="a"}', values: 1x240 }
+      - { series: 'kube_pod_container_info{namespace="quickdraw",container="ws-backend",pod="b"}', values: 1x240 }
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: LinkerdCertificateNotRenewed
+        exp_alerts:
+          - exp_labels: { severity: critical, name: linkerd-identity-issuer }
+            exp_annotations: { summary: The certificate linkerd-identity-issuer ends in less than two weeks and was not renewed }
+      - eval_time: 90m
+        alertname: QuickDrawWithoutEncryption
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: quickdraw, container: ws-backend, pod: b }
+            exp_annotations: { summary: 'b has no proxy, so what it says to others is not encrypted. Delete it, and a new one starts' }
+
   - name: nothing is measured at all
     interval: 30s
     input_series: []
