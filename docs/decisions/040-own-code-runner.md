@@ -55,7 +55,7 @@ On your own computer, for your own code. A container shares the kernel with the 
 
 ```
 docker build -t quickdraw-code-runner apps/code-runner
-docker run --rm -p 8080:8080 -e CODE_RUNNER_SECRET=choose-one -m 2g --memory-swap 2g --pids-limit 1024 --read-only --tmpfs /tmp:size=512m \
+docker run --rm -p 8080:8080 -e CODE_RUNNER_SECRET=choose-one -m 2g --memory-swap 2g --pids-limit 1024 --read-only --tmpfs /tmp:exec,size=512m \
   --cap-drop ALL --cap-add SYS_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --cap-add CHOWN --cap-add DAC_OVERRIDE \
   --security-opt seccomp=unconfined --security-opt apparmor=unconfined quickdraw-code-runner
 ```

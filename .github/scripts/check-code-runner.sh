@@ -20,8 +20,9 @@ trap clean EXIT
 
 # The same limits and rights as in docs/decisions/040-own-code-runner.md: more than other containers get, because it
 # builds walls of its own. Not with --rm as there, or the log would be gone when it does not start.
+# exec: Docker starts nothing from a --tmpfs otherwise, and there the finished C++ program lies.
 docker run -d --pull never --name "$name" -p 8080:8080 -e CODE_RUNNER_SECRET \
-  -m 2g --memory-swap 2g --pids-limit 1024 --read-only --tmpfs /tmp:size=512m \
+  -m 2g --memory-swap 2g --pids-limit 1024 --read-only --tmpfs /tmp:exec,size=512m \
   --cap-drop ALL --cap-add SYS_ADMIN --cap-add SETUID --cap-add SETGID --cap-add SETPCAP --cap-add CHOWN --cap-add DAC_OVERRIDE \
   --security-opt seccomp=unconfined --security-opt apparmor=unconfined "$image" >/dev/null
 
