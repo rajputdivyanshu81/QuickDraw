@@ -35,8 +35,8 @@ beforeEach(async () => {
     main.chat.findMany.mockReset().mockResolvedValue('new');
     copy.$queryRaw.mockReset().mockResolvedValue([{ isThere: true }]);
     copy.chat.findMany.mockReset().mockResolvedValue('old');
-    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    ({ fromCopy } = await import('./read-copy'));
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {}).mockClear();
+    ({ fromCopy } = await import('./read-copy.js'));
 });
 
 describe('reading from the copy', () => {
@@ -76,7 +76,7 @@ describe('reading from the copy', () => {
         ];
         for (const fail of failures) {
             vi.resetModules();
-            ({ fromCopy } = await import('./read-copy'));
+            ({ fromCopy } = await import('./read-copy.js'));
             copy.$queryRaw.mockReset().mockResolvedValue([{ isThere: true }]);
             fail();
             expect(await read()).toBe('new');
@@ -109,7 +109,7 @@ describe('who may read from the copy', () => {
         expect(sources.length).toBeGreaterThan(50);
         const using = sources.filter(file => /read-copy|fromCopy|DATABASE_READ_URL/.test(readFileSync(join(repo, file), 'utf8')));
         expect(using.sort()).toEqual(['apps/http-backend/src/account-data.ts', 'packages/db/src/read-copy.ts']);
-    });
+    }, 60_000); // it reads some hundred files
 
     it('no check of access, because it does not compile', () => {
         // Never called. `pnpm check-types` fails when one of these lines has no error any more.

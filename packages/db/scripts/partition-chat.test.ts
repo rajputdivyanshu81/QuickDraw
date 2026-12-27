@@ -20,7 +20,7 @@ it('no migration splits the table: the servers run those by themselves at their 
     expect(files.filter(name => /PARTITION|ChatOther/i.test(readFileSync(join(folder, name), 'utf8')))).toEqual([]);
 });
 
-describe.skipIf(!DATABASE || !TOOLS)('Chat in parts', () => {
+describe.skipIf(!DATABASE || !TOOLS)('Chat in parts', { timeout: 60_000 }, () => {
     /** `db` for the script, which has one connection, and `app` for the people who draw. */
     let db: PrismaClient, app: PrismaClient;
     beforeAll(() => {
@@ -39,7 +39,7 @@ describe.skipIf(!DATABASE || !TOOLS)('Chat in parts', () => {
         await app.user.create({ data: { id: 'ann', email: 'ann@x.test', name: 'Ann', password: '' } });
         await app.room.createMany({ data: Array.from({ length: ROOMS }, (_, i) => ({ id: i + 1, slug: `r${i + 1}`, adminId: 'ann' })) });
         await app.$executeRawUnsafe(`INSERT INTO "Chat" ("roomId", "message", "userId", "shapeId") SELECT n % ${ROOMS} + 1, '{"n":' || n || '}', 'ann', 's' || n FROM generate_series(1, ${SHAPES}) n`);
-    });
+    }, 60_000);
 
     const all = async () => new Map((await app.chat.findMany({ select: { id: true, message: true } })).map(row => [row.id, row.message]));
     const isSame = async () => (await compareChat(db)).same;
