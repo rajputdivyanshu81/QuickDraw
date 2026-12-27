@@ -106,7 +106,8 @@ jobs:
           tags: ${{ matrix.app }}:check
           load: true
           push: false
-          # Without the extra entry about its origin. AWS wants one plain image for the code runner.
+          # Without the extra entry about its origin. AWS wants one plain image for the code runner, and ECR would count
+          # the entry as one more image.
           provenance: false
           no-cache: ${{ inputs.fresh || false }}
           cache-from: type=gha,scope=${{ matrix.app }}
@@ -123,6 +124,7 @@ jobs:
           tags: migrate:check
           load: true
           push: false
+          provenance: false
 
       - name: Start it and ask it something
         if: matrix.app != 'code-runner'

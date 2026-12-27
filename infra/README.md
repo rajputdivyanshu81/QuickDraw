@@ -134,8 +134,7 @@ that you gave to Cloudflare for origin pulls. So before `origin_pulls = true` in
 ## A new version
 
 1. GitHub builds the images from a commit on `main`, starts and scans them, and pushes them to ECR (`Publish images` under Actions). A commit that changes no server gets none.
-2. A pull request changes `image.tag` in `helm/quickdraw/values-staging.yaml`, later in `values-production.yaml`. ECR keeps the newest 50 of each, so do not
-   let production fall further behind than that.
+2. A pull request changes `image.tag` in `helm/quickdraw/values-staging.yaml`, later in `values-production.yaml`.
 3. Argo CD first changes the tables. If that fails, it stops, and the old version goes on.
 4. **The API** gives 5%, 25% and 50% of the requests to the new version, for five minutes each. **The drawing server** changes one server after another.
 5. If too many requests fail or are slow, everything goes back by itself. You see it in the alert `QuickDrawUpdateStopped`.

@@ -107,7 +107,7 @@ variable "image_repositories" {
 }
 
 variable "images_to_keep" {
-  description = "Older images are deleted, because storage costs money. Each change of a server on main makes one, so what production runs must never be older than this: a new machine could not fetch it."
+  description = "Older images are deleted, because storage costs money. Each change of a server on main makes one. What production runs is kept in any case, but staging must not be older than this."
   type        = number
   default     = 50
 }
