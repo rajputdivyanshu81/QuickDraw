@@ -15,7 +15,8 @@ const producer = new Producer({
   retries: 0,
   connectTimeout: 3_000,
   requestTimeout: 5_000,
-  ...(login && { tls: {}, sasl: { mechanism: 'SCRAM-SHA-512', ...login } })
+  tls: login ? {} : undefined,
+  sasl: login ? { mechanism: 'SCRAM-SHA-512', ...login } : undefined
 });
 
 /** The code of the first cause. Never the text, which can name machines. */
