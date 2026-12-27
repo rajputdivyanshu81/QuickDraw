@@ -62,7 +62,7 @@ const colorsAt = (page: Page, { x, y }: Place) => canvas(page).evaluate((element
 const hasGreen = async (page: Page, at: Place) =>
     (await colorsAt(page, at)).some(seen => GREEN.some(color => color.every((part, channel) => Math.abs(part - seen[channel]!) < 24)));
 
-export const expectDrawing = (page: Page, at: Place) => expect.poll(() => hasGreen(page, at), { message: `a line at ${at.x}, ${at.y}` }).toBe(true);
+export const expectDrawing = (page: Page, at: Place, options?: { timeout: number }) => expect.poll(() => hasGreen(page, at), { message: `a line at ${at.x}, ${at.y}`, ...options }).toBe(true);
 export const expectNoDrawing = (page: Page, at: Place) => expect.poll(() => hasGreen(page, at), { message: `no line at ${at.x}, ${at.y}` }).toBe(false);
 
 /** The laser fades, so this is any red, and not one color. */
@@ -76,6 +76,31 @@ export const expectLaser = (from: Page, to: Page, at: Place) => expect(async () 
     expect(await hasLaser(to, at), `the laser at ${at.x}, ${at.y}`).toBe(true);
 }).toPass({ timeout: 10_000, intervals: [100] });
 export const expectNoLaser = (page: Page, at: Place) => expect.poll(() => hasLaser(page, at), { message: `no laser at ${at.x}, ${at.y}` }).toBe(false);
+
+/** A new picture lands here. */
+export async function middleOf(page: Page): Promise<Place> {
+    const { width, height } = (await canvas(page).boundingBox())!;
+    return { x: width / 2, y: height / 2 };
+}
+
+/** A green picture. `bytes` makes the file longer: nobody reads what comes after the end of a PNG. */
+export async function greenPicture(page: Page, bytes = 0) {
+    const address = await page.evaluate(([red, green, blue]) => {
+        const picture = Object.assign(document.createElement('canvas'), { width: 200, height: 200 }), context = picture.getContext('2d')!;
+        context.fillStyle = `rgb(${red} ${green} ${blue})`;
+        context.fillRect(0, 0, 200, 200);
+        return picture.toDataURL('image/png');
+    }, GREEN[0]!);
+    const file = Buffer.from(address.split(',')[1]!, 'base64');
+    return Buffer.concat([file, Buffer.alloc(Math.max(0, bytes - file.length))]);
+}
+
+/** Adds a picture with the button above the board. */
+export async function addPicture(page: Page, buffer: Buffer) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Upload an image' }).click()]);
+    // A large one takes a while on a busy computer
+    await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer }, { timeout: 30_000 });
+}
 
 /** Opens the chat if it is not open. */
 export async function openChat(page: Page) {

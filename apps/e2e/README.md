@@ -30,7 +30,7 @@ Clerk needs secret keys, so the tests replace it. The code of the product knows 
 
 ## What is not tested
 
-Clerk itself (its forms, its real tokens), video calls, email, uploads of pictures, running code and AI. The browsers cannot reach anything outside this computer.
+Clerk itself (its forms, its real tokens), video calls, email, the store for pictures (without it they are kept inside the drawing), running code and AI. The browsers cannot reach anything outside this computer.
 
 ## Folders
 
