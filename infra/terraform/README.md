@@ -192,7 +192,8 @@ terraform apply                                  # costs some cents a month
 ```
 
 If it says `Limit exceeded on dimensional spend monitor creation`, AWS has made that monitor for you already. Find it with
-`aws ce get-anomaly-monitors --region us-east-1` and set `existing_anomaly_monitor_arn`.
+`aws ce get-anomaly-monitors --region us-east-1` and set `existing_anomaly_monitor_arn`. Is there another project in this account that GitHub logs in to?
+Then `aws iam list-open-id-connect-providers` shows `token.actions.githubusercontent.com`: set `github_login_exists = true`.
 
 Then, in the same window, move Terraform's memory into the bucket that you just made. Here `-migrate-state` is right:
 
