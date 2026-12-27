@@ -17,9 +17,13 @@ FROM ubuntu:24.04
 # GCC 13.2, which run-code.ts promises. Ubuntu has moved on to 13.3, but keeps the version of its first day.
 RUN printf 'Package: src:gcc-13\nPin: version 13.2.0-23ubuntu4\nPin-Priority: 1001\n' > /etc/apt/preferences.d/gcc \
  && apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends g++-13 bubblewrap tini \
  && rm -rf /var/lib/apt/lists/* \
  && g++-13 -dumpfullversion | grep -qx 13.2.0
+# Newer Ubuntu has a rule for the programs /usr/bin/bwrap and /usr/bin/unshare on the machine outside. It takes away the
+# right to become someone else, and reaches into containers. At another place the rule does not fit.
+RUN mkdir /usr/lib/code-runner && mv /usr/bin/bwrap /usr/lib/code-runner/ && cp /usr/bin/unshare /usr/lib/code-runner/
 # Nearly every program starts with this header, and reading it takes longer than the rest.
 # The compiler only uses the prepared one for the same options as in src/run.ts.
 RUN header="$(echo '#include <bits/stdc++.h>' | g++-13 -x c++ -M - | grep -o '/[^ ]*/bits/stdc++.h')" \

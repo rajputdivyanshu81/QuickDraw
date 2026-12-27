@@ -14,6 +14,8 @@ import { seccompFilter } from './seccomp.ts';
 /** Who the programs run as. No name belongs to it. */
 export const STRANGER = 10_001;
 const LOOK_MS = 50;
+/** Not in /usr/bin, see the Dockerfile */
+const WALLS = '/usr/lib/code-runner';
 
 export interface Step {
     command: string[];
@@ -40,8 +42,8 @@ export function commandOf({ command, folder, canWrite, limits }: Step): string[]
         // And the runner has to get its turn to stop it.
         'choom', '-n', '1000', '--', 'nice', '-n', '10',
         // A network with nobody on it. Bubblewrap would do this too, but wants more rights to add an address for itself.
-        'unshare', '--net', '--',
-        'bwrap',
+        `${WALLS}/unshare`, '--net', '--',
+        `${WALLS}/bwrap`,
         '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try',
         '--die-with-parent', '--new-session',
         '--ro-bind', '/usr', '/usr',
