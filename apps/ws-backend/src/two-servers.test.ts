@@ -43,6 +43,8 @@ const db = vi.hoisted(() => {
     const now = new Date();
     const data = { rooms: [] as any[], chats: [] as any[], code: new Map<number, any>(), interview: null as any, deleted: new Set<string>(), history: [] as unknown[] };
     const withMembers = (r: any, ids: string[]) => ({ ...r, interview: data.interview?.roomId === r.id ? data.interview : null, members: r.members.filter((m: any) => ids.includes(m.userId)) });
+    const away = { on: false };
+    const check = () => { if (away.on) throw Object.assign(new Error('away'), { code: 'P1001' }); };
     const matches = (c: any, where: any) => c.roomId === where.roomId && where.OR.some((o: any) => o.shapeId ? c.shapeId === o.shapeId : c.shapeId === null);
     const client = {
         user: {
@@ -62,8 +64,8 @@ const db = vi.hoisted(() => {
             updateMany: async () => ({ count: 1 })
         },
         chat: {
-            create: async ({ data: row }: any) => { const saved = { id: data.chats.length + 1, ...row }; data.chats.push(saved); return saved; },
-            findFirst: async ({ where }: any) => data.chats.find(c => matches(c, where)) ?? null,
+            create: async ({ data: row }: any) => { check(); const saved = { id: data.chats.length + 1, ...row }; data.chats.push(saved); return saved; },
+            findFirst: async ({ where }: any) => { check(); return data.chats.find(c => matches(c, where)) ?? null; },
             findUnique: async ({ where }: any) => data.chats.find(c => c.id === where.id) ?? null,
             update: async ({ where, data: d }: any) => Object.assign(data.chats.find(c => c.id === where.id), d),
             deleteMany: async ({ where }: any) => {
@@ -90,9 +92,11 @@ const db = vi.hoisted(() => {
                 return { count: 1 };
             }
         },
-        $queryRaw: async () => []
+        $queryRaw: async () => [],
+        $executeRaw: async () => 0,
+        $transaction: async (work: (tx: unknown) => unknown): Promise<unknown> => work(client)
     };
-    return { data, client, now };
+    return { data, client, now, away };
 });
 vi.mock('@repo/db/client', () => ({ prismaClient: db.client }));
 vi.mock('./board-history', () => ({ createBoardHistory: () => ({ add: (...event: unknown[]) => { db.data.history.push(event); }, lost: 0, stop: async () => {} }) }));
@@ -146,6 +150,7 @@ beforeEach(async () => {
     });
     db.data.code.clear();
     db.data.deleted.clear();
+    db.away.on = false;
 });
 afterEach(async () => { open.splice(0).forEach(w => w.terminate()); await pause(120); });
 afterAll(async () => { await Promise.all(servers.map(s => s.shutdown())); });
@@ -162,6 +167,23 @@ describe('one room on two servers', () => {
         await pause();
         for (const c of [a, b]) for (const type of ['chat', 'update_shape', 'delete_shape']) expect(c.got.filter(m => m.type === type)).toHaveLength(1);
         expect(db.data.chats).toEqual([]);
+    });
+
+    it('after the database was away, the newer of two changes stays, whichever server saves first', async () => {
+        const a = await join(0, 'owner'), b = await join(1, 'friend');
+        a.send(draw('s1', { x: 0 }));
+        await until(() => expect(b.last('chat')).toBeDefined());
+        db.away.on = true;
+        // Tried at 0, 0.2 and 0.6 seconds, and then not before 1.1
+        a.send({ type: 'update_shape', roomId: '1', shape: shape('s1', { x: 1 }), n: 1 });
+        await pause(750);
+        b.send({ type: 'update_shape', roomId: '1', shape: shape('s1', { x: 2 }), n: 1 });
+        await pause(50);
+        db.away.on = false; // the newer one is next
+        await until(() => { expect(a.last('saved')).toBeDefined(); expect(b.last('saved')).toBeDefined(); });
+        await pause();
+        expect(JSON.parse(db.data.chats[0].message).shape.x).toBe(2);
+        for (const c of [a, b]) expect(c.got.filter(m => m.type === 'update_shape').map(m => m.shape.x)).toEqual([2]);
     });
 
     it('a big picture does not go through Redis, and still arrives', async () => {

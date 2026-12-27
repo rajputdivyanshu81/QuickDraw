@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
 import type { RoomAccessMessage } from "@repo/common/share";
 import { WS_URL } from "@/config";
-import { RoomSocket, type RoomSocketStatus } from "@/lib/room-socket";
+import { RoomSocket, type RoomSocketStatus, type SaveTrouble } from "@/lib/room-socket";
 import { ASLEEP_AFTER_MS, wakeBackends } from "@/lib/wake-backends";
 
 /** The live connection to a room. `error` is set when the server does not let this person in. */
@@ -15,6 +15,8 @@ export function useRoomSocket(roomId: string) {
     const [error, setError] = useState<string | null>(null);
     const [socket, setSocket] = useState<RoomSocket | null>(null);
     const [status, setStatus] = useState<RoomSocketStatus>("connecting");
+    /** Whether the last changes are saved. null: they are, or will be in a moment. */
+    const [trouble, setTrouble] = useState<SaveTrouble | null>(null);
     const [token, setToken] = useState<string | null>(null);
     const [everLive, setEverLive] = useState(false);
     /** What this person may do here. The server says it on joining and again when it changes. */
@@ -35,6 +37,9 @@ export function useRoomSocket(roomId: string) {
             setStatus(room.status);
             if (room.status === "live") setEverLive(true);
         });
+        room.addEventListener("saving", () => setTrouble(room.trouble));
+        const warn = (e: BeforeUnloadEvent) => { if (room.hasUnsaved) e.preventDefault(); };
+        window.addEventListener("beforeunload", warn);
         // Without this, someone refused entry would draw on a board that never saves.
         let inside = false;
         room.addEventListener("message", (event) => {
@@ -44,6 +49,8 @@ export function useRoomSocket(roomId: string) {
                 setAccess({ id: data.id, role: data.role, canEdit: data.canEdit });
                 return;
             }
+            // The database is away, not the room. Closing it would lose what is not saved yet.
+            if (data.type === "room_error" && inside) return room.reconnect();
             if (data.type !== "room_denied" && data.type !== "room_error") return;
             room.close();
             setFinished(data.reason === "finished");
@@ -73,11 +80,12 @@ export function useRoomSocket(roomId: string) {
         });
         return () => {
             clearTimeout(slow);
+            window.removeEventListener("beforeunload", warn);
             room.close();
         };
     }, [roomId, isLoaded, isSignedIn, getToken]);
 
-    return { error, finished, socket, status, token, everLive, server, access };
+    return { error, finished, socket, status, trouble, token, everLive, server, access };
 }
 
 const SETTLE_MS = 2000;

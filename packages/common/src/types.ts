@@ -24,6 +24,12 @@ const shapeId = z.string().regex(/^[A-Za-z0-9-]{1,64}$/);
 const shape = z.object({ id: shapeId }).passthrough();
 const userKey = z.string().min(1).max(200);
 
+/**
+ * For what a browser changes. `n` numbers its changes, and the server answers each with `saved` or `save_failed`.
+ * `again`: it was sent before, this long ago (ms), and may be saved already. Older sites send neither.
+ */
+const change = { roomId: roomKey, n: z.number().int().nonnegative().optional(), again: z.number().nonnegative().optional() };
+
 function isShapeMessage(message: string) {
     try {
         return z.object({ shape }).safeParse(JSON.parse(message)).success;
@@ -82,20 +88,20 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     z.object({ type: z.literal("leave_room"), roomId: roomKey }),
     z.object({
         type: z.literal("chat"),
-        roomId: roomKey,
+        ...change,
         // A drawn shape, sent as JSON text. Anything else would be saved but could not
         // be loaded or erased.
         message: z.string().refine(isShapeMessage)
     }),
     z.object({
         type: z.literal("update_shape"),
-        roomId: roomKey,
+        ...change,
         shape
     }),
-    z.object({ type: z.literal("delete_shape"), roomId: roomKey, shapeId }),
+    z.object({ type: z.literal("delete_shape"), ...change, shapeId }),
     z.object({
         type: z.literal("group_message"),
-        roomId: roomKey,
+        ...change,
         message: z.string().min(1).max(10000)
     }),
     // Whether this browser is in the room's video call. The answer is `call_people`, so send it on opening the room too.

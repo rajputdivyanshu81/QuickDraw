@@ -84,7 +84,7 @@ export function RoomCanvas({ roomId }: { roomId: string }) {
 }
 
 function OpenRoom({ roomId, brokenLink }: { roomId: string; brokenLink: boolean }) {
-    const { error, finished, socket, status, token, everLive, server, access } = useRoomSocket(roomId);
+    const { error, finished, socket, status, trouble, token, everLive, server, access } = useRoomSocket(roomId);
     // Asked for here, so it loads while the drawing server connects
     const interviewStatus = useInterviewStatus(roomId);
     const api = useInterviewsApi();
@@ -119,7 +119,11 @@ function OpenRoom({ roomId, brokenLink }: { roomId: string; brokenLink: boolean 
                     {openBoard && <button type="button" onClick={openBoard} className="rm-btn">Open the board now</button>}
                 </Message>
             )}
-            reconnecting={status === "reconnecting" && <Notice role="alert">Connection lost. Reconnecting... Keep this tab open so your drawing is saved.</Notice>}
+            reconnecting={status === "reconnecting"
+                ? <Notice role="alert">Connection lost. Reconnecting... Keep this tab open so your drawing is saved.</Notice>
+                : trouble && <Notice role="alert">{trouble === "late"
+                    ? "Your last changes are not saved yet. Keep this tab open, we keep trying."
+                    : "Your last change could not be saved. Reload the page to see what is saved."}</Notice>}
         >
             {/* Inside the call, so that waiting for the board cannot hide the videos */}
             <Suspense fallback={<Message busy><p>Opening the room...</p></Message>}>

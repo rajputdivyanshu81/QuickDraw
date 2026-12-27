@@ -59,7 +59,21 @@ function roomAccess(req: Request, key: string) {
     return getRoomAccess(prismaClient, req.userId as string, key);
 }
 
-app.post("/room", middleware, async (req: Request, res: Response) => {
+// Far more than anyone needs, so that one login cannot keep the database busy for all others
+const boardLimiter = limitOf('boards', {
+    windowMs: 60 * 1000,
+    limit: 300,
+    keyGenerator: userIdOf,
+    message: { message: 'Too many requests. Wait a minute and try again.' }
+});
+const newRoomLimiter = limitOf('new-rooms', {
+    windowMs: 60 * 1000,
+    limit: 30,
+    keyGenerator: userIdOf,
+    message: { message: 'You have made many boards. Wait a minute and try again.' }
+});
+
+app.post("/room", middleware, newRoomLimiter, async (req: Request, res: Response) => {
     const parsedData = CreateRoomSchema.safeParse(req.body);
     if (!parsedData.success) {
         res.json({
@@ -96,7 +110,7 @@ app.post("/room", middleware, async (req: Request, res: Response) => {
     }
 })
 
-app.get("/chats/:roomId", middleware, async (req: Request, res: Response) => {
+app.get("/chats/:roomId", middleware, boardLimiter, async (req: Request, res: Response) => {
     try {
         const access = await roomAccess(req, req.params.roomId as string);
         if (access.status === "denied") {
@@ -161,7 +175,7 @@ app.get("/room/:slug", async (req: Request, res: Response) => {
     }
 })
 
-app.get("/document/:roomId", middleware, async (req: Request, res: Response) => {
+app.get("/document/:roomId", middleware, boardLimiter, async (req: Request, res: Response) => {
     try {
         const access = await roomAccess(req, req.params.roomId as string);
         if (access.status === "missing") {
@@ -196,7 +210,7 @@ app.get("/document/:roomId", middleware, async (req: Request, res: Response) => 
     }
 });
 
-app.put("/document/:roomId", middleware, async (req: Request, res: Response) => {
+app.put("/document/:roomId", middleware, boardLimiter, async (req: Request, res: Response) => {
     try {
         const { document } = req.body;
         if (typeof document !== "string") {
