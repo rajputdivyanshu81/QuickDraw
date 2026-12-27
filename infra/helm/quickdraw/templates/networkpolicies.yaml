@@ -53,6 +53,15 @@ without it Kubernetes takes these rules and does nothing.
   ports: [{ protocol: TCP, port: {{ $.Values.network.rabbitmqPort }} }]
 {{- end }}
 {{- end }}
+{{- /* Only when it is there. Without this way out the history has gaps, and drawings go on. */}}
+{{- define "qd.toKafka" -}}
+{{- with .Values.network.kafkaCidrs }}
+- to: {{- range . }}
+    - ipBlock: { cidr: {{ . }} }
+    {{- end }}
+  ports: [{ protocol: TCP, port: {{ $.Values.network.kafkaPort }} }]
+{{- end }}
+{{- end }}
 {{- /*
 The agent of EKS Pod Identity on the same machine. It gives each server only the rights of its own service account,
 other than 169.254.169.254, which gives out those of the machine.
@@ -102,6 +111,8 @@ spec:
     {{- if eq $app "http-backend" }}
     {{- include "qd.toRabbitmq" $ | nindent 4 }}
     {{- include "qd.toPodIdentity" $ | nindent 4 }}
+    {{- else }}
+    {{- include "qd.toKafka" $ | nindent 4 }}
     {{- end }}
     {{- include "qd.toTraces" $ | nindent 4 }}
     # Clerk and Sentry, and for the API also LiveKit, Stream, Brevo, R2, AWS, the AI companies and the compilers.

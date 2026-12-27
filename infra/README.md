@@ -50,7 +50,7 @@ off at first. An empty secret counts as broken, and Argo CD then stops in front 
 | Name | Must be in it | Only if you use it |
 |---|---|---|
 | `http-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `STREAM_API_KEY`, `STREAM_API_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `BREVO_API_KEY`, `REMINDER_SECRET`, `SENTRY_DSN`, `CODE_RUNNER_SECRET`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET` |
-| `ws-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `SENTRY_DSN` |
+| `ws-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `SENTRY_DSN`, `KAFKA_PASSWORD` |
 | `ai-interviewer-agent` | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPGRAM_API_KEY` | |
 | `worker` | `DATABASE_USER`, `DATABASE_PASSWORD`, `CLERK_SECRET_KEY` | `BREVO_API_KEY`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET`, `SENTRY_DSN`. Terraform makes this secret only with `reminders` or `rabbitmq`, see the [worker](#emails-in-the-background) |
 | `pgbouncer` | `DATABASE_USER`, `DATABASE_PASSWORD`, `STATS_PASSWORD` (any long text) | |

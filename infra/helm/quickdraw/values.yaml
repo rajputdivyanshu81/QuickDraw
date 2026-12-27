@@ -72,6 +72,9 @@ config:
     # The same as for the API
     LOGIN_SITES: ""
     OTEL_TRACES_SAMPLER_ARG: ""
+    # A history of the boards (ADR 048): host:port, with commas between them. Its password is in the secret. Needs kafkaCidrs below
+    KAFKA_BROKERS: ""
+    KAFKA_USERNAME: ""
   ai-interviewer-agent:
     LIVEKIT_URL: ""
   # SITE_URL, EMAIL_FROM, EMAIL_PROVIDER, AWS_REGION and SES_CONFIGURATION_SET are those of the API
@@ -96,6 +99,9 @@ network:
   # Amazon MQ, with TLS. Empty: no way out to it
   rabbitmqCidrs: []
   rabbitmqPort: 5671
+  # Amazon MSK, with TLS and a password. Empty: no way out to it
+  kafkaCidrs: []
+  kafkaPort: 9096
 
 gateway:
   name: quickdraw

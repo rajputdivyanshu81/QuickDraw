@@ -85,6 +85,8 @@ All optional. Without them, emails and reminders go through Brevo as above. The 
 | `PORT` | No | Port of the server. Without it: 8080 |
 | `LOGIN_SITES` | No | Only logins from these addresses of your site count, with commas between them. Without it, logins from every site with the same Clerk app count. |
 | `REDIS_URL` | For more than one copy | The same address as for the HTTP server |
+| `KAFKA_BROKERS` | No | Writes a history of the boards to Kafka: which room number, what kind of change, and when. `host:port`, with commas between several. The topic `quickdraw.board-events` has to exist. |
+| `KAFKA_USERNAME`, `KAFKA_PASSWORD` | No | The login for Kafka, with SCRAM-SHA-512 over TLS. Without them, the connection is not encrypted, so only use that inside your own network. |
 | `NODE_ENV` | No | `pnpm dev` sets it to `development`. Then expired logins work for 10 minutes instead of 2. Never use that value on a server. |
 
 ### Monitoring
