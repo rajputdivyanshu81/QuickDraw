@@ -20,7 +20,7 @@ const module = (file: string) => pathToFileURL(path.join(E2E, file)).href;
 /** Empty and not left out: then an .env file cannot fill them in. Nothing outside this computer is used. */
 const OUTSIDE = Object.fromEntries([
     'ANTHROPIC_API_KEY', 'BREVO_API_KEY', 'BREVO_API_URL', 'EMAIL_FROM', 'REMINDER_SECRET', 'LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET',
-    'STREAM_API_KEY', 'STREAM_API_SECRET', 'AWS_REGION', 'EMAIL_PROVIDER', 'REMINDER_QUEUE_ARN', 'REMINDER_ROLE_ARN', 'RABBITMQ_URL',
+    'STREAM_API_KEY', 'STREAM_API_SECRET', 'AWS_REGION', 'EMAIL_PROVIDER', 'REMINDER_QUEUE_ARN', 'REMINDER_ROLE_ARN', 'RABBITMQ_URL', 'KAFKA_BROKERS',
     'R2_ENDPOINT', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'SENTRY_DSN'
 ].map(name => [name, '']));
 
