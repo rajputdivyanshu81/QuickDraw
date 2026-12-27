@@ -182,7 +182,7 @@ async function look(db: PrismaClient): Promise<void> {
         FROM parts JOIN pg_class c ON c.oid = parts.relid LEFT JOIN pg_statio_all_tables s ON s.relid = c.oid WHERE c.relkind = 'r'`);
     const { rows, bytes, memory, hits } = row!;
     console.log(`\n${NEXT[await stateOf(db)]}
-    about ${rows} drawings, ${Math.ceil(Number(bytes) / MB)} MB with their indexes. A copy needs the same again on the disk, and as much for the log.
+    about ${rows} drawings, ${Math.ceil(Number(bytes) / MB)} MB with their indexes. A copy needs the same again on the disk, and for a while up to three times as much for the log.
     ${Math.round(Number(memory) / MB)} MB of memory belong to PostgreSQL itself. ${hits === null ? '' : `${hits.toFixed(1)}% of what was read from this table was in it.`}`);
 }
 
