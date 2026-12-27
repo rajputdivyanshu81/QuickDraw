@@ -167,6 +167,9 @@ for app in ('http-backend', 'ws-backend'):
         if there != has_key:
             wrong.append(f'{app} {"does not have" if has_key else "has"} {part} of the load tests')
 
+if not re.search(r'^unix_socket_dir =\s*$', named('ConfigMap', 'pgbouncer')['data']['pgbouncer.ini'], re.M):
+    wrong.append('PgBouncer wants to write a socket, which it may not, and does not start')
+
 for problem in wrong:
     print('FAILED: ' + problem)
 if wrong:
