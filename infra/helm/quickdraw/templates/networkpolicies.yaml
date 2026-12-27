@@ -22,7 +22,20 @@ without it Kubernetes takes these rules and does nothing.
         matchLabels: { kubernetes.io/metadata.name: {{ .Values.gateway.namespace }} }
       podSelector:
         matchLabels: { gateway.envoyproxy.io/owning-gateway-name: {{ .Values.gateway.name }} }
-  ports: [{ protocol: TCP, port: http }]
+  ports: [{ protocol: TCP, port: http }{{ include "qd.proxyPort" . }}]
+{{- end }}
+{{- /* A server with a proxy speaks to the proxy of the other one, and not to the port behind it */}}
+{{- define "qd.proxyPort" -}}
+{{- if .Values.linkerd.enabled }}, { protocol: TCP, port: 4143 }{{ end }}
+{{- end }}
+{{- /* The proxy asks there who the others are, what is allowed, and for its certificate */}}
+{{- define "qd.toLinkerd" -}}
+{{- if .Values.linkerd.enabled }}
+- to:
+    - namespaceSelector:
+        matchLabels: { kubernetes.io/metadata.name: linkerd }
+  ports: [{ protocol: TCP, port: 8086 }, { protocol: TCP, port: 8090 }, { protocol: TCP, port: 8080 }]
+{{- end }}
 {{- end }}
 {{- define "qd.fromPrometheus" -}}
 - from:
@@ -36,7 +49,7 @@ without it Kubernetes takes these rules and does nothing.
 - to:
     - podSelector:
         matchLabels: {{- include "qd.selector" (dict "root" . "app" "pgbouncer") | nindent 10 }}
-  ports: [{ protocol: TCP, port: postgres }]
+  ports: [{ protocol: TCP, port: postgres }{{ include "qd.proxyPort" . }}]
 {{- end }}
 {{- define "qd.toRedis" -}}
 - to: {{- range required "network.redisCidrs is missing" .Values.network.redisCidrs }}
@@ -98,6 +111,7 @@ spec:
   egress:
     {{- include "qd.dnsRule" $ | nindent 4 }}
     {{- include "qd.toPgbouncer" $ | nindent 4 }}
+    {{- include "qd.toLinkerd" $ | nindent 4 }}
     {{- include "qd.toRedis" $ | nindent 4 }}
     {{- if eq $app "http-backend" }}
     {{- include "qd.toRabbitmq" $ | nindent 4 }}
@@ -127,6 +141,7 @@ spec:
   egress:
     {{- include "qd.dnsRule" $ | nindent 4 }}
     {{- include "qd.toPgbouncer" $ | nindent 4 }}
+    {{- include "qd.toLinkerd" $ | nindent 4 }}
     {{- include "qd.toRabbitmq" $ | nindent 4 }}
     {{- include "qd.toPodIdentity" $ | nindent 4 }}
     {{- include "qd.toTraces" $ | nindent 4 }}
@@ -179,10 +194,11 @@ spec:
         - podSelector:
             matchLabels: {{- include "qd.selector" (dict "root" $ "app" "worker") | nindent 14 }}
         {{- end }}
-      ports: [{ protocol: TCP, port: postgres }]
+      ports: [{ protocol: TCP, port: postgres }{{ include "qd.proxyPort" . }}]
     {{- include "qd.fromPrometheus" $ | nindent 4 }}
   egress:
     {{- include "qd.dnsRule" $ | nindent 4 }}
+    {{- include "qd.toLinkerd" $ | nindent 4 }}
     - to: {{- range required "network.databaseCidrs is missing" .Values.network.databaseCidrs }}
         - ipBlock: { cidr: {{ . }} }
         {{- end }}

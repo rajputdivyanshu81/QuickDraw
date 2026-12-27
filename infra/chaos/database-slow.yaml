@@ -1,0 +1,20 @@
+# For two minutes each answer of PostgreSQL takes 200 ms longer.
+#
+# HAS TO STAY TRUE: everything gets slower and nothing is lost, and no server starts again.
+#
+# Linux needs the module sch_netem for this, and the machines of EKS may not have it. Then the object says so in its events
+# (kubectl describe), and nothing happens.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: { name: database-slow, namespace: quickdraw }
+spec:
+  action: delay
+  mode: all
+  selector:
+    namespaces: [quickdraw]
+    labelSelectors: { app.kubernetes.io/name: pgbouncer }
+  delay: { latency: 200ms }
+  direction: to
+  # databaseCidrs in infra/helm/quickdraw/values-staging.yaml
+  externalTargets: [10.30.144.0/24, 10.30.145.0/24]
+  duration: 2m

@@ -1,0 +1,14 @@
+# A drawing server is asked to stop, as in every update and when AWS takes a Spot machine back.
+#
+# HAS TO STAY TRUE: not one drawing is lost, and everybody is back within seconds (docs/decisions/038-several-servers.md).
+# With Linkerd this is the one to run first: it shows that the proxy waits for the last save.
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata: { name: drawing-server-stops, namespace: quickdraw }
+spec:
+  action: pod-kill
+  mode: one
+  selector:
+    namespaces: [quickdraw]
+    labelSelectors: { app.kubernetes.io/name: ws-backend }
+  gracePeriod: 90 # terminationSeconds of the chart

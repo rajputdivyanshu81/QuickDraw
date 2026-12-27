@@ -1,6 +1,13 @@
 {{- /* What Argo CD may do: only from these places, only into these namespaces, only these kinds. */}}
 {{- $repos := list .Values.repo }}
-{{- range $part := .Values.parts }}{{ if and $part.repoURL (ne (toString $part.enabled) "false") }}{{ $repos = append $repos $part.repoURL }}{{ end }}{{ end }}
+{{- $namespaces := list }}
+{{- range $part := .Values.parts }}
+{{- if include "apps.enabled" (dict "root" $ "part" $part) }}
+{{- with $part.repoURL }}{{ $repos = append $repos . }}{{ end }}
+{{- if ne $part.project "quickdraw" }}{{ $namespaces = append $namespaces $part.namespace }}{{ end }}
+{{- with $part.alsoInto }}{{ $namespaces = append $namespaces . }}{{ end }}
+{{- end }}
+{{- end }}
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -12,7 +19,7 @@ spec:
   description: The parts that every cluster needs. Can change nearly everything, so only fixed charts are allowed
   sourceRepos: {{- $repos | uniq | sortAlpha | toYaml | nindent 4 }}
   destinations:
-    {{- range list "argo-rollouts" "argocd" "envoy-gateway-system" "external-secrets" "karpenter" "keda" "kube-system" "monitoring" }}
+    {{- range $namespaces | uniq | sortAlpha }}
     - { server: https://kubernetes.default.svc, namespace: {{ . }} }
     {{- end }}
   clusterResourceWhitelist:
@@ -23,6 +30,10 @@ spec:
     - { group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration }
     - { group: apiextensions.k8s.io, kind: CustomResourceDefinition }
     - { group: apiregistration.k8s.io, kind: APIService }
+    {{- if .Values.linkerd }}
+    - { group: cert-manager.io, kind: ClusterIssuer }
+    - { group: trust.cert-manager.io, kind: Bundle }
+    {{- end }}
     - { group: gateway.networking.k8s.io, kind: GatewayClass }
     - { group: karpenter.k8s.aws, kind: EC2NodeClass }
     - { group: karpenter.sh, kind: NodePool }

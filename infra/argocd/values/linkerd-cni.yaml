@@ -1,0 +1,12 @@
+# Leads the traffic of a server through its proxy. Without this, each of our servers would need the right to change
+# its network (NET_ADMIN), and the namespace quickdraw gives that to nobody.
+priorityClassName: system-node-critical
+resources:
+  cpu: { request: 10m }
+  memory: { request: 32Mi, limit: 128Mi }
+# On a new machine a server can start before this does, and then waits forever. This one starts it again.
+repairController:
+  enabled: true
+  resources:
+    cpu: { request: 10m }
+    memory: { request: 32Mi, limit: 128Mi }

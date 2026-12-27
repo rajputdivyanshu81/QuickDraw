@@ -33,6 +33,12 @@ spec:
       annotations:
         quickdraw/config: {{ $ini | sha256sum | trunc 16 }}
         quickdraw/secrets: {{ .Values.secretsRevision | quote }}
+        {{- if .Values.linkerd.enabled }}
+        {{- include "qd.meshed" "9127" | nindent 8 }}
+        # It speaks to PostgreSQL only, and encrypts that itself. Why not 20001: see qd.revision
+        config.linkerd.io/skip-outbound-ports: "1-20000,20002-65535"
+        config.linkerd.io/opaque-ports: "6432" # not HTTP, so do not try to read it
+        {{- end }}
     spec:
       serviceAccountName: pgbouncer
       automountServiceAccountToken: false
@@ -50,11 +56,16 @@ spec:
           ports:
             - { name: postgres, containerPort: 6432 }
           # Only if it answers itself. Without PostgreSQL a restart would not help.
+          {{- $asks := "tcpSocket: { port: postgres }" }}
+          {{- if .Values.linkerd.enabled }}
+          {{- /* From outside, the proxy would say yes for it, also when it hangs */}}
+          {{- $asks = "exec: { command: [nc, -z, 127.0.0.1, \"6432\"] }" }}
+          {{- end }}
           readinessProbe:
-            tcpSocket: { port: postgres }
+            {{ $asks }}
             periodSeconds: 5
           livenessProbe:
-            tcpSocket: { port: postgres }
+            {{ $asks }}
             periodSeconds: 20
             failureThreshold: 6
           lifecycle:
@@ -94,6 +105,9 @@ metadata:
   labels: {{- include "qd.labels" $ctx | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
+    {{- if .Values.linkerd.enabled }}
+    config.linkerd.io/opaque-ports: "6432"
+    {{- end }}
 spec:
   selector: {{- include "qd.selector" $ctx | nindent 4 }}
   ports:

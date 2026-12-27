@@ -46,9 +46,8 @@ Open a new window in the main folder of the project for each step, and log in as
 The environment costs money every hour ([how much](terraform/README.md#what-it-costs)). None of this needs it, so do it before:
 
 1. In [terraform/README.md](terraform/README.md): "Before the first time", then steps 1 and 2.
-2. **Images.** They must be in ECR as `quickdraw/http-backend`, `quickdraw/ws-backend` and `quickdraw/migrate`, with the commit that they were built from as their tag. With
-   the voice interviewer also `quickdraw/ai-interviewer-agent`, and with the worker `quickdraw/worker`. **No workflow puts them there yet.** Until then, build and push them by
-   hand, for `linux/amd64`.
+2. **Images.** [Publish images](../.github/workflows/publish-images.yml) puts all of them into ECR after each change of a server on `main`, once GitHub knows your account
+   ([how](terraform/README.md#1-bootstrap-first-the-emails-about-money)). Its page on GitHub shows the tag: the commit that they were built from, all 40 letters and numbers.
 3. **A site for staging.** The live site belongs to the live servers. So make a second project from this repository on Vercel, with the root directory
    `apps/excelidraw-frontend` and the settings of `.env.example` there. `NEXT_PUBLIC_HTTP_BACKEND` is `https://` and your address for the API, `NEXT_PUBLIC_WS_URL` is `wss://` and
    the one for the drawing server. Both keys of Clerk are from the same instance as the `CLERK_SECRET_KEY` of the servers. A production instance works only on your own domain, so
@@ -168,7 +167,7 @@ that you gave to Cloudflare for origin pulls. So before `origin_pulls = true` in
 
 ## A new version
 
-1. Images are built from a commit on `main` and pushed to ECR.
+1. GitHub builds the images from a commit on `main`, starts and scans them, and pushes them to ECR (`Publish images` under Actions). A commit that changes no server gets none.
 2. A pull request changes `image.tag` in `helm/quickdraw/values-staging.yaml`, later in `values-production.yaml`.
 3. Argo CD first changes the tables. If that fails, it stops, and the old version goes on ([what to do](#when-the-tables-could-not-be-changed)).
 4. **The API** gives 5%, 25% and 50% of the requests to the new version, for five minutes each. **The drawing server** changes one server after another.
@@ -298,6 +297,6 @@ numbers are first guesses.** Set them after a load test in staging.
 |---|---|
 | RabbitMQ | Not in the cluster but as Amazon MQ, in Terraform, where it is turned off. Everything for it is ready here, see [Emails in the background](#emails-in-the-background). |
 | Our own runner for Java and C++ (`apps/code-runner`) | Not in the cluster either: it runs the code of strangers, so it gets AWS Lambda for itself ([how](terraform/README.md#our-own-code-runner), [why](../docs/decisions/040-own-code-runner.md)). Here only `CODE_RUNNER_URL` in `config` and `CODE_RUNNER_SECRET` in the secret of `http-backend`. |
-| Kafka (Strimzi), Linkerd, Chaos Mesh | `argocd/apps/values.yaml`, in the waves that are written there. Only when they are needed. |
+| Linkerd, Chaos Mesh | Ready and turned off: `linkerd` and `chaosMesh` in `argocd/apps/values.yaml`. Read [ADR 049](../docs/decisions/049-release-and-growth.md) before you turn one on. |
 
 `helm/checks/quickdraw.py` fails when a new setting in an `.env.example` does not reach its server. So a new one cannot be forgotten here.

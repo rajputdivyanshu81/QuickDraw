@@ -14,11 +14,16 @@ databaseHost: ""
 # an empty secret counts as broken, and then nothing after it is installed.
 alertMessages: false
 
+# Encryption between the servers with Linkerd. Off, because the machines of AWS can do nearly the same without it: read
+# docs/decisions/049-release-and-growth.md first. Turn it on in values-staging.yaml, and later in values-production.yaml.
+linkerd: false
+# Chaos Mesh, which breaks things on purpose (infra/chaos). Production refuses it.
+chaosMesh: false
+
 # `wave` is the order. Argo CD waits until all applications of a wave are healthy (see the health check in
-# values/argo-cd.yaml, without it nothing would wait).
+# values/argo-cd.yaml, without it nothing would wait). `onlyWith`: only when one of these is turned on above.
 #
-# Later, and not before they are needed: Linkerd (wave 3, encryption between the servers), Strimzi for Kafka (wave 4,
-# with its cluster in wave 6), Chaos Mesh (wave 7, only in staging).
+# Kafka is not here: like RabbitMQ it runs at AWS (MSK), in infra/terraform.
 parts:
   # Namespaces, the default disk, and the CRDs for monitoring, which most of the others use
   base:
@@ -78,6 +83,50 @@ parts:
     namespace: karpenter
     path: infra/argocd/platform/karpenter-nodes
 
+  # ---- Linkerd. The gateway and the servers start after it, or they would have no proxy ----
+  cert-manager:
+    onlyWith: [linkerd, chaosMesh]
+    wave: 3
+    namespace: cert-manager
+    repoURL: https://charts.jetstack.io
+    chart: cert-manager
+    version: v1.21.4
+  trust-manager:
+    onlyWith: [linkerd]
+    wave: 4
+    namespace: cert-manager
+    repoURL: https://charts.jetstack.io
+    chart: trust-manager
+    version: v0.26.0
+  linkerd-crds:
+    onlyWith: [linkerd]
+    wave: 4
+    namespace: linkerd
+    repoURL: https://helm.linkerd.io/edge
+    chart: linkerd-crds
+    version: 2026.8.4
+  linkerd-cni:
+    onlyWith: [linkerd]
+    wave: 4
+    namespace: linkerd-cni
+    repoURL: https://helm.linkerd.io/edge
+    chart: linkerd2-cni
+    version: 2026.8.4
+  # Its certificates, which renew themselves, and an alert for the day when they do not
+  linkerd-certificates:
+    onlyWith: [linkerd]
+    wave: 5
+    namespace: linkerd
+    path: infra/argocd/platform/linkerd-certificates
+  linkerd-control-plane:
+    onlyWith: [linkerd]
+    wave: 6
+    namespace: linkerd
+    repoURL: https://helm.linkerd.io/edge
+    chart: linkerd-control-plane
+    # Only versions that are marked RECOMMENDED on https://github.com/linkerd/linkerd2/releases. All three have the same.
+    version: 2026.8.4
+
   keda:
     wave: 4
     namespace: keda
@@ -128,6 +177,16 @@ parts:
     repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
     chart: opentelemetry-collector
     version: 0.185.0
+
+  # Only installs the tool. The experiments are in infra/chaos, and Argo CD never touches them.
+  chaos-mesh:
+    onlyWith: [chaosMesh]
+    wave: 7
+    namespace: chaos-mesh
+    alsoInto: quickdraw # the right to break something there, and nowhere else
+    repoURL: https://charts.chaos-mesh.org
+    chart: chaos-mesh
+    version: 2.8.10
 
   # Makes the load balancer
   gateway:

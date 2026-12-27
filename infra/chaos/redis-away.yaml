@@ -1,0 +1,18 @@
+# For a minute nobody reaches Redis.
+#
+# HAS TO STAY TRUE: people go on drawing and all of it is saved, no server starts again, and after that minute everybody in a
+# room sees the same board without doing anything (docs/decisions/038-several-servers.md).
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata: { name: redis-away, namespace: quickdraw }
+spec:
+  action: partition
+  mode: all
+  selector:
+    namespaces: [quickdraw]
+    expressionSelectors:
+      - { key: app.kubernetes.io/name, operator: In, values: [http-backend, ws-backend] }
+  direction: to
+  # Where Redis lives, redisCidrs in infra/helm/quickdraw/values-staging.yaml. These servers ask nobody else there.
+  externalTargets: [10.30.144.0/24, 10.30.145.0/24]
+  duration: 60s

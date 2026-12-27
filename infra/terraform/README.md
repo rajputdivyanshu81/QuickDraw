@@ -202,6 +202,11 @@ terraform init -migrate-state
 Check that the three budgets are there before you go on: Billing > Budgets. Only then, if your account has the Free plan, change to the paid one:
 [Upgrade plan](https://console.aws.amazon.com/billing/home?#/freetier/upgrade). From then on AWS can take money from your card.
 
+Now GitHub may put images into ECR, and needs to know where. Settings > Secrets and variables > Actions. First under *Secrets*:
+`AWS_ACCOUNT_ID` with your 12 numbers. Then under *Variables*: `AWS_REGION` with `ap-south-1`, which switches it on. No key is needed. Then Actions >
+*Publish images* > *Run workflow*, on `main`. It takes all six images and shows their tag and digests at the end. From then on each change of a server on `main` does this by itself. To stop it, delete the variable.
+Everybody can read the log of a public repository. GitHub hides secrets in it and not variables, so the number has to be a secret.
+
 ### 2. cloudflare: buckets and addresses
 
 First in the dashboard:
@@ -404,7 +409,8 @@ To turn a part off, first take its settings away from the servers. **Turning off
 Java and C++ of people go to free public services, until this is there. Read [ADR 040](../../docs/decisions/040-own-code-runner.md) first. **Nothing of it was tried on AWS.**
 
 1. In `bootstrap`, apply once more, if `quickdraw/code-runner` is not in ECR yet.
-2. Build the image and push it. AWS can only read layers with gzip, which is what Docker does by itself.
+2. The image comes from GitHub: Actions > *Publish images* > *Run workflow*, with *Build everything again* for the newest fixes. At the end it shows the digest of
+   `quickdraw/code-runner`. By hand it goes like this. AWS can only read layers with gzip, which is what Docker does by itself.
 
    ```bash
    cd "$(git rev-parse --show-toplevel)"

@@ -4,8 +4,10 @@ and fills in our values.
     render.py <environment> <new folder>
 
 Then it checks that every project allows what its applications make. Argo CD would only say so during the update.
-In the folder: one file for each application, quickdraw-all.yaml with the parts and settings that are off today, and
-schemas/ made from the CRDs of exactly these versions.
+In the folder: one file for each application, quickdraw-all.yaml with the settings that are off today, schemas/ made from
+the CRDs of exactly these versions, and each part once more that is there or looks different
+- for 10,000 people (values-10000.yaml): <part>-10000.yaml
+- with Linkerd, and in staging with Chaos Mesh: <part>-later.yaml
 """
 import copy
 import json
@@ -38,6 +40,12 @@ def helm(*args):
     return done.stdout
 
 
+def complaint(*args):
+    """What helm says when it refuses, or nothing."""
+    done = subprocess.run(['helm', *map(str, args)], capture_output=True, encoding='utf8')
+    return done.stderr if done.returncode else ''
+
+
 def documents(text):
     return [d for d in yaml.load_all(text, Loader=Loader) if d]
 
@@ -54,7 +62,7 @@ def chart_of(source):
     return folder / source['chart']
 
 
-def render(app, *more):
+def render(app, *more, run=helm):
     sources = app['spec']['sources']
     source = next(s for s in sources if 'ref' not in s)
     options = source['helm']
@@ -64,7 +72,8 @@ def render(app, *more):
     if not options.get('skipCrds'):
         args.append('--include-crds')
     # Argo CD tells the charts what the cluster knows. These are ours.
-    for api in ('monitoring.coreos.com/v1', 'monitoring.coreos.com/v1/ServiceMonitor', 'monitoring.coreos.com/v1/PodMonitor', 'policy/v1'):
+    for api in ('monitoring.coreos.com/v1', 'monitoring.coreos.com/v1/ServiceMonitor', 'monitoring.coreos.com/v1/PodMonitor', 'policy/v1',
+                *(['cert-manager.io/v1'] if 'cert-manager.io' in crds else [])):
         args += ['--api-versions', api]
     found = 0
     for name in options['valueFiles']:
@@ -78,7 +87,7 @@ def render(app, *more):
         path = out / f'{options["releaseName"]}.values'
         path.write_text(yaml.safe_dump(options['valuesObject']), encoding='utf8')
         args += ['--values', path]
-    return helm(*args, *more)
+    return run(*args, *more)
 
 
 def allowed(rules, item):
@@ -144,42 +153,81 @@ for name in root['source']['helm']['valueFiles']:
     args += ['--values', repo / root['source']['path'] / name]
 for p in root['source']['helm']['parameters']:
     args += ['--set-string', f'{p["name"]}={mine[p["value"]]}']
-own = documents(helm('template', 'root', repo / root['source']['path'], '--namespace', root['destination']['namespace'], *args))
-(out / 'apps.yaml').write_text(yaml.safe_dump_all(own), encoding='utf8')
-projects = {p['metadata']['name']: p for p in own if p['kind'] == 'AppProject'}
-apps = sorted((a for a in own if a['kind'] == 'Application'), key=lambda a: int(a['metadata']['annotations']['argocd.argoproj.io/sync-wave']))
+as_root = ['template', 'root', repo / root['source']['path'], '--namespace', root['destination']['namespace'], *args]
+
+
+def root_objects(name, *more):
+    own = documents(helm(*as_root, *more))
+    (out / f'{name}.yaml').write_text(yaml.safe_dump_all(own), encoding='utf8')
+    apps = sorted((a for a in own if a['kind'] == 'Application'), key=lambda a: int(a['metadata']['annotations']['argocd.argoproj.io/sync-wave']))
+    return apps, {p['metadata']['name']: p for p in own if p['kind'] == 'AppProject'}
+
+
+apps, projects = root_objects('apps')
 
 # Kinds that belong to no namespace
 cluster_kinds = {'Namespace', 'ClusterRole', 'ClusterRoleBinding', 'CustomResourceDefinition', 'PriorityClass', 'StorageClass', 'APIService',
                  'IngressClass', 'MutatingWebhookConfiguration', 'ValidatingWebhookConfiguration', 'ValidatingAdmissionPolicy',
                  'ValidatingAdmissionPolicyBinding', 'MutatingAdmissionPolicy', 'MutatingAdmissionPolicyBinding', 'PersistentVolume', 'CSIDriver'}
+crds = set()  # the groups that somebody brings
 made = []
-for app in apps:
+
+
+def fill_in(app, projects, suffix=''):
+    name = app['metadata']['name'] + suffix
     text = render(app)
-    (out / f'{app["metadata"]["name"]}.yaml').write_text(text, encoding='utf8')
+    (out / f'{name}.yaml').write_text(text, encoding='utf8')
     items = documents(text)
     for item in items:
         if item['kind'] == 'CustomResourceDefinition':
             write_schemas(item)
+            crds.add(item['spec']['group'])
             if item['spec']['scope'] == 'Cluster':
                 cluster_kinds.add(item['spec']['names']['kind'])
-    made.append((app, items))
-    print(f'{app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]:>3} {app["metadata"]["name"]}: {len(items)} objects', flush=True)
+    made.append((app, items, projects))
+    print(f'{app["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"]:>3} {name}: {len(items)} objects', flush=True)
+
+
+for app in apps:
+    fill_in(app, projects)
+today = {a['metadata']['name']: a for a in apps}
+later = ['--set', 'linkerd=true', *(['--set', 'chaosMesh=true'] if environment == 'staging' else [])]
+for suffix, more in (('-10000', ['--values', repo / root['source']['path'] / 'values-10000.yaml']), ('-later', later)):
+    changed, its_projects = root_objects('apps' + suffix, *more)
+    for app in changed:
+        if app != today.get(app['metadata']['name']):
+            fill_in(app, its_projects, suffix)
+if environment != 'staging' and 'only for staging' not in complaint(*as_root, '--set', 'chaosMesh=true'):
+    wrong.append('Chaos Mesh can be turned on outside of staging')
 # Our own chart once more with everything turned on, so that a part that is off today works on the day when we need it
 app = next(a for a in apps if a['metadata']['name'] == 'quickdraw')
 chart = yaml.safe_load((chart_of(app['spec']['sources'][0]) / 'values.yaml').read_text(encoding='utf8'))
 path = out / 'quickdraw-all.values'
+load_test = {'environment': 'staging', 'database': {'name': 'load_check'}, 'loadTest': {'publicKey': '{"kty":"RSA","n":"made-up","e":"AQAB"}'}}
 path.write_text(yaml.safe_dump({
     'config': {server: {name: value or 'turned-on' for name, value in settings.items()} for server, settings in chart['config'].items()},
-    'aiInterviewerAgent': {'enabled': True}, 'worker': {'enabled': True}, 'network': {'rabbitmqCidrs': ['10.0.0.0/24']},
+    'aiInterviewerAgent': {'enabled': True}, 'worker': {'enabled': True}, 'linkerd': {'enabled': True},
+    'network': {'rabbitmqCidrs': ['10.0.0.0/24'], 'kafkaCidrs': ['10.0.0.0/24']},
+    **(load_test if environment == 'staging' else {}),
 }), encoding='utf8')
 text = render(app, '--values', path)
 (out / 'quickdraw-all.yaml').write_text(text, encoding='utf8')
-made.append((app, documents(text)))
-print(f'  - quickdraw with everything on: {len(made[-1][1])} objects', flush=True)
+made.append((app, documents(text), projects))
+print(f'  - quickdraw-all: {len(made[-1][1])} objects', flush=True)
 
-for app, items in made:
-    check(app, items, projects, cluster_kinds)
+# With the key of the load tests somebody can log in as anybody, so the chart has to refuse it everywhere else
+path = out / 'refused.values'
+for where, change, reason in (
+    ('in production', {'environment': 'production'}, 'only for staging'),
+    ('beside a real database', {'database': {'name': 'quickdraw'}}, 'start with load'),
+    ('when it is the private one', {'loadTest': {'publicKey': '{"kty":"RSA","n":"made-up","e":"AQAB","d":"made-up"}'}}, 'public-key.json'),
+):
+    path.write_text(yaml.safe_dump({**load_test, **change}), encoding='utf8')
+    if reason not in render(app, '--values', path, run=complaint):
+        wrong.append(f'quickdraw takes the key of the load tests {where}')
+
+for app, items, its_projects in made:
+    check(app, items, its_projects, cluster_kinds)
 for problem in sorted(set(wrong)):
     print('FAILED: ' + problem)
 sys.exit(bool(wrong))

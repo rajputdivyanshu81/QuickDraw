@@ -1,0 +1,17 @@
+# Makes and renews the certificates of Linkerd and Chaos Mesh. Browsers get theirs from Cloudflare, not from here.
+crds: { enabled: true }
+global: { leaderElection: { namespace: cert-manager } }
+# Asks once if everything works. Argo CD waits until it does in any case.
+startupapicheck: { enabled: false }
+prometheus: { servicemonitor: { enabled: true } } # for the alert in infra/argocd/platform/linkerd-certificates
+resources:
+  requests: { cpu: 10m, memory: 64Mi }
+  limits: { memory: 256Mi }
+webhook:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+cainjector:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { memory: 256Mi }
