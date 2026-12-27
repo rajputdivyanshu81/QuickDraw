@@ -20,7 +20,7 @@ Clerk does the logins, Stream the video calls and LiveKit the AI voice interview
 
 1. The browser connects to the drawing server with a login token from Clerk, and joins the room. The server checks in the database who may look and who may edit.
 2. The browser shows a new shape at once, and sends it as one event: `chat` for a new shape, `update_shape` or `delete_shape`. The name `chat` is from the first version. Messages between people are `group_message`.
-3. The server checks the event, saves it, and only then sends it to everyone in the room.
+3. The server checks the event, saves it, and only then sends it to everyone in the room. The browser keeps it until the server answers `saved`, so nothing is lost while the database is away (ADR 050).
 4. After a lost connection the browser loads the whole board again and keeps what it changed meanwhile.
 
 Pointers and the laser are sent at most 20 times a second and never saved.
