@@ -1,7 +1,7 @@
-# ADR 049: Releases, and Room for 10,000 People
+# ADR 049: Releases, Room for 10,000 People, Linkerd and Chaos Mesh
 
 ## Status
-Accepted, and off until the two variables for AWS are set on GitHub. No image has been pushed yet.
+Accepted, and off until the two variables for AWS are set on GitHub. No image has been pushed yet. Nothing uses the numbers for 10,000 people. Linkerd and Chaos Mesh are off, and Linkerd should stay off for now.
 
 ## Context
 Nothing could be released to AWS: the images were built and checked on GitHub, and then thrown away (ADR 044). The chart takes one tag for all servers, the commit that they were built from. ECR refuses to change a tag that it has.
@@ -9,6 +9,8 @@ Nothing could be released to AWS: the images were built and checked on GitHub, a
 The repository will be public. Everybody can open a pull request then, and read the logs.
 
 The numbers in the chart are for 1,000 people, with room for 4,000. The next goal is 10,000 at the same time.
+
+Two tools were kept for this step (ADR 045). Linkerd puts a small program, the proxy, beside each server, and the proxies encrypt what the servers say to each other. Chaos Mesh breaks things on purpose. The danger is in the first one: our drawing server saves the last drawings after it was told to stop (ADR 038). A proxy that stops earlier takes the way to the database away, and these drawings are lost.
 
 ## Decision
 ### 1. Publishing the images
@@ -61,7 +63,58 @@ The rest of the chain, in the order of the way in:
 
 Two more things stand outside of the cluster. The names of people come from Clerk, which answers 1,000 questions in 10 seconds. When everybody comes at once some get no answer, and then the name from our database is shown. And about 270 GB an hour go out to the browsers, which is the largest part of the costs. Bundled pointers help there too.
 
+### 4. Linkerd, ready and off
+**Our advice is to leave it off, because AWS can do the encryption for nothing.** Redis, RabbitMQ and PostgreSQL are encrypted already. Two ways inside of our network are not: from Envoy to the servers, and from the servers to PgBouncer. Newer machines of AWS encrypt between each other by themselves ([list](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/data-protection.html#encryption-transit)). The cheap `t3` and `t4g` are not among them, so it is one more line in `infra/argocd/platform/karpenter-nodes/templates/nodes.yaml`, and machines that cost a little more:
+
+```yaml
+- { key: karpenter.k8s.aws/instance-encryption-in-transit-supported, operator: In, values: ["true"] }
+```
+
+Linkerd is worth its price when each server also has to prove who it is.
+
+**Free for everybody, with a catch.** The source and the weekly "edge" releases are under Apache 2.0. The project itself has given out no stable versions since 2024. Those come from the company Buoyant, need an account and a licence key, and are free only for companies with fewer than 50 people. We take an edge release, so nobody needs an account. Not each of them is good: the project marks some as RECOMMENDED, months later. In December 2026 the newest one with that mark is `edge-26.8.4` of August, so that is the version here. Whoever updates looks for the mark first, and all three charts change together.
+
+**Why the last drawings still reach the database.** Since version 2.20 the proxy is a "native sidecar": Kubernetes starts it before the server, and tells it to stop only when the server has ended. Both share the same 90 seconds. The server needs at most 44 of them, 20 until nobody new comes and 24 to save. PgBouncer, on the other end, waits 50 seconds and has a proxy that also outlives it. An older setting tells both to stop at the same moment, and then no new connection to the database works. So the setting is written down here although it is the default, and a check fails when it is turned off.
+
+**What goes through the proxies, and what goes past them:**
+
+| | |
+|---|---|
+| Browser to Envoy | Past. It is encrypted by TLS, and Envoy would no longer see from which address somebody comes |
+| Envoy to the API and the drawing servers | Through. A WebSocket is passed on as it is, for hours |
+| Servers to PgBouncer | Through, marked as "not HTTP", or the proxy would wait for a request that never comes |
+| Redis, RabbitMQ, Kafka, PostgreSQL, the internet | Past, by their ports. They have their own encryption, and do not depend on Linkerd this way |
+| Prometheus | Past, as before |
+| The migration and the voice interviewer | No proxy. The migration has to end, and talks to PostgreSQL directly |
+
+The network rules open one more port between the servers (4143) and the three ports of Linkerd, only when it is on. The start of the network redirection is done once on each machine, because our servers may not change their network. PgBouncer is asked from inside if it is well: from outside, its proxy would say yes for it.
+
+**No key is in git, and nobody has to remember a date.** cert-manager makes them all in the cluster. The one that Linkerd signs with is new every 60 days, with a month to spare, and the proxies get theirs each day. The root is good for ten years. An alert comes when one was not renewed. When a new server starts while Linkerd is away it gets no proxy and works without encryption, and an alert says that too. The other choice was that it does not start.
+
+**What it costs.** Each proxy asks for 0.05 processors and 64 MB, and may take 512 MB. Together with Linkerd itself that is about 1 processor and 2 GB in production. Every message to a browser goes through two more programs, so with 10,000 people it is several processors more. Nobody has measured that.
+
+**Turning it on:** `linkerd: true` in `values-staging.yaml` of `infra/argocd/apps`. Then run `infra/chaos/drawing-server-stops.yaml` while the load test draws. Production only after not one drawing was lost. **Turning it off again** leaves Linkerd in the cluster, unused, until somebody deletes its applications and namespaces.
+
+### 5. Chaos Mesh, only in staging
+**The chart refuses it everywhere else**, because its helper on each machine may do anything there. It is under Apache 2.0. It may break things only in the namespace `quickdraw`, and it has no website.
+
+**Argo CD installs the tool and never an experiment.** They are in `infra/chaos`, where Argo CD does not look. A person starts one with `kubectl apply -f` and deletes it afterwards. Each file says what has to stay true:
+
+| Experiment | What has to stay true |
+|---|---|
+| `drawing-server-stops` | Not one drawing is lost |
+| `drawing-server-dies` | Only its last moment is lost, everybody is back within seconds |
+| `redis-away`, one minute | People go on drawing, it is saved, and afterwards everybody sees the same board |
+| `database-away`, ten seconds | What people draw meanwhile is saved, only later |
+| `database-slow`, two minutes | It is slower, and nothing is lost |
+
+Staging has one drawing server when it is quiet, so there everybody waits for the new one. Set `wsBackend.minReplicas` to 2 to see what production does.
+
 ## Alternatives
+- **The stable Linkerd of Buoyant.** Better tested, and it renews the root by itself. But it needs an account, and the owner of a larger company would have to pay.
+- **Istio or Cilium for the encryption.** Istio is more to look after for the same result. Cilium would replace the network of AWS that our rules are written for.
+- **Let the servers refuse everybody without a proxy.** Then a problem of Linkerd is an outage of QuickDraw. First it has to run for a while.
+- **AWS Fault Injection Service in place of Chaos Mesh.** Nothing to install, but it costs money for each minute, and the experiments would only work at AWS.
 - **Keep a very long list of images instead of a second tag.** Then it depends on how often somebody releases, and it costs more.
 - **A Redis cluster, which has more than one thread.** Its normal messages go to all its parts, so that is no gain. The kind that does not (`SSUBSCRIBE`) needs another library setup in every server. Bundling helps more and is smaller.
 - **Numbers for 10,000 in `values-production.yaml`.** Production would pay for them from the first day.
@@ -74,4 +127,7 @@ Two more things stand outside of the cluster. The names of people come from Cler
 - While the repository is private, the free plan of GitHub counts the kept files: about 1 GB for a day, each time.
 - After a push AWS also scans each image. Nobody is told what it finds.
 - With the Redis that production starts with, the goal of 1,000 people is fine, and the room for 4,000 is not there: it needs a larger one from about 1,500 on.
-- **What was not tried:** the workflows have never run on GitHub, and nothing was pushed to a real ECR. The servers have only met 200 made-up people on one laptop, so each number for 10,000 can be wrong.
+- With Linkerd, a proxy that crashes or runs out of memory disconnects everybody on its server, also when the server is well.
+- Linkerd's own numbers do not reach Prometheus, so its proxies are not on the dashboard.
+- When PostgreSQL is away for more than about 20 seconds, drawings are lost and the browser is not told. This was so before, and `database-away` stays below it.
+- **What was not tried:** Linkerd and Chaos Mesh were only filled in and checked as files, and never ran in a cluster. That the proxy waits comes from the documentation and from the chart, not from a test of ours. The machines of EKS may also lack a part of Linux that `database-slow` needs. The workflows have never run on GitHub, and nothing was pushed to a real ECR. The servers have only met 200 made-up people on one laptop, so each number for 10,000 can be wrong.

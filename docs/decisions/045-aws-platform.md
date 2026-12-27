@@ -31,7 +31,7 @@ On Render there is one drawing server and one API. An update disconnects everybo
 - **ECS or App Runner.** Less to look after. But Argo Rollouts, KEDA and Envoy Gateway need Kubernetes, and the owner wants to learn and show that.
 - **Everything in Terraform, also what runs in the cluster.** One tool less. But Terraform changes things only when somebody runs it, and does not notice when something is different later.
 - **An AWS load balancer that reads requests (ALB) and no Envoy.** It cannot leave the login out of its log.
-- **A service mesh (Linkerd) from the start.** It encrypts between the servers. It comes with the step for 10,000 people, together with Kafka and read replicas.
+- **A service mesh (Linkerd) from the start.** It encrypts between the servers. It comes with the step for 10,000 people, together with Kafka and read replicas (ADR 049).
 
 ## Consequences
 - **What was checked, all without an account:** Terraform with made-up answers of AWS, all charts against the real descriptions of their fields, the alerts, and the real Envoy and log collector.
