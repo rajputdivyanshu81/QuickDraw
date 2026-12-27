@@ -64,12 +64,12 @@ test = next(c for c in before['linkerd-destination'] if c['name'] == 'linkerd-ne
 test = int(test[test.index('--connect-addr') + 1].rpartition(':')[2])
 for name, notes in {**with_proxy, 'envoy': envoy['annotations']}.items():
     expect(f'{name}: linkerd.io/inject', notes['linkerd.io/inject'], 'enabled')
-    expect(f'{name}: what goes out through the proxy', numbers('1-65535') - numbers(notes['config.linkerd.io/skip-outbound-ports']), through[name] | {test})
+    expect(f'{name}: what goes out through the proxy', numbers('1-65535') - numbers(notes.get('config.linkerd.io/skip-outbound-ports', '')), through[name] | {test})
     if any('native-sidecar' in key for key in notes):
         wrong.append(f'{name} has its own setting for the order in which it stops')
 for name, notes in with_proxy.items():
     metrics = {p['containerPort'] for c in servers[name]['spec']['containers'] for p in c.get('ports', []) if p['name'] == 'metrics'}
-    expect(f'{name}: what comes in past the proxy', numbers(notes['config.linkerd.io/skip-inbound-ports']), metrics)
+    expect(f'{name}: what comes in past the proxy', numbers(notes.get('config.linkerd.io/skip-inbound-ports', '')), metrics)
 for name, notes in (('server', with_proxy['pgbouncer']), ('service', services['pgbouncer']['metadata']['annotations'])):
     expect(f'the {name} pgbouncer: not HTTP', notes.get('config.linkerd.io/opaque-ports'), str(port('pgbouncer')))
 webhook = next(d for d in control if d['kind'] == 'MutatingWebhookConfiguration')['webhooks'][0]
@@ -84,10 +84,14 @@ for rule in quickdraw:
     out = {p['port'] for e in rule['spec']['egress'] if any(
         to.get('namespaceSelector') == {'matchLabels': {'kubernetes.io/metadata.name': 'linkerd'}} for to in e['to']) for p in e['ports']}
     expect(f'{name} reaches Linkerd at', out, asks)
+    inbound = linkerd['proxy']['ports']['inbound']
     for e in rule['spec'].get('ingress', []):
         found = {p['port'] for p in e['ports']}
-        if found != {'metrics'} and linkerd['proxy']['ports']['inbound'] not in found:
+        if found != {'metrics'} and inbound not in found:
             wrong.append(f'{name} does not let in the other proxies')
+    for e in rule['spec']['egress']:
+        if any(set(to) == {'podSelector'} for to in e['to']) and inbound not in {p['port'] for p in e['ports']}:
+            wrong.append(f'{name} does not get out to the proxy of another server')
 
 # ---- 4. Every key comes from cert-manager and renews itself ----
 made = {(d['metadata']['namespace'], d['spec']['secretName']): d for d in certificates if d['kind'] == 'Certificate'}
