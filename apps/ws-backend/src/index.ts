@@ -12,9 +12,10 @@ import { createClerkClient, verifyToken } from '@clerk/backend';
 import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
 import type { SaveAnswer } from '@repo/common/share';
 import { nameWork, startMonitoring, stopMonitoring, watchMessage } from '@repo/monitoring';
-import { createBus, type BusMessage, type Person, type ShapeChange } from './bus';
+import { createBus, type BusMessage, type Person } from './bus';
 import { CodeRooms } from './code-rooms';
 import { isDatabaseAway, pauseAfter, Saves, TRY_FOR_MS, type Outcome } from './saves';
+import type { ShapeChange } from './bus';
 
 startMonitoring({ service: 'quickdraw-ws', connections: () => wss.clients.size, rooms: () => inRoom.size, redisUp: () => bus.up });
 
