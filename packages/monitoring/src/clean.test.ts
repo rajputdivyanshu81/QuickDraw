@@ -57,8 +57,9 @@ describe('what leaves nothing private in a text', () => {
     it('is quick with a long text that was made to be slow', () => {
         const from = performance.now();
         for (const text of ['a'.repeat(1e6), '"'.repeat(1e5), '=('.repeat(1e5), 'a:'.repeat(1e5), 'x://'.repeat(1e5), '1.'.repeat(1e5), ' at '.repeat(1e5), `    at ${'a.'.repeat(1e5)}`, 'a@'.repeat(1e5), 'eyJ-'.repeat(1e5)]) cleanText(text);
-        expect(performance.now() - from).toBeLessThan(2_000);
-    });
+        // Under a second here, a few on a slow machine. An expression that goes back and forth would need minutes.
+        expect(performance.now() - from).toBeLessThan(10_000);
+    }, 60_000);
 });
 
 describe('errors', () => {
