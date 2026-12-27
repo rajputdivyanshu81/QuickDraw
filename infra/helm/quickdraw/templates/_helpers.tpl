@@ -52,14 +52,15 @@ LOAD_TEST_PUBLIC_KEY_FILE: /load-test/public-key.json
 {{- define "qd.revision" -}}
 quickdraw/config: {{ include "qd.settings" . | sha256sum | trunc 16 }}
 quickdraw/secrets: {{ .root.Values.secretsRevision | quote }}
-{{- with .root.Values.loadTest.publicKey }}
-quickdraw/load-test: {{ sha256sum . | trunc 16 }}
+{{- if and .root.Values.loadTest.publicKey (has .app (list "http-backend" "ws-backend")) }}
+quickdraw/load-test: {{ sha256sum .root.Values.loadTest.publicKey | trunc 16 }}
 {{- end }}
 {{- if and .root.Values.linkerd.enabled (ne .app "ai-interviewer-agent") }}
 {{ include "qd.meshed" "9464" }}
 # Only the way to PgBouncer needs the proxy. Everything else has its own encryption and goes past it, so that Redis or
-# the internet do not depend on it. A new address outside is right without a change here.
-config.linkerd.io/skip-outbound-ports: "1-6431,6433-65535"
+# the internet do not depend on it. A new address outside is right without a change here. 20001 is in no list of ports to
+# skip: Linkerd tests itself with it before a server may start.
+config.linkerd.io/skip-outbound-ports: "1-6431,6433-20000,20002-65535"
 {{- end }}
 {{- end }}
 

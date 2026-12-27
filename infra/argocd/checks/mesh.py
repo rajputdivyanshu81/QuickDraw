@@ -42,11 +42,12 @@ def port(server):
 # ---- 1. The proxy starts before the server and stops after it ----
 expect('proxy.nativeSidecar', linkerd['proxy']['nativeSidecar'], True)
 expect('cniEnabled', linkerd['cniEnabled'], True)
-# The servers get their proxy only in a cluster. The ones of Linkerd itself show how this version makes them.
-for d in control:
-    if d['kind'] == 'Deployment':
-        proxies = [c for c in d['spec']['template']['spec'].get('initContainers', []) if c['name'] == 'linkerd-proxy']
-        expect(f'the proxy of {d["metadata"]["name"]} starts first and runs until the end', [c.get('restartPolicy') for c in proxies], ['Always'])
+# The servers get their proxy only in a cluster. The ones of Linkerd itself show how this version makes them. Not the one
+# of linkerd-identity: it gets its certificate from the program beside it, so there the chart starts both together.
+before = {d['metadata']['name']: d['spec']['template']['spec'].get('initContainers', []) for d in control if d['kind'] == 'Deployment'}
+for name in ('linkerd-destination', 'linkerd-proxy-injector'):
+    expect(f'the proxy of {name} starts first and runs until the end',
+           [c.get('restartPolicy') for c in before[name] if c['name'] == 'linkerd-proxy'], ['Always'])
 wave = {a['metadata']['name']: int(a['metadata']['annotations']['argocd.argoproj.io/sync-wave']) for a in items('apps-later.yaml', 'Application')}
 for part in ('gateway', 'quickdraw'):
     if wave[part] <= wave['linkerd-control-plane']:
@@ -57,9 +58,13 @@ with_proxy = {name: s['metadata'].get('annotations', {}) for name, s in servers.
 with_proxy = {name: a for name, a in with_proxy.items() if a.get('linkerd.io/inject') == 'enabled'}
 expect('with a proxy', sorted(with_proxy), ['http-backend', 'pgbouncer', 'worker', 'ws-backend'])
 through = {**{name: {port('pgbouncer')} for name in with_proxy}, 'pgbouncer': set(), 'envoy': {port('http-backend'), port('ws-backend')}}
+# Before a server starts, Linkerd calls this address and expects its own answer. When the port goes past the proxy, there
+# is none, and the server never starts.
+test = next(c for c in before['linkerd-destination'] if c['name'] == 'linkerd-network-validator')['args']
+test = int(test[test.index('--connect-addr') + 1].rpartition(':')[2])
 for name, notes in {**with_proxy, 'envoy': envoy['annotations']}.items():
     expect(f'{name}: linkerd.io/inject', notes['linkerd.io/inject'], 'enabled')
-    expect(f'{name}: what goes out through the proxy', numbers('1-65535') - numbers(notes['config.linkerd.io/skip-outbound-ports']), through[name])
+    expect(f'{name}: what goes out through the proxy', numbers('1-65535') - numbers(notes['config.linkerd.io/skip-outbound-ports']), through[name] | {test})
     if any('native-sidecar' in key for key in notes):
         wrong.append(f'{name} has its own setting for the order in which it stops')
 for name, notes in with_proxy.items():

@@ -35,8 +35,8 @@ spec:
         quickdraw/secrets: {{ .Values.secretsRevision | quote }}
         {{- if .Values.linkerd.enabled }}
         {{- include "qd.meshed" "9127" | nindent 8 }}
-        # It speaks to PostgreSQL only, and encrypts that itself
-        config.linkerd.io/skip-outbound-ports: "1-65535"
+        # It speaks to PostgreSQL only, and encrypts that itself. Why not 20001: see qd.revision
+        config.linkerd.io/skip-outbound-ports: "1-20000,20002-65535"
         config.linkerd.io/opaque-ports: "6432" # not HTTP, so do not try to read it
         {{- end }}
     spec:

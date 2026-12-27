@@ -60,8 +60,9 @@ spec:
           {{- if .Values.linkerd.enabled }}
           annotations:
             linkerd.io/inject: enabled
-            # Only for the way to the API (3001) and to the drawing server (8080)
-            config.linkerd.io/skip-outbound-ports: "1-3000,3002-8079,8081-65535"
+            # Only for the way to the API (3001) and to the drawing server (8080). With 20001 Linkerd tests itself before
+            # Envoy may start.
+            config.linkerd.io/skip-outbound-ports: "1-3000,3002-8079,8081-20000,20002-65535"
             # Browsers bring their own encryption. Through the proxy, Envoy would also take all of them for one person.
             config.linkerd.io/skip-inbound-ports: "1-65535"
           {{- end }}

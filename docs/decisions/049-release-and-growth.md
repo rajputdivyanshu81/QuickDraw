@@ -87,7 +87,7 @@ Linkerd is worth its price when each server also has to prove who it is.
 | Prometheus | Past, as before |
 | The migration and the voice interviewer | No proxy. The migration has to end, and talks to PostgreSQL directly |
 
-The network rules open one more port between the servers (4143) and the three ports of Linkerd, only when it is on. The start of the network redirection is done once on each machine, because our servers may not change their network. PgBouncer is asked from inside if it is well: from outside, its proxy would say yes for it.
+The network rules open one more port between the servers (4143) and the three ports of Linkerd, only when it is on. The start of the network redirection is done once on each machine, because our servers may not change their network. Before a server starts, Linkerd tests that redirection with a call to port 20001, so this port must never be on the list of those that go past the proxy. A check looks at that, because otherwise no server would start. PgBouncer is asked from inside if it is well: from outside, its proxy would say yes for it.
 
 **No key is in git, and nobody has to remember a date.** cert-manager makes them all in the cluster. The one that Linkerd signs with is new every 60 days, with a month to spare, and the proxies get theirs each day. The root is good for ten years. An alert comes when one was not renewed. When a new server starts while Linkerd is away it gets no proxy and works without encryption, and an alert says that too. The other choice was that it does not start.
 
