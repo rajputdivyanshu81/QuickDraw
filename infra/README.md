@@ -17,7 +17,7 @@ worker -> emails and reminders. Turned off until you need it.
 
 | Folder | What is in it |
 |---|---|
-| `terraform/` | Network, Kubernetes, database, Valkey, buckets, roles, empty secrets, Cloudflare. Turned off: emails through SES, reminders, RabbitMQ, our code runner |
+| `terraform/` | Network, Kubernetes, database, Valkey, buckets, roles, empty secrets, Cloudflare. Turned off: emails through SES, reminders, RabbitMQ, Kafka, our code runner |
 | `helm/quickdraw/` | Our servers, PgBouncer, the changes to the tables, the ways in, network rules, scaling, the checks of an update |
 | `helm/gateway/` | The load balancer and Envoy, which let in only Cloudflare |
 | `argocd/bootstrap/` | The two files that you apply by hand. From then on Git decides. |
@@ -238,6 +238,7 @@ numbers are first guesses.** Set them after a load test in staging.
 |---|---|
 | RabbitMQ | Not in the cluster but as Amazon MQ, in Terraform, where it is turned off. Everything for it is ready here, see [Emails in the background](#emails-in-the-background). |
 | Our own runner for Java and C++ (`apps/code-runner`) | Not in the cluster either: it runs the code of strangers, so it gets AWS Lambda for itself ([how](terraform/README.md#our-own-code-runner), [why](../docs/decisions/040-own-code-runner.md)). Here only `CODE_RUNNER_URL` in `config` and `CODE_RUNNER_SECRET` in the secret of `http-backend`. |
-| Kafka (Strimzi), Linkerd, Chaos Mesh | `argocd/apps/values.yaml`, in the waves that are written there. Only when they are needed. |
+| Kafka | Not in the cluster but as Amazon MSK, in Terraform, where it is turned off. How to turn it on: [Kafka](terraform/README.md#kafka). |
+| Linkerd, Chaos Mesh | `argocd/apps/values.yaml`, in the waves that are written there. Only when they are needed. |
 
 `helm/checks/quickdraw.py` fails when a new setting in an `.env.example` does not reach its server. So a new one cannot be forgotten here.
