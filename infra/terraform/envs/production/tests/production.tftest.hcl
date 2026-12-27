@@ -27,6 +27,16 @@ run "lean_is_the_default" {
   }
 }
 
+run "a_read_replica_can_be_turned_on" {
+  variables {
+    database = { instance_class = "db.t4g.medium", read_replica_count = 1 }
+  }
+  assert {
+    condition     = module.platform.size.database_copies == 1 && length(module.platform.database.replica_hosts) == 1
+    error_message = "The setting does not reach the module."
+  }
+}
+
 # The list of settings is written down here and in the module. Both have to know the same ones.
 run "emails_and_reminders_can_be_turned_on" {
   variables {

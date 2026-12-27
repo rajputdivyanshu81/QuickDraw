@@ -431,6 +431,7 @@ It is protected on purpose.
 - Old PostgreSQL costs extra as well. `engine_lifecycle_support` refuses that in the same way.
 - Read replicas cost as much as the database. PostgreSQL cannot have them while RDS keeps the admin password, so with
   `read_replica_count` above 0 Terraform makes the password and puts it into `quickdraw/<env>/database-admin`.
+  Our servers use one replica and only for a few reads, so more than 1 is wasted. [When and how](../../docs/runbooks/larger-database.md)
 
 ## Privacy
 

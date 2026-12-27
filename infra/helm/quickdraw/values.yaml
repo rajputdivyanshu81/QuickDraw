@@ -82,6 +82,9 @@ config:
 database:
   # The address of PostgreSQL itself, without a port. From infra/argocd/apps
   host: ""
+  # The address of a read-only copy of it, for heavy reads that decide nothing (docs/decisions/047-read-copy-and-partitions.md).
+  # Empty: everything reads from the database above
+  copyHost: ""
   port: 5432
   name: quickdraw
   schema: public
