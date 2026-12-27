@@ -203,6 +203,25 @@ it("brings what was not answered to the next server, once that says that it answ
     expect(sent()[2]!.again).toBeGreaterThan(0);
 });
 
+it("a shape that was erased and brought back while offline is changed and not made a second time", async () => {
+    enter();
+    latest().close();
+    room.send(erase);
+    room.send(JSON.stringify({ type: "chat", roomId: "1", message: JSON.stringify({ shape: { id: "a", x: 4 } }) }));
+    room.send(shape("brief")); room.send(JSON.stringify({ type: "delete_shape", roomId: "1", shapeId: "brief" }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    enter();
+    expect(sent().slice(1)).toEqual([{ type: "update_shape", roomId: "1", shape: { id: "a", x: 4 }, n: expect.any(Number) }]);
+});
+
+it("says so when there is more than it can keep", async () => {
+    enter();
+    for (let i = 0; i < 2000; i++) room.send(shape(`s${i}`));
+    expect(room.trouble).toBe(null);
+    room.send(shape("one more"));
+    expect(room.trouble).toBe("lost");
+});
+
 it("an older server never answers: nothing is sent twice, and nobody is told that something is wrong", async () => {
     enter(false);
     room.send(shape("a")); room.send(change(1));

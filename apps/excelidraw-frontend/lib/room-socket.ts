@@ -104,11 +104,16 @@ export class RoomSocket extends EventTarget {
         const waiting = !this.live || !!before?.waiting;
         if (!waiting) this.ws!.send(JSON.stringify({ ...message, n }));
         if (this.live && this.answers === false) return;
-        if (!before && this.unsaved.size >= MAX_KEPT) {
-            if (waiting) this.setLost();
-            return;
-        }
+        if (!before && this.unsaved.size >= MAX_KEPT) return this.setLost();
         this.unsaved.delete(key); // so that it becomes the last one
+        if (before && !before.sentAs.length) {
+            // The server never heard of the one before. A new shape that is erased again is nothing at all,
+            // and one that was erased and is back is still there.
+            if (message.type === "delete_shape" && before.message.type === "chat") return;
+            if (message.type === "chat" && before.message.type === "delete_shape") {
+                message = { ...before.message, type: "update_shape", shapeId: undefined, shape: JSON.parse(message.message!).shape };
+            }
+        }
         this.unsaved.set(key, {
             // The server knows nothing of a shape that was never saved, so it needs all of it and not a change
             message: message.type === "update_shape" && before?.message.type === "chat"
@@ -126,7 +131,7 @@ export class RoomSocket extends EventTarget {
     private sendWaiting(which: (u: Unsaved) => boolean = () => true) {
         for (const u of this.unsaved.values()) {
             if (!u.waiting || !which(u)) continue;
-            const again = u.sentAs.length ? Date.now() - u.since : undefined;
+            const again = u.sentAs.length ? Math.max(0, Date.now() - u.since) : undefined;
             u.sentAs = [++this.lastNumber];
             u.waiting = false;
             this.ws!.send(JSON.stringify({ ...u.message, n: this.lastNumber, again }));
