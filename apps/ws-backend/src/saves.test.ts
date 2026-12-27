@@ -119,6 +119,16 @@ it('holds only so much while the database is away, and as much as before while i
     expect(await saves.save('later', change({ size: 90_000 }), write('later'))).toBe('saved');
 });
 
+it('holds only so much too when the connections hang, but refuses nothing that no browser brings again', async () => {
+    const saves = new Saves(60_000, 100_000);
+    const hang = () => new Promise<void>(() => {});
+    void saves.save('first', change({ size: 90_000 }), hang);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await saves.save('second', change({ size: 90_000 }), hang)).toBe('away');
+    isAway = false;
+    expect(await saves.save('third', change({ size: 90_000, kept: false }), write('old site'))).toBe('saved');
+});
+
 it('when the server stops, only what no browser brings again is tried on', async () => {
     const saves = new Saves();
     const kept = saves.save('a', change(), write('kept')), old = saves.save('b', change({ kept: false }), write('old site'));

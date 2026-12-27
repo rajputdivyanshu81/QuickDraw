@@ -4,6 +4,8 @@ const FIRST_PAUSE_MS = 200;
 const MAX_PAUSE_MS = 3_000;
 /** All changes on the way together, while the database does not answer. One picture can be this large. */
 const MAX_BYTES = 32 * 1024 * 1024;
+/** A change that takes longer than this: perhaps the connection hangs, which is no error for a long time. */
+const SLOW_MS = 2_000;
 /** What a change needs beside its text. */
 const EXTRA_BYTES = 2_048;
 
@@ -47,6 +49,8 @@ export type Work = (at: number, tries: number) => Promise<'refused' | void>;
  */
 export class Saves {
   private queues = new Map<unknown, Waiting[]>();
+  /** All changes on the way, the oldest first. */
+  private all = new Set<Waiting>();
   private bytes = 0;
   /** Changes that did not work the first time. */
   private failing = 0;
@@ -57,7 +61,7 @@ export class Saves {
   /** `key`: changes with the same one keep their order. Rejects when something is wrong with the change itself. */
   save(key: unknown, change: Change, work: Work): Promise<Outcome> {
     const size = change.size + EXTRA_BYTES;
-    if (this.failing > 0 && this.bytes + size > this.maxBytes) return Promise.resolve('away');
+    if (this.bytes + size > this.maxBytes && (this.failing > 0 || (change.kept && this.isSlow()))) return Promise.resolve('away');
     const queue = this.queues.get(key) ?? [];
     if (change.type === 'update_shape') {
       // Only by the same connection: another one may not be allowed to change anything
@@ -67,12 +71,19 @@ export class Saves {
     const before = queue.at(-1)?.done;
     this.queues.set(key, queue);
     queue.push(waiting);
+    this.all.add(waiting);
     this.bytes += size;
     return waiting.done = this.inTurn(waiting, before, work).finally(() => {
+      this.all.delete(waiting);
       this.bytes -= size;
       queue.splice(queue.indexOf(waiting), 1);
       if (!queue.length) this.queues.delete(key);
     });
+  }
+
+  private isSlow() {
+    const [oldest] = this.all;
+    return !!oldest && Date.now() - oldest.at > SLOW_MS;
   }
 
   /** When the change of this shape that is being saved now arrived. */
