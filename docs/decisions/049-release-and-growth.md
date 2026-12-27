@@ -1,4 +1,4 @@
-# ADR 049: Publishing the Images
+# ADR 049: Publishing the Images, and a Key for the Load Tests
 
 ## Status
 Accepted, and off until the two variables for AWS are set on GitHub. No image has been pushed yet.
@@ -22,6 +22,8 @@ The repository will be public. Everybody can open a pull request then, and read 
 **A commit that changes no server builds nothing.** Before, each one on `main` built all six images, also when only the site had changed.
 
 **ECR keeps 50 images of each kind, and not 15.** Every change of a server makes one now. With 15, a busy week could have deleted the one that production runs, and a new machine could not have fetched it.
+
+**The chart has a place for the key of the load tests** (ADR 046): `loadTest.publicKey`. With it, the servers take the logins of the made-up people and no others. That would open every account, so there are two locks. The chart cannot be filled in when the environment is not `staging`, when the name of the database does not start with `load`, or when somebody puts in the private key. And the file that the servers load looks at the name of the database again.
 
 ## Alternatives
 - **One job that builds and pushes.** Simpler, but the packages from npm would run next to the login of AWS.

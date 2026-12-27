@@ -32,6 +32,10 @@ OTEL_EXPORTER_OTLP_ENDPOINT: {{ . }}
 SENTRY_ENVIRONMENT: {{ $v.environment }}
 SENTRY_RELEASE: {{ $v.image.tag | quote }}
 {{- end }}
+{{- if and $v.loadTest.publicKey (has .app (list "http-backend" "ws-backend")) }}
+NODE_OPTIONS: --import=/load-test/test-key.mjs
+LOAD_TEST_PUBLIC_KEY_FILE: /load-test/public-key.json
+{{- end }}
 {{- $own := index $v.config .app }}
 {{- if eq .app "worker" }}
 {{- /* It writes the same emails as the API, so these come from there and cannot differ */}}
@@ -48,6 +52,9 @@ SENTRY_RELEASE: {{ $v.image.tag | quote }}
 {{- define "qd.revision" -}}
 quickdraw/config: {{ include "qd.settings" . | sha256sum | trunc 16 }}
 quickdraw/secrets: {{ .root.Values.secretsRevision | quote }}
+{{- with .root.Values.loadTest.publicKey }}
+quickdraw/load-test: {{ sha256sum . | trunc 16 }}
+{{- end }}
 {{- end }}
 
 {{- define "qd.podSecurity" -}}
@@ -114,6 +121,19 @@ livenessProbe:
   periodSeconds: 20
   timeoutSeconds: 5
   failureThreshold: 6
+{{- end }}
+
+{{/* Only for load tests, see load-test.yaml */}}
+{{- define "qd.loadTestMount" -}}
+{{- if .Values.loadTest.publicKey }}
+- { name: load-test, mountPath: /load-test, readOnly: true }
+{{- end }}
+{{- end }}
+{{- define "qd.loadTestVolume" -}}
+{{- if .Values.loadTest.publicKey }}
+- name: load-test
+  configMap: { name: load-test }
+{{- end }}
 {{- end }}
 
 {{- define "qd.env" -}}

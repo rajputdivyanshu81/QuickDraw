@@ -216,6 +216,12 @@ migrations:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { memory: 512Mi }
 
+# ---- Logins for load tests ----
+# Only in staging, with an empty database whose name starts with "load". The chart fails otherwise. See apps/load-tests/README.md.
+loadTest:
+  # The whole text of public-key.json. The API and the drawing server then take only the logins that were made with it.
+  publicKey: ""
+
 # A rough shield for each address and each copy of the gateway. The API has its own, exact limits for each
 # person. A whole office or university can share one address, so these are high.
 rateLimits:

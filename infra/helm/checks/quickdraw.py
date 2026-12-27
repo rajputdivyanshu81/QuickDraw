@@ -145,6 +145,22 @@ for name in sorted(set(same) | set(limits)):
 if api['canary']['slowRoutes'] not in (monitoring / 'files/quickdraw.json').read_text(encoding='utf8'):
     wrong.append('the dashboard leaves out other slow routes than infra/helm/quickdraw')
 
+# ---- 4. The key of the load tests ----
+# A chart cannot read files outside of its folder, so this one is there twice
+if (repo / 'infra/helm/quickdraw/files/load-test-key.mjs').read_text(encoding='utf8') != (repo / 'apps/load-tests/login/test-key.mjs').read_text(encoding='utf8'):
+    wrong.append('copy apps/load-tests/login/test-key.mjs to infra/helm/quickdraw/files/load-test-key.mjs, they have to be the same')
+has_key = any(d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'load-test' for d in items)
+for app in ('http-backend', 'ws-backend'):
+    pod = named('Rollout', app)['spec']['template']['spec']
+    parts = {
+        'the settings': 'NODE_OPTIONS' in named('ConfigMap', app)['data'],
+        'the folder': any(m['mountPath'] == '/load-test' for m in pod['containers'][0]['volumeMounts']),
+        'the volume': any(v.get('configMap', {}).get('name') == 'load-test' for v in pod['volumes']),
+    }
+    for part, there in parts.items():
+        if there != has_key:
+            wrong.append(f'{app} {"does not have" if has_key else "has"} {part} of the load tests')
+
 for problem in wrong:
     print('FAILED: ' + problem)
 if wrong:

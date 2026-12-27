@@ -38,6 +38,12 @@ def helm(*args):
     return done.stdout
 
 
+def complaint(*args):
+    """What helm says when it refuses, or nothing."""
+    done = subprocess.run(['helm', *map(str, args)], capture_output=True, encoding='utf8')
+    return done.stderr if done.returncode else ''
+
+
 def documents(text):
     return [d for d in yaml.load_all(text, Loader=Loader) if d]
 
@@ -54,7 +60,7 @@ def chart_of(source):
     return folder / source['chart']
 
 
-def render(app, *more):
+def render(app, *more, run=helm):
     sources = app['spec']['sources']
     source = next(s for s in sources if 'ref' not in s)
     options = source['helm']
@@ -78,7 +84,7 @@ def render(app, *more):
         path = out / f'{options["releaseName"]}.values'
         path.write_text(yaml.safe_dump(options['valuesObject']), encoding='utf8')
         args += ['--values', path]
-    return helm(*args, *more)
+    return run(*args, *more)
 
 
 def allowed(rules, item):
@@ -169,14 +175,27 @@ for app in apps:
 app = next(a for a in apps if a['metadata']['name'] == 'quickdraw')
 chart = yaml.safe_load((chart_of(app['spec']['sources'][0]) / 'values.yaml').read_text(encoding='utf8'))
 path = out / 'quickdraw-all.values'
+load_test = {'environment': 'staging', 'database': {'name': 'load_check'}, 'loadTest': {'publicKey': '{"kty":"RSA","n":"made-up","e":"AQAB"}'}}
 path.write_text(yaml.safe_dump({
     'config': {server: {name: value or 'turned-on' for name, value in settings.items()} for server, settings in chart['config'].items()},
     'worker': {'enabled': True}, 'network': {'rabbitmqCidrs': ['10.0.0.0/24']},
+    **(load_test if environment == 'staging' else {}),
 }), encoding='utf8')
 text = render(app, '--values', path)
 (out / 'quickdraw-all.yaml').write_text(text, encoding='utf8')
 made.append((app, documents(text)))
 print(f'  - quickdraw with everything on: {len(made[-1][1])} objects', flush=True)
+
+# With the key of the load tests somebody can log in as anybody, so the chart has to refuse it everywhere else
+path = out / 'refused.values'
+for where, change, reason in (
+    ('in production', {'environment': 'production'}, 'only for staging'),
+    ('beside a real database', {'database': {'name': 'quickdraw'}}, 'start with load'),
+    ('when it is the private one', {'loadTest': {'publicKey': '{"kty":"RSA","n":"made-up","e":"AQAB","d":"made-up"}'}}, 'public-key.json'),
+):
+    path.write_text(yaml.safe_dump({**load_test, **change}), encoding='utf8')
+    if reason not in render(app, '--values', path, run=complaint):
+        wrong.append(f'quickdraw takes the key of the load tests {where}')
 
 for app, items in made:
     check(app, items, projects, cluster_kinds)
