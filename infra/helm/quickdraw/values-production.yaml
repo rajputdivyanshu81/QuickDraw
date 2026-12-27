@@ -11,7 +11,11 @@ hosts:
 
 config:
   http-backend:
-    SITE_URL: https://quick-draw-ai.vercel.app
+    # Your own domain, after the move to Clerk production (docs/runbooks/clerk-production.md)
+    SITE_URL: https://example.com
+    LOGIN_SITES: https://example.com
+  ws-backend:
+    LOGIN_SITES: https://example.com
 
 network:
   # data_subnet_cidrs of `terraform output platform`

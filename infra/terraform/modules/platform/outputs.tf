@@ -114,6 +114,13 @@ output "safety" {
   }
 }
 
+output "versions" {
+  value = {
+    kubernetes = module.eks.cluster_version
+    postgresql = aws_db_instance.this.engine_version
+  }
+}
+
 output "size" {
   description = "What costs the most."
   value = {

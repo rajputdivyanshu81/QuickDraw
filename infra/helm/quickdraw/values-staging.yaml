@@ -40,6 +40,8 @@ wsBackend:
       - pause: { duration: 3m }
 
 aiInterviewerAgent:
+  # LiveKit would give it interviews of the live site too. Turn it on only with another LiveKit project.
+  enabled: false
   replicas: 1
 
 pgbouncer:

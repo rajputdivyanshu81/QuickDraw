@@ -21,4 +21,6 @@ spec:
     automated: { prune: true, selfHeal: true }
     retry:
       limit: 10
+      # Otherwise all tries use the commit of the first one, and a repair that was merged since then does not count
+      refresh: true
       backoff: { duration: 30s, factor: 2, maxDuration: 10m }

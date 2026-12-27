@@ -136,7 +136,7 @@ is known by the old id, and could not be removed any more. Tell people a day bef
 | 7 | The same with `--run`. *You should see* "Done. All ids are changed." If it says that other programs are connected, a server still runs: look at step 2, and close the SQL editor of Neon. | 2 |
 | 8 | Render: `http-backend` > Environment: `CLERK_SECRET_KEY` = the secret key of **production**, `CLERK_PUBLISHABLE_KEY` = the publishable one, `SITE_URL` = `https://YOUR-DOMAIN`. `ws-backend`: `CLERK_SECRET_KEY`. Both: `LOGIN_SITES` = `https://YOUR-DOMAIN`, so that only logins from your own site count. | 5 |
 | 9 | Vercel > Settings > Environment Variables, only for *Production*: `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`. Then Deployments > the newest > `...` > **Redeploy**. The first key is built into the site, so without this step nothing changes. | 6 |
-| 10 | Only if pictures are kept at Cloudflare R2: bucket > Settings > CORS > add `https://YOUR-DOMAIN` | 2 |
+| 10 | Only if pictures are kept at Cloudflare R2: allow the new site there. If Terraform made the bucket, add `https://YOUR-DOMAIN` to `site_origins` in `infra/terraform/cloudflare/terraform.tfvars` and [apply there](../../infra/terraform/README.md#2-cloudflare-buckets-and-addresses). A change in the dashboard would be undone by the next apply. If you made it by hand: bucket > Settings > CORS. You can do this the day before. | 5 |
 | 11 | Render > **Resume** both services. Wait until both say *Live*. | 5 |
 | 12 | Check, see below | 10 |
 | 13 | GitHub > Actions > *Interview reminders* > **Enable workflow** | 1 |
