@@ -51,6 +51,7 @@ here: Pod Identity links them to their service accounts by itself.
   "image" (dict "registry" (printf "%s.dkr.ecr.%s.amazonaws.com" $account $v.region))
   "secrets" (dict "region" $v.region "roleArns" $roles)
   "database" (dict "host" (required "databaseHost is missing, see infra/README.md" (trimPrefix "DATABASE_HOST" $v.databaseHost))) }}
+{{- with $v.databaseCopyHost }}{{- $_ := set $values.database "copyHost" . }}{{- end }}
 {{- end }}
 {{- if and $v.linkerd (has .name (list "gateway" "quickdraw")) }}{{ $_ := set $values "linkerd" (dict "enabled" true) }}{{ end }}
 {{- toYaml (mergeOverwrite (deepCopy (.part.values | default dict)) $values) }}

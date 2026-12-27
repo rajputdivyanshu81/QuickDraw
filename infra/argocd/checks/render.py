@@ -209,6 +209,7 @@ path.write_text(yaml.safe_dump({
     'aiInterviewerAgent': {'enabled': True}, 'worker': {'enabled': True}, 'linkerd': {'enabled': True},
     'network': {'rabbitmqCidrs': ['10.0.0.0/24'], 'kafkaCidrs': ['10.0.0.0/24']},
     **(load_test if environment == 'staging' else {}),
+    'database': {**(load_test['database'] if environment == 'staging' else {}), 'copyHost': 'copy.example.com'},
 }), encoding='utf8')
 text = render(app, '--values', path)
 (out / 'quickdraw-all.yaml').write_text(text, encoding='utf8')

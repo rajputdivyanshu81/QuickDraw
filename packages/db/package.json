@@ -4,6 +4,7 @@
   "main": "index.js",
   "exports": {
     "./client": "./src/index.ts",
+    "./read-copy": "./src/read-copy.ts",
     "./access": "./src/access.ts",
     "./share-key": "./src/share-key.ts",
     "./team-access": "./src/team-access.ts",

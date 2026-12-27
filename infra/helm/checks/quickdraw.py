@@ -57,6 +57,14 @@ for app in running:
             or {'secretRef': {'name': app}} not in container['envFrom']:
         wrong.append(f'{app} does not get everything that is in its secret, such as SENTRY_DSN')
 
+# PgBouncer knows a database only by the names in its settings
+databases = re.findall(r'^(\w+) = host=', named('ConfigMap', 'pgbouncer')['data']['pgbouncer.ini'], re.M)
+for app in running:
+    for name, address in named('ExternalSecret', app)['spec']['target'].get('template', {}).get('data', {}).items():
+        asked = re.search(r'@pgbouncer:6432/(\w+)', address)
+        if asked and asked[1] not in databases:
+            wrong.append(f'{name} of {app} asks PgBouncer for {asked[1]}, which it does not know')
+
 # After `secretsRevision` changed, a secret has to be fetched again before the servers that use it start again
 for secret in items:
     server = next((d for d in items if d['kind'] in ('Rollout', 'Deployment') and d['metadata']['name'] == secret['metadata']['name']), None)

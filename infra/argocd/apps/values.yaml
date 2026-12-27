@@ -9,6 +9,8 @@ region: ap-south-1
 # infra/argocd/bootstrap/root-<environment>.yaml, which you apply by hand, so they are not in Git.
 accountId: ""
 databaseHost: ""
+# Optional: a read-only copy of the database, see docs/runbooks/larger-database.md. Empty: there is none
+databaseCopyHost: ""
 
 # true: alerts are also sent to the address in the secret quickdraw/<environment>/monitoring. Fill that in first:
 # an empty secret counts as broken, and then nothing after it is installed.
