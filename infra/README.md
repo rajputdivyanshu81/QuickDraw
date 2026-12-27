@@ -17,7 +17,7 @@ worker -> emails and reminders. Turned off until you need it.
 
 | Folder | What is in it |
 |---|---|
-| `terraform/` | Network, Kubernetes, database, Valkey, buckets, roles, empty secrets, Cloudflare. Turned off: emails through SES, reminders, RabbitMQ, our code runner |
+| `terraform/` | Network, Kubernetes, database, Valkey, buckets, roles, empty secrets, Cloudflare. Turned off: emails through SES, reminders, RabbitMQ, Kafka, our code runner |
 | `helm/quickdraw/` | Our servers, PgBouncer, the changes to the tables, the ways in, network rules, scaling, the checks of an update |
 | `helm/gateway/` | The load balancer and Envoy, which let in only Cloudflare |
 | `argocd/bootstrap/` | The two files that you apply by hand. From then on Git decides. |
@@ -67,7 +67,7 @@ The environment costs money every hour ([how much](terraform/README.md#what-it-c
 | Name | Must be in it | Only if you use it |
 |---|---|---|
 | `http-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `STREAM_API_KEY`, `STREAM_API_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `BREVO_API_KEY`, `REMINDER_SECRET`, `SENTRY_DSN`, `CODE_RUNNER_SECRET`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET` |
-| `ws-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `SENTRY_DSN` |
+| `ws-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `SENTRY_DSN`, `KAFKA_PASSWORD` |
 | `ai-interviewer-agent` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPGRAM_API_KEY` | |
 | `worker` | `DATABASE_USER`, `DATABASE_PASSWORD`, `CLERK_SECRET_KEY` | `BREVO_API_KEY`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET`, `SENTRY_DSN`. Terraform makes this secret only with `reminders` or `rabbitmq`, see the [worker](#emails-in-the-background) |
 | `pgbouncer` | `DATABASE_USER`, `DATABASE_PASSWORD`, `STATS_PASSWORD` (any long text) | |
@@ -297,6 +297,7 @@ numbers are first guesses.** Set them after a load test in staging.
 |---|---|
 | RabbitMQ | Not in the cluster but as Amazon MQ, in Terraform, where it is turned off. Everything for it is ready here, see [Emails in the background](#emails-in-the-background). |
 | Our own runner for Java and C++ (`apps/code-runner`) | Not in the cluster either: it runs the code of strangers, so it gets AWS Lambda for itself ([how](terraform/README.md#our-own-code-runner), [why](../docs/decisions/040-own-code-runner.md)). Here only `CODE_RUNNER_URL` in `config` and `CODE_RUNNER_SECRET` in the secret of `http-backend`. |
+| Kafka | Not in the cluster but as Amazon MSK, in Terraform, where it is turned off. How to turn it on: [Kafka](terraform/README.md#kafka). |
 | Linkerd, Chaos Mesh | Ready and turned off: `linkerd` and `chaosMesh` in `argocd/apps/values.yaml`. Read [ADR 049](../docs/decisions/049-release-and-growth.md) before you turn one on. |
 
 `helm/checks/quickdraw.py` fails when a new setting in an `.env.example` does not reach its server. So a new one cannot be forgotten here.

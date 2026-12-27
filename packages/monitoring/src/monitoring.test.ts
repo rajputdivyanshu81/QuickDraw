@@ -7,7 +7,7 @@ import { partOfWork } from '@repo/monitoring/traces';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { freePort, pretendReceivers } from './receivers';
 
-const SETTINGS = ['METRICS_PORT', 'SENTRY_DSN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'LOG_FORMAT', 'OTEL_TRACES_SAMPLER_ARG', 'REDIS_URL', 'PORT'];
+const SETTINGS = ['METRICS_PORT', 'SENTRY_DSN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'LOG_FORMAT', 'OTEL_TRACES_SAMPLER_ARG', 'REDIS_URL', 'KAFKA_BROKERS', 'PORT'];
 const gauges = { connections: () => 3, rooms: () => 2, redisUp: () => true };
 let receivers: Awaited<ReturnType<typeof pretendReceivers>>;
 const written: string[] = [];
@@ -85,6 +85,25 @@ it('serves the metrics on their own port, and a wrong or taken port stops nothin
         await stopMonitoring();
     }
     await new Promise(done => other.close(done));
+});
+
+it('counts what never got to Kafka, and only when there is a Kafka', async () => {
+    let lost = 0;
+    const port = await freePort();
+    const read = async () => (await (await fetch(`http://127.0.0.1:${port}/metrics`)).text()).match(/^quickdraw_history_lost_total.*$/m)?.[0];
+    vi.stubEnv('METRICS_PORT', String(port));
+    startMonitoring({ service: 'quickdraw-ws', ...gauges, historyLost: () => lost });
+    await monitoringReady();
+    expect(await read()).toBeUndefined();
+    await stopMonitoring();
+
+    vi.stubEnv('KAFKA_BROKERS', 'kafka:9092');
+    startMonitoring({ service: 'quickdraw-ws', ...gauges, historyLost: () => lost });
+    await monitoringReady();
+    expect(await read()).toBe('quickdraw_history_lost_total 0');
+    lost = 7;
+    expect(await read()).toBe('quickdraw_history_lost_total 7');
+    expect(await read()).toBe('quickdraw_history_lost_total 7');
 });
 
 it('there is no metric for Redis when there is no Redis', async () => {

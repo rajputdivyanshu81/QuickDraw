@@ -18,6 +18,10 @@ run "lean_is_the_default" {
     error_message = "Without extra settings production must be the cheap version."
   }
   assert {
+    condition     = module.platform.kafka == null
+    error_message = "Kafka is on, and nobody turned it on."
+  }
+  assert {
     condition     = module.platform.safety.protected && !module.platform.safety.last_backup_skipped && !module.platform.safety.full_buckets_deleted
     error_message = "Production could be deleted by accident."
   }
@@ -56,5 +60,15 @@ run "emails_and_reminders_can_be_turned_on" {
       && contains(keys(module.platform.app_settings.http-backend), "EMAIL_EVENTS_TOPIC_ARN") && contains(keys(module.platform.app_settings.worker), "REMINDER_QUEUE_URL")
     )
     error_message = "A setting does not reach the module."
+  }
+}
+
+run "kafka_can_be_turned_on" {
+  variables {
+    kafka = { enabled = true }
+  }
+  assert {
+    condition     = module.platform.kafka.KAFKA_USERNAME == "quickdraw"
+    error_message = "The setting does not reach the module."
   }
 }

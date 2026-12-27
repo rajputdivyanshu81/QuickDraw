@@ -21,4 +21,5 @@ module "platform" {
   cache        = var.cache
   daily_backup = var.daily_backup
   messaging    = var.messaging
+  kafka        = var.kafka
 }

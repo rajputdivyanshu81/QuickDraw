@@ -59,6 +59,8 @@ other types cost more. These limits are the only real brake, so think before you
 | All three | 95.69, or 0.13 an hour | |
 | `code-runner`: our own Java and C++ | 0.40 (1 secret), and 0.09 per GB for each version of its image | about 0.002 for each program ([ADR 040](../../docs/decisions/040-own-code-runner.md)) |
 
+`kafka` is off too, and not in this table because its price was not looked up: [Kafka](#kafka) says what it is made of.
+
 RabbitMQ costs that also when nobody sends an email. There is nothing smaller: AWS no longer makes mq.t3.micro. Three machines
 in place of one would be 214 without their disks. Reminders and SES work without it.
 
@@ -121,7 +123,7 @@ AmazonEC2 (200 MB: nodes, disks, NAT),
 | `cloudflare` | Picture buckets, addresses, firewall. Not used yet: Turnstile, and addresses with a login for Grafana and Argo CD | Second, and again when the load balancer has its address |
 | `envs/staging` | Small and quick to delete | For a session |
 | `envs/production` | Lean by default. `-var-file=full.tfvars`: three zones, each with a standby | When people need it |
-| `modules/platform` | What both environments are made of: network, Kubernetes, database, Valkey, secrets, backups. Turned off: emails, reminders, RabbitMQ (`messaging.tf`) | Not on its own |
+| `modules/platform` | What both environments are made of: network, Kubernetes, database, Valkey, secrets, backups. Turned off: emails, reminders, RabbitMQ (`messaging.tf`), Kafka (`kafka.tf`) | Not on its own |
 | `code-runner` | A closed network and a small function that run Java and C++ of people, one for all environments | Only if you want your own in place of the free public ones |
 | `scripts` | What Terraform cannot do: look for leftovers, and make the image of the code runner | |
 | `testing` | Made-up answers of AWS for the tests | |
@@ -404,6 +406,25 @@ the alarm stays red and says nothing about new ones.** The web page of RabbitMQ 
 
 To turn a part off, first take its settings away from the servers. **Turning off `reminders` deletes all reminders that wait**, and `terraform destroy` too.
 
+## Kafka
+
+A history of the boards: which room number, what kind of change, and when. **Nothing reads it yet**, so there is no reason to pay for it before
+somebody has a question. What is in it and why is in [ADR 048](../../docs/decisions/048-history-in-kafka.md). **Nothing of this was tried on AWS.**
+
+1. Look up what it costs at [the prices of MSK](https://aws.amazon.com/msk/pricing/): one `kafka.t3.small` broker in each zone, 20 GB of disk for each,
+   and a secret. It costs that every hour, also when nobody draws.
+2. Say in the privacy page that the times of changes on a board are kept for a month.
+3. Set `kafka = { enabled = true }` and apply. AWS takes about half an hour to make the brokers. Terraform also makes the topic,
+   for which whoever applies needs rights of `kafka-cluster:` too. An administrator has them.
+4. `terraform output platform` shows `KAFKA_BROKERS` and `KAFKA_USERNAME` under `kafka`. They go into `config.ws-backend` of the chart, and `kafkaCidrs` with
+   the same networks as `redisCidrs` under `network`. The password goes into the secret `ws-backend` as `KAFKA_PASSWORD`:
+   `aws secretsmanager get-secret-value --secret-id AmazonMSK_quickdraw-staging --query SecretString --output text`
+
+The log of the drawing server then says `Kafka takes the history of the boards.` with the first change. `quickdraw_history_lost_total` counts what was thrown away.
+
+For a new password, raise `password_version`, apply, and copy it again. Until then the old one may stop working: drawings go on, and events wait.
+To turn it off, first empty `KAFKA_BROKERS`. Turning it off in Terraform deletes the whole history.
+
 ## Our own code runner
 
 Java and C++ of people go to free public services, until this is there. Read [ADR 040](../../docs/decisions/040-own-code-runner.md) first. **Nothing of it was tried on AWS.**
@@ -510,7 +531,7 @@ bash ../../scripts/leftovers.sh
 Then take out what belonged to this staging:
 
 - `load_balancer_hostname` and `email_dns` of staging in `cloudflare/terraform.tfvars`, and apply `cloudflare` again. Otherwise your address points
-  to nothing. The next staging gets others, and a new password for RabbitMQ.
+  to nothing. The next staging gets others, and new passwords for RabbitMQ and Kafka.
 - `api_hostname` in `envs/staging/terraform.tfvars`, if you had emails through SES. With it the next staging fails, because AWS calls an API that is
   not there yet.
 
