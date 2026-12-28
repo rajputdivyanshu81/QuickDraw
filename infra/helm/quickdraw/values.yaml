@@ -50,6 +50,12 @@ config:
     LOGIN_SITES: ""
     EMAIL_FROM: ""
     LIVEKIT_URL: ""
+    # Limits for the AI voice (docs/decisions/051-voice-minutes.md). Empty: 4000 minutes a month for everybody, and 45 a day
+    # for one person who practises
+    VOICE_MINUTES_PER_MONTH: ""
+    VOICE_MINUTES_PER_PERSON: ""
+    # Clerk ids of people without these limits. They belong into the secret if you do not want to show them
+    VOICE_UNLIMITED_USERS: ""
     # Where pictures on boards are kept (Cloudflare R2)
     R2_ENDPOINT: ""
     R2_BUCKET: ""

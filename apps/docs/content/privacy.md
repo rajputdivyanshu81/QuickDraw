@@ -15,6 +15,7 @@ This page describes what the software does. It is not a legal document.
 | DSA problems: what you tried and solved, your code, your last answers, and the days on which you pressed **Submit** | You |
 | Chat messages | People who are in the room when a message is sent. The app does not show them again, but the server keeps them. |
 | Interviews: title, time, email address of the candidate | The people in the interview. Only interviewers see the email address. |
+| Calls with the AI interviewer: when and how long, but not what was said | You, in the copy of your data. They are deleted after the end of the month. |
 | Emails from QuickDraw: when an invitation was sent, your time zone, and how many emails you sent that day | Interviewers see when it was sent. The daily counts are deleted later. |
 | Private notes, scorecards and AI feedback | Interviewers. The candidate sees only scorecards and AI feedback that were shared. |
 | Your own questions | You, and your team if you share one with it. Interviewers see a question when it is used in their interview. |

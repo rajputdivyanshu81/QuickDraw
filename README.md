@@ -66,7 +66,7 @@ Choose a problem on the DSA screen and the function or class to fill in appears 
 - **HLD and LLD:** pick a problem and a length. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer.
 
 ### Use AI, if you want it
-An assistant that can read the diagrams and joined arrows on the board, written feedback and a voice interviewer. Candidates in an interview do not have the assistant. They need your own Claude, OpenAI, Grok or Groq key, which you add in Settings. The key is saved in your browser and not in our database.
+An assistant that can read the diagrams and joined arrows on the board, written feedback and a voice interviewer. Candidates in an interview do not have the assistant. They need your own Claude, OpenAI, Grok or Groq key, which you add in Settings. The key is saved in your browser and not in our database. With the voice interviewer you can practise 45 minutes a day.
 
 ## Run it on your computer
 
@@ -107,7 +107,8 @@ Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead
 | For | Settings | Where |
 | --- | --- | --- |
 | Video calls and recording | `STREAM_API_KEY`, `STREAM_API_SECRET` from [Stream](https://getstream.io) | `apps/http-backend/.env` |
-| AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io) | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
+| AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io). To test without using up its free minutes, run `docker compose up -d livekit` and use `ws://localhost:7880`, `devkey` and `secret` | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
+| Other limits for the AI voice | `VOICE_*`. Without them, everybody together has 4,000 minutes a month, and one person who practises 45 a day | `apps/http-backend/.env` |
 | AI voice interviewer | `DEEPGRAM_API_KEY` from [Deepgram](https://deepgram.com) | `apps/ai-interviewer-agent/.env` |
 | Running Java and C++ | `CODE_RUNNER_URL`. Leave it empty to use Compiler Explorer with Wandbox as the backup. `off` turns Java and C++ off | `apps/http-backend/.env` |
 | Emails to candidates | `BREVO_API_KEY` from [Brevo](https://www.brevo.com), and `EMAIL_FROM`, a sender address that you confirmed there | `apps/http-backend/.env` |

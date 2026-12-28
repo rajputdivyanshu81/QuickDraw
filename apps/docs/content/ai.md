@@ -38,9 +38,19 @@ In an LLD practice round or interview, **Get AI feedback** reads your diagrams, 
 
 Press **AI voice** in the bar of a room to talk with an AI interviewer. It speaks and listens. In rooms with code, it also gets your diagrams, joined arrows and code as text.
 
-- In an interview with a person, the AI is **off** until an interviewer turns it on. Then the room shows to everyone that it is on.
+- In an interview with a person, the AI is **off** until an interviewer turns it on. Then the room shows to everyone that it is on. You can talk to it from the start of the interview until the finish.
 - It uses the key of the interviewer. A candidate's key is never used.
 - It is separate from the video call.
+
+### How long you can talk
+
+The voice service gives QuickDraw a number of minutes for each month, and all people share them. So there are [limits](/docs/limits#ai).
+
+- In practice you have 45 minutes a day. A new day starts at midnight UTC.
+- All people who practise share the minutes of a day. When they are used up, the app says when new ones come.
+- In an interview, the AI stays up to 30 minutes longer than the round.
+- The panel shows how many minutes are left. Two minutes before the end, the AI says so too.
+- If you do and say nothing for 5 minutes in practice, the app asks if you are still there. Without an answer, the call ends a minute later.
 
 > [!NOTE]
 > AI answers can be wrong. Check them before you use them.
@@ -55,3 +65,4 @@ Press **AI voice** in the bar of a room to talk with an AI interviewer. It speak
 | Your account has no credit left, or has reached its limit | Add credit at your provider, or wait and try again. |
 | ... did not answer | The provider has a problem, or the answer took too long. Try again. |
 | AI voice ends after half a minute | It did not get a key. Add one in AI settings and start again. |
+| The AI interviewer did not come | The program behind it was asleep or had a problem. Start it again in half a minute. |

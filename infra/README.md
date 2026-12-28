@@ -66,7 +66,7 @@ The environment costs money every hour ([how much](terraform/README.md#what-it-c
 
 | Name | Must be in it | Only if you use it |
 |---|---|---|
-| `http-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `STREAM_API_KEY`, `STREAM_API_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `BREVO_API_KEY`, `REMINDER_SECRET`, `SENTRY_DSN`, `CODE_RUNNER_SECRET`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET` |
+| `http-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `STREAM_API_KEY`, `STREAM_API_SECRET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `BREVO_API_KEY`, `REMINDER_SECRET`, `SENTRY_DSN`, `CODE_RUNNER_SECRET`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET`, `VOICE_UNLIMITED_USERS` |
 | `ws-backend` | `DATABASE_USER`, `DATABASE_PASSWORD`, `REDIS_URL`, `CLERK_SECRET_KEY` | `SENTRY_DSN`, `KAFKA_PASSWORD` |
 | `ai-interviewer-agent` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `DEEPGRAM_API_KEY` | |
 | `worker` | `DATABASE_USER`, `DATABASE_PASSWORD`, `CLERK_SECRET_KEY` | `BREVO_API_KEY`, `RABBITMQ_URL`, `EMAIL_TASK_SECRET`, `SENTRY_DSN`. Terraform makes this secret only with `reminders` or `rabbitmq`, see the [worker](#emails-in-the-background) |
@@ -77,7 +77,7 @@ The environment costs money every hour ([how much](terraform/README.md#what-it-c
 
 - `http-backend`, `ws-backend`, `worker` and `pgbouncer` need **the same** database user and password. The password must have no `"` in it.
 - `DATABASE_URL` is not a secret here. The charts put it together from the user, the password and the address.
-- **Write everything in Git as if everybody could read it.** The repository was public before and may be again. Settings that are not secret but that you do not want to show (`LIVEKIT_URL`, `EMAIL_FROM`, `R2_ENDPOINT`, everything with
+- **Write everything in Git as if everybody could read it.** The repository was public before and may be again. Settings that are not secret but that you do not want to show (`LIVEKIT_URL`, `EMAIL_FROM`, `R2_ENDPOINT`, `VOICE_UNLIMITED_USERS`, everything with
   the number of your AWS account in it) can go into the secret as well, under the same name. If a name is in both places, the secret wins.
 - **The voice interviewer** (`ai-interviewer-agent`) needs all four. Without `LIVEKIT_URL` it stops at once, and then `quickdraw` never gets healthy. No key of Deepgram? Set
   `aiInterviewerAgent.enabled: false` in the values, and leave its secret empty. In staging it is off already: with the LiveKit project of the live site, it would take interviews from

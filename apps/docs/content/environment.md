@@ -41,6 +41,9 @@ These values are read when the site is built. Build again after you change one.
 | `NODE_ENV` | No | `pnpm dev` sets it to `development`. Then expired logins work for 10 minutes instead of 2. Never use that value on a server. |
 | `STREAM_API_KEY`, `STREAM_API_SECRET` | For video calls | Keys from Stream. Without them, rooms work without calls. |
 | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | For AI voice | Keys from LiveKit |
+| `VOICE_MINUTES_PER_MONTH` | No | The voice minutes of a month for all people together. Practice can use three quarters of them. Without it: 4000, because a free LiveKit project has 5,000 |
+| `VOICE_MINUTES_PER_PERSON` | No | The voice minutes of one person who practises, in a day. Without it: 45 |
+| `VOICE_UNLIMITED_USERS` | No | Clerk ids of people without these two limits, with commas between them. For example yours, while you test. One call still ends after 2 hours. |
 | `BREVO_API_KEY` | For emails | Key from [Brevo](https://www.brevo.com) for invitations and reminders |
 | `EMAIL_FROM` | For emails | The address that sends the emails. It must be a confirmed sender in Brevo. |
 | `REMINDER_SECRET` | For reminders | A long random text. The [daily job](/docs/deployment#emails-and-reminders) on GitHub needs the same one. |

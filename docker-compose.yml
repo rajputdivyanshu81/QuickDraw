@@ -22,6 +22,17 @@ services:
     ports:
       - "6379:6379"
 
+  # Optional: LiveKit on your own computer, to test the AI interviewer without using up the minutes of a LiveKit project.
+  # `docker compose up` does not start it, `docker compose up -d livekit` does. Its address is ws://localhost:7880, with devkey and secret.
+  livekit:
+    profiles: ["voice"]
+    image: livekit/livekit-server:v1.14
+    command: --dev --bind 0.0.0.0 --node-ip 127.0.0.1
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
+
   # Optional: the servers from their images. `docker compose up` does not start them, this does:
   #   CLERK_SECRET_KEY=sk_test_... docker compose --profile servers up --build
   # They do not read your .env files on purpose: those may hold the keys of the real services,

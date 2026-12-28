@@ -134,6 +134,8 @@ These docs are in `apps/docs`. They need no environment variables and no server.
 
 Run `apps/ai-interviewer-agent` as a program that is always on. It connects to LiveKit by itself. `render.yaml` does not include it.
 
+A free LiveKit project has 5,000 minutes a month for all people together. So QuickDraw counts the minutes and stops at 4,000. If your project has more or less, set `VOICE_MINUTES_PER_MONTH` in the [HTTP server](/docs/environment#http-server).
+
 ## Check it
 
 1. Sign in and make a room.
