@@ -9,7 +9,7 @@ const livekit = vi.hoisted(() => ({ isInVoice: vi.fn(), takeOutOfVoice: vi.fn() 
 vi.mock('./ai-interviewer.js', () => livekit);
 if (DATABASE) process.env.DATABASE_URL = DATABASE;
 
-const { closeSilentCalls, forgetOldVoiceCalls, noteVoiceCall, practiceLeft, startVoiceCall } = await import('./voice-minutes.ts');
+const { closeSilentCalls, forgetOldVoiceCalls, interviewMinutes, noteVoiceCall, practiceLeft, startVoiceCall } = await import('./voice-minutes.ts');
 const { prismaClient: db } = await import('@repo/db/client');
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
@@ -206,6 +206,33 @@ describe.skipIf(!DATABASE)('voice calls in the database', () => {
         // Whoever was in it comes back after a reload
         expect(got(await interview('cand'))).toBe(20);
         expect(got(await interview('p2', 9, 60, 'p2'))).toBe('month');
+    });
+
+    describe('interviewers are told before a start', () => {
+        const told = (userId: string, roundMinutes = 60, adminId = 'boss') => interviewMinutes(userId, 7, { adminId, roundMinutes });
+
+        it.each([
+            ['a round of 45', { round: 45 }, 75], ['no round', { round: 0 }, 120], ['little is left', { used: 3960 }, 20],
+            ['too little for two', { used: 3997 }, 0], ['more than all is used', { used: 4100 }, 0],
+            ['they have no limit', { used: 4000, free: 'p1' }, 90], ['the owner of the interview has none', { used: 4000, free: 'boss' }, 90]
+        ])('what they would get: %s', async (_, { round = 60, used = 0, free = '' }: { round?: number; used?: number; free?: string }, minutes) => {
+            inTheMiddleOfTheMonth();
+            vi.stubEnv('VOICE_UNLIMITED_USERS', free);
+            await use(used, { kind: 'INTERVIEW' });
+            expect(await told('p1', round)).toEqual({ minutes, again: minutes ? null : new Date('2027-04-01T00:00:00Z') });
+            expect(await db.voiceCall.count()).toBe(1);
+            expect(got(await interview('p1', 7, round))).toBe(minutes || 'month');
+        });
+
+        it('how long a running call still has, also when the rest of the month is used up', async () => {
+            inTheMiddleOfTheMonth();
+            await use(3960, { kind: 'INTERVIEW' });
+            const calls = [await interview('boss'), await interview('cand')];
+            pass(5.5);
+            expect(await told('extra')).toEqual({ minutes: 14, again: null });
+            await noteVoiceCall(idOf(calls[0]!), 'boss', true);
+            expect(await told('boss')).toEqual({ minutes: 14, again: null });
+        });
     });
 
     it('people without a limit take nothing from others, and their calls end too', async () => {

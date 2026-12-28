@@ -131,6 +131,44 @@ async function endOwnCalls({ userId, roomId }: VoiceStart): Promise<void> {
     }
 }
 
+type Database = Pick<typeof prismaClient, '$queryRaw' | 'voiceCall'>;
+
+async function usedMinutes(db: Database, userId: string, now: Date): Promise<Used> {
+    const [used] = await db.$queryRaw<Used[]>`
+        SELECT COALESCE(SUM("minutes"), 0)::int AS "all",
+            COALESCE(SUM("minutes") FILTER (WHERE "kind" = 'PRACTICE'), 0)::int AS "practice",
+            COALESCE(SUM("minutes") FILTER (WHERE "kind" = 'PRACTICE' AND "startedAt" >= ${inUtc(dayOf(now))}), 0)::int AS "practiceToday",
+            COALESCE(SUM("minutes") FILTER (WHERE "kind" = 'PRACTICE' AND "startedAt" >= ${inUtc(dayOf(now))} AND "userId" = ${userId}), 0)::int AS "mine"
+        FROM "VoiceCall" WHERE "startedAt" >= ${inUtc(monthOf(now))} AND "kind" <> 'OWNER'`;
+    return used!;
+}
+
+const isFree = (userId: string, interview: VoiceStart['interview']) => isUnlimited(userId) || (!!interview && isUnlimited(interview.adminId));
+const monthLeft = (used: Used, free: boolean) => free ? Infinity : perMonth() - used.all;
+
+/** The calls of an interview whose time is not over, also of people who left. */
+const callsOf = (db: Database, roomId: number | null, now: Date) => db.voiceCall.findMany({
+    where: { roomId, kind: { not: 'PRACTICE' }, endsAt: { gt: now } }, orderBy: { endsAt: 'desc' }, select: { endsAt: true, endedAt: true }
+});
+
+/** Until when the AI can stay in an interview. null: the month has too little left. */
+function interviewEnd(calls: { endsAt: Date }[], roundMinutes: number, left: number, now: Date): Date | null {
+    // One end for everybody, also after a reload
+    if (calls[0]) return calls[0].endsAt;
+    const wanted = roundMinutes ? roundMinutes + AFTER_ROUND : LONGEST;
+    // Two people are in the call
+    const minutes = Math.min(wanted, LONGEST, Math.floor(left / 2));
+    return minutes < SHORTEST ? null : new Date(now.getTime() + minutes * MINUTE);
+}
+
+/** For interviewers: how long the AI could stay in this interview if it came now, or how long a running call still has. */
+export async function interviewMinutes(userId: string, roomId: number, interview: { adminId: string; roundMinutes: number }): Promise<{ minutes: number; again: Date | null }> {
+    const now = new Date();
+    const [used, calls] = await Promise.all([usedMinutes(prismaClient, userId, now), callsOf(prismaClient, roomId, now)]);
+    const end = interviewEnd(calls, interview.roundMinutes, monthLeft(used, isFree(userId, interview)), now);
+    return end ? { minutes: Math.floor((end.getTime() - now.getTime()) / MINUTE), again: null } : { minutes: 0, again: againAfter('month', now) };
+}
+
 /** null when this person started another call at the same moment. */
 async function reserve({ userId, roomId, interview }: VoiceStart): Promise<StartedCall | NoMinutes | null> {
     return prismaClient.$transaction(async tx => {
@@ -140,42 +178,28 @@ async function reserve({ userId, roomId, interview }: VoiceStart): Promise<Start
         const now = new Date();
         if (await tx.voiceCall.count({ where: { userId, ...running(now) } })) return null;
 
-        const [used] = await tx.$queryRaw<Used[]>`
-            SELECT COALESCE(SUM("minutes"), 0)::int AS "all",
-                COALESCE(SUM("minutes") FILTER (WHERE "kind" = 'PRACTICE'), 0)::int AS "practice",
-                COALESCE(SUM("minutes") FILTER (WHERE "kind" = 'PRACTICE' AND "startedAt" >= ${inUtc(dayOf(now))}), 0)::int AS "practiceToday",
-                COALESCE(SUM("minutes") FILTER (WHERE "kind" = 'PRACTICE' AND "startedAt" >= ${inUtc(dayOf(now))} AND "userId" = ${userId}), 0)::int AS "mine"
-            FROM "VoiceCall" WHERE "startedAt" >= ${inUtc(monthOf(now))} AND "kind" <> 'OWNER'`;
-        const isFree = isUnlimited(userId) || (!!interview && isUnlimited(interview.adminId));
+        const used = await usedMinutes(tx, userId, now);
+        const free = isFree(userId, interview);
         const refuse = (limit: Limit): NoMinutes => ({ limit, again: againAfter(limit, now) });
         const start = (endsAt: Date): Promise<StartedCall> => tx.voiceCall.create({
             data: {
                 userId, roomId, endsAt, startedAt: now, seenAt: now, minutes: minutesFrom(now, endsAt),
-                kind: isFree ? 'OWNER' : interview ? 'INTERVIEW' : 'PRACTICE'
+                kind: free ? 'OWNER' : interview ? 'INTERVIEW' : 'PRACTICE'
             },
             select: { id: true, endsAt: true }
         });
-        const after = (minutes: number) => new Date(now.getTime() + minutes * MINUTE);
 
         if (!interview) {
-            const { minutes, limit } = isFree ? { minutes: LONGEST, limit: 'person' as const } : practiceLeft(used!, now);
-            return minutes < SHORTEST ? refuse(limit) : start(after(Math.min(minutes, LONGEST)));
+            const { minutes, limit } = free ? { minutes: LONGEST, limit: 'person' as const } : practiceLeft(used, now);
+            return minutes < SHORTEST ? refuse(limit) : start(new Date(now.getTime() + Math.min(minutes, LONGEST) * MINUTE));
         }
 
-        const left = isFree ? Infinity : perMonth() - used!.all;
-        const calls = await tx.voiceCall.findMany({
-            where: { roomId, kind: { not: 'PRACTICE' }, endsAt: { gt: now } }, orderBy: { endsAt: 'desc' }, select: { endsAt: true, endedAt: true }
-        });
-        // One end for everybody in an interview, also after a reload
-        const end = calls[0]?.endsAt;
-        if (end) {
-            // The first start made sure that there is enough for two
-            const isExtra = calls.filter(call => !call.endedAt).length > 1;
-            return isExtra && minutesFrom(now, end) > left ? refuse('month') : start(end);
-        }
-        const wanted = interview.roundMinutes ? interview.roundMinutes + AFTER_ROUND : LONGEST;
-        const minutes = Math.min(wanted, LONGEST, Math.floor(left / 2));
-        return minutes < SHORTEST ? refuse('month') : start(after(minutes));
+        const left = monthLeft(used, free);
+        const calls = await callsOf(tx, roomId, now);
+        const end = interviewEnd(calls, interview.roundMinutes, left, now);
+        // The first start made sure that there is enough for two
+        const isExtra = calls.filter(call => !call.endedAt).length > 1;
+        return !end || (isExtra && minutesFrom(now, end) > left) ? refuse('month') : start(end);
     }, { maxWait: 10_000, timeout: 20_000 });
 }
 

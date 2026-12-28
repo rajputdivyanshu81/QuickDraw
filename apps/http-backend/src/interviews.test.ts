@@ -15,6 +15,8 @@ const db = vi.hoisted(() => {
 });
 const { deleteRoom, updateRoomMetadata } = vi.hoisted(() => ({ deleteRoom: vi.fn(), updateRoomMetadata: vi.fn() }));
 const getUser = vi.hoisted(() => vi.fn());
+const interviewMinutes = vi.hoisted(() => vi.fn());
+vi.mock('./voice-minutes.js', async load => ({ ...await load<object>(), interviewMinutes }));
 vi.mock('livekit-server-sdk', async load => ({
     ...(await load<typeof import('livekit-server-sdk')>()),
     RoomServiceClient: class { deleteRoom = deleteRoom; updateRoomMetadata = updateRoomMetadata; }
@@ -81,7 +83,7 @@ const fullInterview = (i: any, userId?: string) =>
 let server: Server, toggleServer: Server, base: string, toggleBase: string;
 const onAiDisabled = vi.fn(), onAiChanged = vi.fn();
 beforeAll(async () => {
-    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '', BREVO_API_KEY: '', EMAIL_FROM: '' });
+    Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', LIVEKIT_API_KEY: '', LIVEKIT_API_SECRET: '', STREAM_API_KEY: '', STREAM_API_SECRET: '', BREVO_API_KEY: '', EMAIL_FROM: '' });
     const { app } = await import('./index.ts');
     const { createInterviewsRouter } = await import('./interviews.ts');
     const toggleApp = express().use(express.json()).use('/interviews', createInterviewsRouter({ onAiDisabled, onAiChanged }));
@@ -104,7 +106,7 @@ beforeEach(() => {
         .map(([userId, role]) => ({ roomId: COMPANY, userId, role, user: user(userId!) }));
     interviews = rooms.map(r => ({
         id: r.id * 10, roomId: r.id, stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null,
-        aiEnabled: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null,
+        aiEnabled: false, aiPaused: false, revealedHints: 0, createdAt: new Date(0), pausedSeconds: null, setup: null, cluesUsed: null,
         title: null, startsAt: null, candidateEmail: r.id === COMPANY ? 'PRIVATE-candidate' : null, candidateNotes: null, cancelledAt: null, candidateAddedAt: null,
         invitedAt: null, timeZone: 'PRIVATE-zone', reminderBatch: null, oldReminders: ['PRIVATE-batch']
     }));
@@ -282,7 +284,7 @@ it('every route needs a login, and unknown or plain rooms are 404', async () => 
 });
 
 describe('what each role sees', () => {
-    const publicKeys = ['aiEnabled', 'cancelledAt', 'candidateNotes', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
+    const publicKeys = ['aiEnabled', 'aiPaused', 'cancelledAt', 'candidateNotes', 'createdAt', 'endedAt', 'followUpCount', 'followUps', 'mode', 'pausedSeconds', 'problemId', 'question', 'revealedHints',
         'role', 'roomClosed', 'roomId', 'roundMinutes', 'shownProblem', 'stage', 'stageEndsAt', 'startedAt', 'startsAt', 'title', 'track', 'workLocksAt'];
 
     it('a candidate gets public fields and shared reviews only', async () => {
@@ -329,6 +331,29 @@ describe('what each role sees', () => {
         expect(Object.keys(body.interview).sort()).toEqual(publicKeys);
         expect(body.reviews).toEqual([]);
         expect(db.interviewReview.findMany).not.toHaveBeenCalled();
+    });
+
+    it('interviewers are told how long the AI could talk, and nobody else', async () => {
+        const voice = async (who: string, path: string) => (await call(who, 'GET', path)).body.interview;
+        interviews.find(i => i.roomId === COMPANY).setup = { roundMinutes: 45 };
+        expect((await voice('int', '/2')).voice).toBeNull(); // no voice on this server
+        expect(interviewMinutes).not.toHaveBeenCalled();
+        vi.stubEnv('LIVEKIT_API_KEY', 'k');
+        vi.stubEnv('LIVEKIT_API_SECRET', 's');
+        try {
+            interviewMinutes.mockResolvedValue({ minutes: 0, again: new Date(0) });
+            for (const who of ['owner', 'int']) {
+                expect((await voice(who, '/2')).voice).toEqual({ minutes: 0, again: new Date(0).toISOString() });
+                expect(interviewMinutes).toHaveBeenLastCalledWith(who, COMPANY, { adminId: 'owner', roundMinutes: 45 });
+            }
+            interviewMinutes.mockClear();
+            for (const [who, path] of [['cand', '/2'], ['owner', '/1'], ['guest', '/1'], ['int', '/2?only=interview']] as const) {
+                expect(await voice(who, path)).not.toHaveProperty('voice');
+            }
+            expect(interviewMinutes).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it('someone practising alone sees their own unshared AI review', async () => {
@@ -509,6 +534,9 @@ describe('planning', () => {
         expect(res).toMatchObject({ status: 200, body: { interview: { shownProblem: shown } } });
         expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toEqual(shown);
         expect(onAiChanged).toHaveBeenCalledExactlyOnceWith(COMPANY);
+        // Taking it away changes nothing for the AI, which keeps the last one
+        expect((await call('int', 'PUT', '/2/shown-problem', { shown: null }, toggleBase)).status).toBe(200);
+        expect(onAiChanged).toHaveBeenCalledTimes(1);
     });
 
     it('a chosen question takes the place of a shown problem', async () => {
@@ -972,11 +1000,16 @@ describe('AI interviewer', () => {
         expect((await call('int', 'PUT', '/2/ai', { enabled: false })).status).toBe(502);
     });
 
-    it('showing a problem in the real app reaches its voice call', async () => {
+    it('showing a problem and pausing in the real app reach its voice call', async () => {
         Object.assign(rooms.find(r => r.id === COMPANY), { track: null, problemId: null });
         Object.assign(interviews.find(i => i.roomId === COMPANY), { aiEnabled: true, startedAt: new Date() });
         await call('int', 'PUT', '/2/shown-problem', { shown: { screen: 'dsa', problemId: 'two-sum' } });
-        await vi.waitFor(() => expect(updateRoomMetadata).toHaveBeenCalledWith('interview-2', JSON.stringify({ aiEnabled: true, round: 'dsa', problemId: 'two-sum' })));
+        const info = { aiEnabled: true, round: 'dsa', problemId: 'two-sum' };
+        await vi.waitFor(() => expect(updateRoomMetadata).toHaveBeenLastCalledWith('interview-2', JSON.stringify({ ...info, paused: false })));
+        expect((await call('int', 'PUT', '/2/ai/paused', { paused: true })).body).toEqual({ aiPaused: true });
+        expect(updateRoomMetadata).toHaveBeenLastCalledWith('interview-2', JSON.stringify({ ...info, paused: true }));
+        updateRoomMetadata.mockRejectedValueOnce(new Error('offline'));
+        expect((await call('int', 'PUT', '/2/ai/paused', { paused: false })).status).toBe(502);
     });
 
     const ai = (who: string, enabled: unknown, room = COMPANY) => call(who, 'PUT', `/${room}/ai`, { enabled }, toggleBase);
@@ -984,10 +1017,10 @@ describe('AI interviewer', () => {
     it('tells the candidate each time it changes', async () => {
         const seen = async () => (await call('cand', 'GET', '/2')).body.interview.aiEnabled;
         expect(await seen()).toBe(false);
-        expect((await ai('int', true)).body).toEqual({ aiEnabled: true });
+        expect((await ai('int', true)).body).toEqual({ aiEnabled: true, aiPaused: false });
         expect(await seen()).toBe(true);
         expect(onAiDisabled).not.toHaveBeenCalled();
-        expect((await ai('owner', false)).body).toEqual({ aiEnabled: false });
+        expect((await ai('owner', false)).body).toEqual({ aiEnabled: false, aiPaused: false });
         expect(await seen()).toBe(false);
         expect(onAiDisabled).toHaveBeenCalledExactlyOnceWith(COMPANY);
     });
@@ -1012,5 +1045,73 @@ describe('AI interviewer', () => {
 
     it('refuses anything but true or false', async () => {
         expect((await ai('owner', 'yes')).status).toBe(400);
+        expect((await pause('owner', 'yes')).status).toBe(400);
+    });
+
+    const pause = (who: string, paused: unknown, room = COMPANY) => call(who, 'PUT', `/${room}/ai/paused`, { paused }, toggleBase);
+    const company = () => interviews.find(i => i.roomId === COMPANY);
+
+    it.each([
+        ['owner', COMPANY, 200], ['int', COMPANY, 200], ['cand', COMPANY, 403], ['outsider', COMPANY, 403], ['', COMPANY, 403],
+        ['owner', SOLO, 409], ['guest', SOLO, 403]
+    ])('a pause from %s in room %i gets %i', async (who, room, status) => {
+        interviews.forEach(i => { i.aiEnabled = true; });
+        const res = await pause(who, true, room);
+        expect(res.status).toBe(status);
+        const isPaused = status === 200;
+        expect(interviews.map(i => i.aiPaused)).toEqual([false, isPaused, false]);
+        expect(onAiChanged).toHaveBeenCalledTimes(isPaused ? 1 : 0);
+        if (isPaused) expect(res.body).toEqual({ aiPaused: true });
+    });
+
+    it('the candidate sees a pause, and turning the AI on ends it, also in a running call', async () => {
+        const seen = async () => (await call('cand', 'GET', '/2')).body.interview.aiPaused;
+        company().aiEnabled = true;
+        await pause('int', true);
+        expect(await seen()).toBe(true);
+        expect((await pause('int', false)).body).toEqual({ aiPaused: false });
+        expect(await seen()).toBe(false);
+        await pause('int', true);
+        onAiChanged.mockClear();
+        onAiChanged.mockImplementation(() => new Promise(() => {})); // it does not wait for the voice service
+        expect((await ai('owner', true)).body).toEqual({ aiEnabled: true, aiPaused: false });
+        expect(await seen()).toBe(false);
+        expect(onAiChanged).toHaveBeenCalledExactlyOnceWith(COMPANY);
+    });
+
+    it('practice has no call that could hear of it, and practice of a DSA problem has no AI at all', async () => {
+        expect((await ai('owner', true, SOLO)).body).toEqual({ aiEnabled: true, aiPaused: false });
+        interviews = [];
+        expect((await ai('owner', true)).status).toBe(404);
+        expect((await pause('owner', true)).status).toBe(404);
+        expect(onAiChanged).not.toHaveBeenCalled();
+    });
+
+    it('an AI that is off cannot be paused', async () => {
+        expect(await pause('int', true)).toMatchObject({ status: 409, body: { message: 'The AI interviewer is off for this interview' } });
+        expect(company().aiPaused).toBe(false);
+        expect(onAiChanged).not.toHaveBeenCalled();
+    });
+
+    it('says so when the voice service did not hear of a pause, and the same press works again', async () => {
+        company().aiEnabled = true;
+        for (const [paused, message] of [[true, 'has to pause'], [false, 'can go on']] as const) {
+            onAiChanged.mockRejectedValueOnce(new Error('PRIVATE-livekit'));
+            const failed = await pause('int', paused);
+            expect(failed).toMatchObject({ status: 502, body: { message: expect.stringContaining(message) } });
+            expect(failed.text).not.toContain('PRIVATE-');
+            expect(company().aiPaused).toBe(paused);
+            onAiChanged.mockClear();
+            expect((await pause('int', paused)).status).toBe(200);
+            expect(onAiChanged).toHaveBeenCalledTimes(1);
+        }
+    });
+
+    it('the next candidate gets the AI too, but not the pause', async () => {
+        Object.assign(company(), { aiEnabled: true, aiPaused: true });
+        expect((await call('int', 'POST', '/2/again')).status).toBe(201);
+        const { create } = db.room.create.mock.calls[0]![0].data.interview;
+        expect(create.aiEnabled).toBe(true);
+        expect(create).not.toHaveProperty('aiPaused');
     });
 });

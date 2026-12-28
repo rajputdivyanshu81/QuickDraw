@@ -1,7 +1,7 @@
 import { RoomServiceClient, ServerError } from 'livekit-server-sdk';
 import { prismaClient } from '@repo/db/client';
 import type { RoomAccessRole } from '@repo/db/access';
-import { candidatePhase, interviewTimes } from '@repo/db/interview-access';
+import { candidatePhase, canControlInterview, interviewTimes } from '@repo/db/interview-access';
 import { problemOf, readSetup, topicOf, type Topic } from './problem.js';
 
 export const AI_OFF_MESSAGE = 'The AI interviewer is off for this interview';
@@ -13,6 +13,8 @@ const ONLY_LOOKING = 'You can only look at this board, so you cannot talk to the
 const WAIT_SECONDS = 120;
 /** How often one change is written into a call, when more changes come in the meantime. Each of them does this too. */
 const MAX_WRITES = 5;
+/** LiveKit's library tries three times. Together that has to be less than the 20 seconds that a browser waits for us. */
+const ANSWER_SECONDS = 5;
 
 /** The LiveKit room that holds the AI interviewer. Nothing else uses it. */
 export const aiRoomName = (roomId: number) => `interview-${roomId}`;
@@ -20,10 +22,13 @@ export const aiRoomName = (roomId: number) => `interview-${roomId}`;
 export const voiceRoomOf = (userId: string, roomId: number | null) => roomId === null ? `interview-${userId}` : aiRoomName(roomId);
 export const voiceIdentity = (userId: string) => `User-${userId}`;
 
+/** Whether this server has a voice for the AI at all. */
+export const isVoiceReady = () => !!(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET);
+
 function liveKitRooms() {
     const url = process.env.LIVEKIT_URL;
     if (!url) throw new Error('LIVEKIT_URL is missing in environment');
-    return new RoomServiceClient(url, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET);
+    return new RoomServiceClient(url, process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, { requestTimeout: ANSWER_SECONDS });
 }
 
 const isNotFound = (e: unknown) => e instanceof ServerError && e.code === 'not_found';
@@ -53,7 +58,7 @@ function findRoom(id: number) {
         where: { id },
         select: {
             adminId: true, track: true, problemId: true, visibility: true,
-            interview: { select: { aiEnabled: true, setup: true, ...interviewTimes } }
+            interview: { select: { aiEnabled: true, aiPaused: true, setup: true, ...interviewTimes } }
         }
     });
 }
@@ -88,6 +93,8 @@ export type AiInterviewerSetup =
         allowed: true;
         /** null when somebody practises. */
         interview: { adminId: string; roundMinutes: number } | null;
+        /** Interviewers only listen: the AI talks with the candidate. */
+        canSpeak: boolean;
         /** What the agent is told. It is signed into the voice token. */
         info: Record<string, unknown>;
     };
@@ -113,6 +120,8 @@ export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole)
     return {
         allowed: true,
         interview: isPrivate ? { adminId: room.adminId, roundMinutes: readSetup(room.interview?.setup).roundMinutes } : null,
+        // Who practises alone is OWNER too
+        canSpeak: !isPrivate || !canControlInterview(role),
         info: { track: room.track, problemId: room.problemId, private: isPrivate, role, ...(brief && { brief }) }
     };
 }
@@ -121,7 +130,14 @@ export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole)
  * What stands in the voice call of an interview. A token cannot be taken back, so the agent also needs a permission that
  * can be: only the server can write the metadata of a LiveKit room, and it goes away with the room.
  */
-const callInfo = (topic: Topic) => JSON.stringify({ aiEnabled: true, ...topic });
+const callInfo = (topic: Topic, paused: boolean) => JSON.stringify({ aiEnabled: true, ...topic, paused });
+
+/** What the call is about now, as LiveKit has it. null: there is no call. */
+async function topicOfCall(roomId: number): Promise<Topic | null> {
+    const [call] = await liveKitRooms().listRooms([aiRoomName(roomId)]);
+    const { round, problemId = null }: Partial<Topic> = JSON.parse(call?.metadata || '{}');
+    return round ? { round, problemId } : null;
+}
 
 /**
  * Writes what the database says into the call. An interviewer can change it faster than LiveKit answers, so this looks
@@ -136,9 +152,9 @@ async function writeCallInfo(roomId: number, isAllowed: boolean): Promise<string
             if (isAllowed) await stopAiInterviewer(roomId);
             return reason;
         }
-        const topic = topicIn(room!);
-        const info = topic && callInfo(topic);
-        // Without a problem the AI keeps the last one
+        // When the interviewer takes the problem away, the AI keeps the last one
+        const topic = topicIn(room!) ?? await topicOfCall(roomId);
+        const info = topic && callInfo(topic, room!.interview!.aiPaused);
         if (!info || info === written) return null;
         try {
             await liveKitRooms().updateRoomMetadata(aiRoomName(roomId), info);
@@ -160,12 +176,13 @@ export async function openAiInterviewer(roomId: number): Promise<string | null> 
     const room = await findRoom(roomId);
     const topic = room && topicIn(room);
     if (!topic) return NO_PROBLEM;
-    await liveKitRooms().createRoom({ name: aiRoomName(roomId), metadata: callInfo(topic), departureTimeout: WAIT_SECONDS });
+    const metadata = callInfo(topic, !!room.interview?.aiPaused);
+    await liveKitRooms().createRoom({ name: aiRoomName(roomId), metadata, departureTimeout: WAIT_SECONDS });
     // Also when it was open already: then LiveKit may not have taken the new text
     return writeCallInfo(roomId, true);
 }
 
-/** Tells a running call that something changed, such as the problem. Throws when LiveKit does not answer. */
+/** Tells a running call that the problem or the pause changed. Throws when LiveKit does not answer. */
 export async function tellAiInterviewer(roomId: number): Promise<void> {
     await writeCallInfo(roomId, false);
 }

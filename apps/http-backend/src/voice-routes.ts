@@ -22,7 +22,7 @@ const NO_MINUTES: Record<Limit, () => string> = {
 
 /** What the person may do in this room. Without a room they talk to the AI alone. */
 async function roomFor(userId: string, roomName: string | undefined): Promise<{ roomId: number | null; setup: AiInterviewerSetup }> {
-    if (roomName === undefined) return { roomId: null, setup: { allowed: true, interview: null, info: {} } };
+    if (roomName === undefined) return { roomId: null, setup: { allowed: true, interview: null, canSpeak: true, info: {} } };
     const access = await getRoomAccess(prismaClient, userId, roomName.replace(/^interview-/, ''));
     if (access.status === 'missing') throw new HttpError(404, 'Room not found');
     if (access.status === 'denied') throw new HttpError(403, 'You do not have access to this room');
@@ -56,7 +56,8 @@ export function createVoiceRouter(): Router {
             // The server picks the voice room. Whoever holds this token can listen in.
             const roomName = voiceRoomOf(userId, roomId), identity = voiceIdentity(userId);
             const token = new AccessToken(key, secret, { identity, name: identity, metadata: JSON.stringify({ ...setup.info, endsAt: call.endsAt.toISOString() }), ttl: TOKEN_SECONDS });
-            token.addGrant({ roomJoin: true, room: roomName, canPublish: true, canSubscribe: true });
+            // Data is written out, because the AI key of an interviewer goes that way
+            token.addGrant({ roomJoin: true, room: roomName, canPublish: setup.canSpeak, canPublishData: true, canSubscribe: true });
             return { token: await token.toJwt(), roomName, url, call: { id: call.id, msLeft: msUntil(call.endsAt) } };
         } catch (e) {
             await cancelVoiceCall(call.id);

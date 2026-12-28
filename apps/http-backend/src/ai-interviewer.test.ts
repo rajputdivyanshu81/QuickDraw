@@ -3,7 +3,9 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({ user: { upsert: vi.fn() }, room: { findUnique: vi.fn() } }));
-const livekit = vi.hoisted(() => ({ createRoom: vi.fn(), updateRoomMetadata: vi.fn(), deleteRoom: vi.fn(), getParticipant: vi.fn(), removeParticipant: vi.fn() }));
+const livekit = vi.hoisted(() => ({
+    createRoom: vi.fn(), listRooms: vi.fn(), updateRoomMetadata: vi.fn(), deleteRoom: vi.fn(), getParticipant: vi.fn(), removeParticipant: vi.fn()
+}));
 const minutes = vi.hoisted(() => ({ startVoiceCall: vi.fn(), cancelVoiceCall: vi.fn(), noteVoiceCall: vi.fn() }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t }) }));
@@ -19,7 +21,7 @@ let ai: typeof import('./ai-interviewer.js');
 let notFound: Error, down: Error;
 let room: { adminId: string; track: string | null; problemId: string | null; visibility: string };
 /** What the database says about the interview. Each look takes the next one, and the last one stays. null: there is no row. */
-let looks: ({ aiEnabled?: boolean; startedAt?: Date | null; stageEndsAt?: Date | null; endedAt?: Date | null; setup?: object } | null)[];
+let looks: ({ aiEnabled?: boolean; aiPaused?: boolean; startedAt?: Date | null; stageEndsAt?: Date | null; endedAt?: Date | null; setup?: object } | null)[];
 const ENDS = new Date(Date.now() + 90 * 60_000), AT_THE_END = ENDS.toISOString();
 /** About how long is left until then. */
 const aboutThat = (ms: unknown) => typeof ms === 'number' && ms > 80 * 60_000 && ms <= 90 * 60_000;
@@ -47,12 +49,13 @@ beforeEach(() => {
     db.room.findUnique.mockImplementation(async ({ select }: any) => {
         if (!select.members) {
             const look = looks.length > 1 ? looks.shift()! : looks[0]!;
-            return { ...room, interview: look && { aiEnabled: true, startedAt: new Date(), stageEndsAt: null, endedAt: null, setup: { roundMinutes: 45 }, ...look } };
+            return { ...room, interview: look && { aiEnabled: true, aiPaused: false, startedAt: new Date(), stageEndsAt: null, endedAt: null, setup: { roundMinutes: 45 }, ...look } };
         }
         const role = { cand: 'CANDIDATE', boss: 'INTERVIEWER', viewer: 'VIEWER' }[select.members.where.userId as string];
         return { id: 7, adminId: 'owner', visibility: room.visibility, shareKey: 'x', members: role ? [{ role }] : [] };
     });
     livekit.createRoom.mockImplementation(async (options: object) => options);
+    livekit.listRooms.mockResolvedValue([]);
     minutes.startVoiceCall.mockResolvedValue({ id: 'call-1', endsAt: ENDS });
     minutes.noteVoiceCall.mockResolvedValue({ roomId: 7, endsAt: ENDS });
 });
@@ -79,7 +82,7 @@ const withoutQuestion = (...rows: typeof looks) => {
     company(...rows);
     Object.assign(room, { track: null, problemId: null });
 };
-const about = (round: string, problemId: string) => JSON.stringify({ aiEnabled: true, round, problemId });
+const about = (round: string, problemId: string, paused = false) => JSON.stringify({ aiEnabled: true, round, problemId, paused });
 
 describe('a ticket for the voice', () => {
     it.each([[null, null], ['HLD', 'url-shortener']])('solo room with track %s: the agent is told what it is about, and when the call ends', async (track, problemId) => {
@@ -139,14 +142,36 @@ describe('a ticket for the voice', () => {
     it('interview with the AI on: allowed, and the room carries the permission', async () => {
         company();
         room.track = 'HLD';
-        const { status, metadata } = await voice('cand');
+        const { status, metadata, claims } = await voice('cand');
         expect(status).toBe(200);
+        expect(claims.video).toMatchObject({ canPublish: true, canPublishData: true, canSubscribe: true });
         expect(metadata).toEqual({ track: 'HLD', problemId: 'parking-lot', private: true, role: 'CANDIDATE', endsAt: AT_THE_END });
         expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'cand', roomId: 7, interview: { adminId: 'owner', roundMinutes: 45 } });
         // LiveKit waits two minutes for somebody who reloads the page
         expect(livekit.createRoom).toHaveBeenCalledWith({ name: 'interview-7', metadata: about('hld', 'parking-lot'), departureTimeout: 120 });
         // The call may be open already, with an older text
         expect(livekit.updateRoomMetadata).toHaveBeenCalledExactlyOnceWith('interview-7', about('hld', 'parking-lot'));
+    });
+
+    it.each([['owner', 'OWNER'], ['boss', 'INTERVIEWER']])('interview: the interviewer (%s) has no microphone, but can send the AI key', async (user, role) => {
+        company();
+        const { claims, metadata } = await voice(user);
+        expect(claims.video).toMatchObject({ canPublish: false, canPublishData: true, canSubscribe: true });
+        expect(metadata.role).toBe(role);
+    });
+
+    it('interview with a paused AI: it is still paused when the candidate reloads', async () => {
+        company({ aiPaused: true });
+        expect((await voice('cand')).status).toBe(200);
+        const paused = about('lld', 'parking-lot', true);
+        expect(livekit.createRoom).toHaveBeenCalledWith(expect.objectContaining({ metadata: paused }));
+        expect(livekit.updateRoomMetadata).toHaveBeenCalledExactlyOnceWith('interview-7', paused);
+    });
+
+    it('interview that is paused while the token is being made: the call hears of it', async () => {
+        company({}, {}, {}, { aiPaused: true });
+        await voice('cand');
+        expect(livekit.updateRoomMetadata).toHaveBeenLastCalledWith('interview-7', about('lld', 'parking-lot', true));
     });
 
     it('interview without a chosen question: nobody gets one before a problem is shown, and it costs nothing', async () => {
@@ -275,11 +300,30 @@ describe('telling a running call', () => {
         expect(livekit.createRoom).not.toHaveBeenCalled();
     });
 
-    it('nothing when the problem was taken away, so the AI keeps the last one', async () => {
-        withoutQuestion();
+    it('about a pause, and that it can go on', async () => {
+        for (const aiPaused of [true, false]) {
+            company({ aiPaused });
+            await ai.tellAiInterviewer(7);
+            expect(livekit.updateRoomMetadata).toHaveBeenLastCalledWith('interview-7', about('lld', 'parking-lot', aiPaused));
+        }
+    });
+
+    it('about a pause when the problem was taken away: the AI keeps the last one', async () => {
+        withoutQuestion({ aiPaused: true });
+        livekit.listRooms.mockResolvedValue([{ metadata: about('dsa', 'two-sum') }]);
+        await ai.tellAiInterviewer(7);
+        expect(livekit.listRooms).toHaveBeenCalledWith(['interview-7']);
+        expect(livekit.updateRoomMetadata).toHaveBeenCalledExactlyOnceWith('interview-7', about('dsa', 'two-sum', true));
+        expect(livekit.deleteRoom).not.toHaveBeenCalled();
+    });
+
+    it.each([['no call', []], ['a call that never had one', [{ metadata: '' }]]])('nothing without a problem and with %s', async (_, calls) => {
+        withoutQuestion({ aiPaused: true });
+        livekit.listRooms.mockResolvedValue(calls);
         await ai.tellAiInterviewer(7);
         expect(livekit.updateRoomMetadata).not.toHaveBeenCalled();
-        expect(livekit.deleteRoom).not.toHaveBeenCalled();
+        livekit.listRooms.mockRejectedValue(down);
+        await expect(ai.tellAiInterviewer(7)).rejects.toThrow('down');
     });
 
     it.each([['off', { aiEnabled: false }], ['not started', { startedAt: null }], ['finished', { endedAt: new Date() }]])('%s: LiveKit is not even asked', async (_, look) => {

@@ -181,3 +181,4 @@ export const ClueSchema = z.object({
 export const CluesUsedSchema = z.record(z.string(), z.number().int().min(0));
 
 export const AiToggleSchema = z.object({ enabled: z.boolean() });
+export const AiPauseSchema = z.object({ paused: z.boolean() });
