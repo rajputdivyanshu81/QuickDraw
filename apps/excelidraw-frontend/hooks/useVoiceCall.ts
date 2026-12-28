@@ -38,7 +38,11 @@ export function useVoiceCall(roomId: string) {
         setMessage(why);
     }, []);
 
+    const isBusy = useRef(false);
     const start = useCallback(async () => {
+        // React runs effects twice in development, and the server counts each start
+        if (isBusy.current) return;
+        isBusy.current = true;
         setIsStarting(true);
         setMessage(null);
         try {
@@ -58,6 +62,7 @@ export function useVoiceCall(roomId: string) {
             console.error(e);
             setMessage(FAILED);
         } finally {
+            isBusy.current = false;
             setIsStarting(false);
         }
     }, [roomId]);

@@ -9,24 +9,33 @@ const lk = vi.hoisted(() => ({
     isSpeaking: false,
     /** What LiveKit calls when the connection ends. */
     ended: (_reason?: number) => { },
-    login: 'jwt'
+    login: 'jwt',
+    state: 'listening',
+    /** The other people in the call, and what the server wrote into it. */
+    people: [] as { metadata?: string }[],
+    metadata: undefined as string | undefined,
+    /** Whether the call opens the microphone. */
+    audio: undefined as unknown
 }));
 vi.mock('@clerk/nextjs', () => ({ useAuth: () => ({ userId: 'me', getToken: async () => lk.login }) }));
 vi.mock('@livekit/components-styles', () => ({}));
 vi.mock('@livekit/components-react', () => {
     const room = { localParticipant: { sendText: lk.sendText } };
     return {
-        LiveKitRoom: ({ children, onDisconnected }: { children: React.ReactNode; onDisconnected: (reason?: number) => void }) => {
-            lk.ended = onDisconnected;
+        LiveKitRoom: ({ children, onDisconnected, audio }: { children: React.ReactNode; onDisconnected: (reason?: number) => void; audio: unknown }) => {
+            Object.assign(lk, { ended: onDisconnected, audio });
             return <div data-testid="call">{children}</div>;
         },
         RoomAudioRenderer: () => null,
         BarVisualizer: () => null,
-        VoiceAssistantControlBar: () => null,
+        MediaDeviceMenu: () => null,
+        TrackToggle: () => <button>Microphone</button>,
         useRoomContext: () => room,
         useLocalParticipant: () => room,
         useIsSpeaking: () => lk.isSpeaking,
-        useVoiceAssistant: () => ({ state: 'listening', agent: lk.agent })
+        useRemoteParticipants: () => lk.people,
+        useRoomInfo: () => ({ metadata: lk.metadata }),
+        useVoiceAssistant: () => ({ state: lk.state, agent: lk.agent })
     };
 });
 
@@ -42,8 +51,15 @@ const agent = { identity: 'agent-1' };
 const ai = { provider: 'anthropic', apiKey: 'sk-ant-my-own-key', model: 'claude-opus-5-6' } as const;
 type Props = React.ComponentProps<typeof VoiceInterviewer>;
 const show = (props: Partial<Props> = {}) => act(async () => root.render(<VoiceInterviewer roomId="1" {...props} />));
+/** The button in the rail. */
 const start = () => act(async () => { box.querySelector('button')!.click(); });
 const inCall = () => box.querySelector('[data-testid=call]') !== null;
+const buttons = () => [...box.querySelectorAll('button')].map((b) => b.textContent || b.getAttribute('aria-label'));
+const press = (name: string) => act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
+const calls = { joined: vi.fn(), pause: vi.fn() };
+/** What the room says about the AI in a company interview. */
+const as = (role: 'interviewer' | 'candidate', change: Partial<NonNullable<Props['interview']>> = {}): Partial<Props> =>
+    ({ interview: { role, runs: true, joins: false, onJoined: calls.joined, isPaused: false, onPause: calls.pause, ...change } });
 const MINUTE = 60_000;
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 /** The signs of life that were sent: whether each said that the person leaves, and with which login. */
@@ -61,7 +77,7 @@ beforeEach(() => {
     fetchMock.mockImplementation(async (url: string) => url.endsWith('/token')
         ? { ok: ticket.ok, json: async () => ticket.body }
         : { ok: true, json: async () => ({ msLeft }) });
-    Object.assign(lk, { agent: undefined, isSpeaking: false, login: 'jwt' });
+    Object.assign(lk, { agent: undefined, isSpeaking: false, login: 'jwt', state: 'listening', people: [], metadata: undefined, audio: undefined });
     saveAiSettings('me', ai);
     box = document.createElement('div');
     root = createRoot(box);
@@ -73,8 +89,8 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-it('off: shows nothing', async () => {
-    await show({ aiAvailable: false });
+it.each(['interviewer', 'candidate'] as const)('off: shows nothing to the %s', async (role) => {
+    await show(as(role, { runs: false }));
     expect(box.innerHTML).toBe('');
     expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -85,23 +101,146 @@ it('solo: does not start until the button is pressed', async () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(box.querySelector('button')!.title).toBe('Start AI Interview');
     await start();
-    expect(inCall()).toBe(true);
+    expect([inCall(), lk.audio]).toEqual([true, true]);
+    expect(buttons()).toEqual(['AI voice', 'Hide the AI panel', 'Microphone', 'Leave']);
+    await press('Leave');
+    expect([inCall(), buttons()]).toEqual([false, ['AI voice']]);
 });
 
-it('on: everyone sees it, even before joining the call', async () => {
-    await show({ aiAvailable: true });
-    expect(box.textContent).toContain('AI interviewer is on');
+it.each(['interviewer', 'candidate'] as const)('on: the %s sees it, even before joining the call', async (role) => {
+    await show(as(role));
+    expect(box.querySelector('.sr-only')!.textContent).toBe('AI interviewer is on');
     expect(inCall()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it('turned off midway: leaves, and does not rejoin by itself when turned on again', async () => {
-    await show({ aiAvailable: true });
+    await show(as('interviewer'));
     await start();
     expect(inCall()).toBe(true);
-    await show({ aiAvailable: false });
+    await show(as('interviewer', { runs: false }));
     expect(box.innerHTML).toBe('');
-    await show({ aiAvailable: true });
+    await show(as('interviewer'));
     expect(inCall()).toBe(false);
+});
+
+describe('an interviewer', () => {
+    it('joins by itself after the last press, only once and without a microphone', async () => {
+        await show(as('interviewer', { joins: true }));
+        await show(as('interviewer', { joins: true }));
+        expect([inCall(), lk.audio]).toEqual([true, false]);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(calls.joined).toHaveBeenCalledTimes(1);
+        await show(as('interviewer'));
+        expect(buttons()).toEqual(['AI is on', 'Hide the AI panel', 'Pause AI', 'Stop listening']);
+
+        await press('Stop listening');
+        await pass(5 * MINUTE);
+        expect([inCall(), buttons()]).toEqual([false, ['Listen in']]);
+        await press('Listen in');
+        expect([inCall(), lk.audio]).toEqual([true, false]);
+    });
+
+    it('without a key is asked for one, and joins once it is there', async () => {
+        removeAiSettings('me', 'anthropic');
+        await show(as('interviewer', { joins: true }));
+        expect([inCall(), fetchMock.mock.calls, calls.joined.mock.calls]).toEqual([false, [], []]);
+        expect(box.querySelector('a')!.textContent).toBe('Add your AI key');
+        await act(async () => saveAiSettings('me', ai));
+        expect(inCall()).toBe(true);
+        expect(calls.joined).toHaveBeenCalledTimes(1);
+    });
+
+    it('without a key can say no, and can still listen in', async () => {
+        removeAiSettings('me', 'anthropic');
+        lk.agent = agent;
+        await show(as('interviewer', { joins: true }));
+        await press('Dismiss');
+        expect(calls.joined).toHaveBeenCalledTimes(1);
+        await show(as('interviewer'));
+        expect(box.querySelector('[role=alert]')).toBeNull();
+        await press('Listen in');
+        expect([inCall(), keyMessages()]).toEqual([true, []]);
+    });
+
+    it('can pause the AI, and sees whether the candidate is there', async () => {
+        const status = () => box.querySelector('[data-testid=call] [role=status]')!.textContent;
+        lk.agent = agent;
+        await show(as('interviewer'));
+        await start();
+        expect(status()).toBe('Waiting for the candidate');
+        lk.people = [{ metadata: 'not JSON' }, { metadata: JSON.stringify({ role: 'CANDIDATE' }) }];
+        lk.state = 'speaking';
+        await show(as('interviewer'));
+        expect(status()).toBe('It hears the candidate, and not you.');
+        expect(box.textContent).toContain('Speaking');
+
+        // The server has saved it, but the call has not heard of it
+        await show(as('interviewer', { isPaused: true }));
+        expect(buttons()).toContain('Go on');
+        expect(box.textContent).not.toMatch(/paused/i);
+        lk.metadata = JSON.stringify({ aiEnabled: true, paused: true });
+        await show(as('interviewer', { isPaused: true }));
+        expect(status()).toMatch(/^Paused\./);
+        expect(box.textContent).not.toContain('Speaking');
+    });
+
+    it('reads that a key is missing only when nobody has given one', async () => {
+        removeAiSettings('me', 'anthropic');
+        Object.assign(lk, { agent, state: 'connecting', people: [{ metadata: JSON.stringify({ role: 'CANDIDATE' }) }] });
+        await show(as('interviewer'));
+        await start();
+        expect(box.textContent).toContain('It needs an AI key from you or another interviewer.');
+        lk.state = 'listening';
+        await show(as('interviewer'));
+        expect(box.textContent).not.toContain('AI key');
+    });
+});
+
+describe('a candidate', () => {
+    const card = () => box.querySelector('[aria-label="Join the AI interviewer"]');
+
+    it('is asked first, reads what the AI gets, and joins with a microphone', async () => {
+        await show(as('candidate'));
+        expect(card()!.textContent).toContain('It hears you and gets your board, notes and code.');
+        expect(card()!.querySelector('a')!.getAttribute('href')).toMatch(/\/docs\/privacy$/);
+        expect(fetchMock).not.toHaveBeenCalled();
+        await press('Join with microphone');
+        expect([inCall(), lk.audio, card()]).toEqual([true, true, null]);
+        expect(buttons()).toEqual(['AI is on', 'Hide the AI panel', 'Microphone', 'Leave']);
+        await press('Leave');
+        expect([inCall(), card()]).toEqual([false, null]);
+    });
+
+    it('can say no, and change their mind', async () => {
+        await show(as('candidate'));
+        await press('Not now');
+        expect([card(), buttons()]).toEqual([null, ['Join AI']]);
+        await show(as('candidate'));
+        expect(card()).toBeNull();
+        await press('Join AI');
+        expect(card()).not.toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('can try again when the server refused', async () => {
+        ticket = { ok: false, body: { message: 'The AI interviewer comes when a problem is shown' } };
+        await show(as('candidate'));
+        await press('Join with microphone');
+        expect(box.querySelector('[role=alert]')!.textContent).toContain('when a problem is shown');
+        expect(card()).not.toBeNull();
+    });
+
+    it('knows why the AI is quiet', async () => {
+        lk.agent = agent;
+        lk.state = 'connecting';
+        await show(as('candidate'));
+        await press('Join with microphone');
+        expect(box.textContent).toContain('An interviewer must be in this call too.');
+        Object.assign(lk, { state: 'listening', metadata: JSON.stringify({ paused: true }) });
+        await show(as('candidate'));
+        expect(box.textContent).toContain('Paused. It hears and says nothing.');
+    });
 });
 
 it('shows why the server refused', async () => {
@@ -162,8 +301,8 @@ describe('the work in the room', () => {
     it('is not sent because time goes by, but when somebody changes the timer', async () => {
         const stage = { name: 'Code', stageEndsAt: new Date(Date.now() + 5 * MINUTE).toISOString(), pausedSeconds: null, offset: 0 };
         work = { ...work, stage };
-        await show({ getWork, aiAvailable: true });
-        await start();
+        await show({ getWork, ...as('candidate') });
+        await press('Join with microphone');
         await pass(MINUTE);
         expect(sent().map((w) => w.stage)).toEqual([{ name: 'Code', secondsLeft: 300, paused: false }]);
         work = { ...work, stage: { ...stage, stageEndsAt: null, pausedSeconds: 240 } };
@@ -174,7 +313,7 @@ describe('the work in the room', () => {
     it('is sent again when it did not arrive, and to a new AI', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => { });
         lk.sendText.mockRejectedValueOnce(new Error('offline'));
-        await show({ getWork, bringsKey: false });
+        await show({ getWork });
         await start();
         expect([sent().length, error.mock.calls.length]).toEqual([1, 1]);
         await pass(SEND_INTERVAL_MS);
@@ -182,14 +321,14 @@ describe('the work in the room', () => {
         await pass(10_000);
         expect(sent()).toHaveLength(2);
         lk.agent = { identity: 'agent-2' };
-        await show({ getWork, bringsKey: false });
+        await show({ getWork });
         expect(sent()).toHaveLength(3);
         expect(messages(WORKSPACE_TOPIC)[2]![1].destinationIdentities).toEqual(['agent-2']);
         error.mockRestore();
     });
 
     it('stays here when it is not the work that counts', async () => {
-        await show({ aiAvailable: true });
+        await show(as('interviewer'));
         await start();
         await pass(10_000);
         expect(sent()).toEqual([]);
@@ -221,8 +360,8 @@ it('without a key: asks for one instead of starting, and starts once it is added
 
 it('candidate in a company interview: joins without a key and never sends theirs', async () => {
     lk.agent = { identity: 'agent-1' };
-    await show({ aiAvailable: true, bringsKey: false });
-    await start();
+    await show(as('candidate'));
+    await press('Join with microphone');
     expect(inCall()).toBe(true);
     expect(keyMessages()).toEqual([]);
 });
@@ -235,9 +374,9 @@ it('not offered on this screen: no button, but it comes back', async () => {
 });
 
 it('not offered on this screen: still says that the AI is on', async () => {
-    await show({ offered: false, aiAvailable: true });
+    await show({ offered: false, ...as('interviewer') });
     expect(box.querySelector('[role=status]')!.textContent).toBe('AI interviewer is on');
-    await show({ offered: false, aiAvailable: false });
+    await show({ offered: false, ...as('interviewer', { runs: false }) });
     expect(box.innerHTML).toBe('');
 });
 
@@ -317,7 +456,7 @@ it('leaves when the server says that the call is over, and stays when it does no
 
 it('ends when its time is over, and follows what the server says about it', async () => {
     lk.agent = agent;
-    await show({ aiAvailable: true });
+    await show(as('interviewer'));
     ticket.body = { token: 't', url: 'wss://x', call: { id: 'c1', msLeft: 10 * MINUTE } };
     msLeft = 5 * MINUTE;
     await start();
@@ -346,14 +485,18 @@ it.each([
     expect(box.querySelector('[role=alert]')!.textContent).toContain(text);
 });
 
-it('no AI comes: leaves after a minute, because waiting uses up minutes too', async () => {
-    await show({ aiAvailable: true });
-    await start();
+it.each([
+    ['practice', {}, 'Start it again in half a minute.'],
+    ['an interviewer', as('interviewer', { joins: true }), 'Turn it off and on again'],
+    ['a candidate', as('candidate'), 'Tell your interviewer.']
+])('no AI comes: %s leaves after a minute, because waiting uses up minutes too', async (_, props, advice) => {
+    await show(props);
+    if (!inCall()) await (props.interview ? press('Join with microphone') : start());
     await pass(MINUTE - 1);
     expect(inCall()).toBe(true);
     await pass(1);
     expect(inCall()).toBe(false);
-    expect(box.textContent).toContain('The AI interviewer did not come');
+    expect(box.querySelector('[role=alert]')!.textContent).toContain(`The AI interviewer did not come. ${advice}`);
 });
 
 describe('five quiet minutes', () => {
@@ -392,7 +535,7 @@ describe('five quiet minutes', () => {
     });
 
     it('interview: never asks, because a person watches the time', async () => {
-        await begin({ aiAvailable: true });
+        await begin(as('interviewer'));
         await pass(10 * MINUTE);
         expect(asks()).toBe(false);
         expect(inCall()).toBe(true);

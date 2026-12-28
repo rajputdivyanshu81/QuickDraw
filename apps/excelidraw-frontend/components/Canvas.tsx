@@ -7,6 +7,7 @@ import { useAuth, useUser } from "@clerk/nextjs";
 import { Eye, MessageSquare } from "lucide-react";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
 import type { RoomAccessMessage } from "@repo/common/share";
+import type { InterviewState } from "@repo/common/types";
 import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
 import { DARK_SHEET, LIGHT_SHEET } from "@/draw/ink";
 import type { Shape } from "@/draw/shapes";
@@ -38,6 +39,7 @@ import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { RequirementStrip } from "./interview/RequirementStrip";
 import { StageBar } from "./interview/StageBar";
 import { WaitingPanel } from "./interview/WaitingPanel";
+import { useAiInterview } from "@/hooks/useAiInterview";
 import { useDsaProgress } from "@/hooks/useDsaProgress";
 import { errorMessage } from "@/lib/interviews-api";
 import { useInterviewsApi, type InterviewStatus } from "@/hooks/useInterviews";
@@ -173,6 +175,11 @@ export function Canvas({
         if (to !== "board") setViews((all) => ({ ...all, [to]: "both" }));
     };
 
+    /** The last state that the server sent. */
+    const [said, setSaid] = useState<InterviewState | null>(null);
+    const [isShowing, setIsShowing] = useState(false);
+    const aiInterview = useAiInterview({ interview, live, said, isShowing });
+
     const [showError, setShowError] = useState<string | null>(null);
     const showing = useRef(0);
     /** An interviewer picks a problem, and the candidate sees it. */
@@ -180,6 +187,8 @@ export function Canvas({
         if (screen === "board") return;
         const next = problemId ? { screen, problemId } : null, id = ++showing.current;
         setShowError(null);
+        if (next) aiInterview.did("problem");
+        setIsShowing(true);
         patchInterview({ shownProblem: next });
         try {
             const { interview: saved } = await api.showProblem(roomId, next);
@@ -191,18 +200,23 @@ export function Canvas({
             if (id !== showing.current) return;
             patchInterview({ shownProblem: shown });
             setShowError(`The candidate does not see this problem. ${errorMessage(e)}`);
+        } finally {
+            if (id === showing.current) setIsShowing(false);
         }
     };
     // The socket says that something changed, and the problem itself comes over HTTP
     const followsProblem = isCompany && !track;
     useEffect(() => {
-        if (!followsProblem) return;
+        if (!isCompany) return;
         const onMessage = (event: MessageEvent) => {
-            if (JSON.parse(event.data).type === "interview_state") void refreshInterview();
+            const data = JSON.parse(event.data);
+            if (data.type !== "interview_state") return;
+            setSaid(data);
+            if (followsProblem) void refreshInterview();
         };
         socket.addEventListener("message", onMessage);
         return () => socket.removeEventListener("message", onMessage);
-    }, [followsProblem, refreshInterview, socket]);
+    }, [followsProblem, isCompany, refreshInterview, socket]);
     // A candidate is taken to a new problem at once
     const newProblem = isGivenProblem && shown ? `${shown.screen} ${shown.problemId}` : null;
     useEffect(() => {
@@ -225,6 +239,8 @@ export function Canvas({
     const panelStatus = {
         ...status,
         patch: (change: Parameters<typeof patchInterview>[0]) => {
+            // Only the switch sends this
+            if (change.aiEnabled) aiInterview.did("on");
             patchInterview(change);
             announce();
         },
@@ -310,9 +326,6 @@ export function Canvas({
     const [sharing, setSharing] = useState(false);
     // A company interview has invitations. There, and as a guest on an older board, the address is all there is to share.
     const canShare = access && (interview ? interview.mode === "solo" : status.refused) && access.role !== "GUEST";
-    const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
-    // The server gives no voice before the start or after Finish, also to interviewers
-    const aiCanTalk = aiEnabled && !!live?.startedAt && !live.endedAt;
     // With our own video nobody needs to share this window
     const call = useRoomCall();
     const callView = useCallView(!!interview, isCandidate && interview.mode === "company" && (!call.available || call.external));
@@ -352,7 +365,7 @@ export function Canvas({
 
     // The socket says that something changed. The text of a follow-up comes over HTTP.
     const outdated = !!live && !!interview
-        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled
+        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled || !live.aiPaused !== !interview.aiPaused
             || !live.startedAt !== !interview.startedAt || !live.endedAt !== !interview.endedAt);
     useEffect(() => {
         if (outdated) void refreshInterview();
@@ -626,7 +639,12 @@ export function Canvas({
         >
             {callView.on && <PointerRing />}
             {live && interview && (
-                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onStage={setStage} onPause={setPaused}
+                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onPause={setPaused}
+                    onStage={(stage, minutes) => {
+                        // Without a connection the press does nothing
+                        if (stage !== "DONE" && socket.readyState === WebSocket.OPEN) aiInterview.did("start");
+                        setStage(stage, minutes);
+                    }}
                     confirmStart={interview.mode === "company"} locked={workLocked} callView={callView}
                     reveal={canUsePanel && (
                         <RevealButton
@@ -662,12 +680,18 @@ export function Canvas({
                     boards={status.refused}
                     onShare={canShare ? () => setSharing(true) : undefined}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
-                    ai={<div className={(callView.on && !aiCanTalk) || viewOnly ? "hidden" : "contents"}>
+                    ai={<div className={(callView.on && !aiInterview.runs) || viewOnly ? "hidden" : "contents"}>
                         <VoiceInterviewer
                             roomId={roomId}
-                            aiAvailable={isCompany ? aiCanTalk : undefined}
-                            bringsKey={interview?.mode !== "company" || canControl(interview.role)}
-                            offered={waiting || aiFits(track, screen)}
+                            interview={isCompany ? {
+                                role: canUsePanel ? "interviewer" : "candidate",
+                                runs: aiInterview.runs,
+                                joins: aiInterview.joins,
+                                onJoined: aiInterview.onJoined,
+                                isPaused: live?.aiPaused ?? interview.aiPaused,
+                                onPause: (aiPaused) => panelStatus.patch({ aiPaused }),
+                            } : undefined}
+                            offered={aiFits(track, screen)}
                             // In an interview the AI looks at the work of the candidate
                             getWork={isCompany && !isCandidate ? undefined : getWork}
                         />

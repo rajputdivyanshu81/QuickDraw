@@ -2,21 +2,27 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   LiveKitRoom,
+  MediaDeviceMenu,
   RoomAudioRenderer,
   BarVisualizer,
-  VoiceAssistantControlBar,
+  TrackToggle,
   useIsSpeaking,
   useLocalParticipant,
+  useRemoteParticipants,
   useRoomContext,
+  useRoomInfo,
   useVoiceAssistant
 } from '@livekit/components-react';
 import '@livekit/components-styles';
+import { Track } from 'livekit-client';
 import { LoaderCircle, Mic, X } from 'lucide-react';
+import { DOCS_URL } from '@/config/links';
 import { useAiSettings } from '@/hooks/useAiSettings';
 import { useVoiceCall } from '@/hooks/useVoiceCall';
 import { AI_KEY_TOPIC } from '@/lib/ai-settings';
 import { SEND_INTERVAL_MS, WORKSPACE_TOPIC, packWork, type RoomWork } from '@/lib/ai-workspace';
 import { boardToText } from '@/lib/diagram-to-text';
+import { PauseAi } from './interview/PauseAi';
 import { Notice } from './Notice';
 
 /** Without the AI in the call, a person only uses up voice minutes. */
@@ -25,68 +31,126 @@ const NO_AI_MS = 60_000;
 const QUIET_MS = 5 * 60_000, ANSWER_MS = 60_000;
 /** How often to look whether the work changed. */
 const LOOK_MS = 500;
+/** Where the panel of the call is, and before it the question whether to join. */
+const PLACE = 'rm-float absolute bottom-4 left-3 z-[62] w-80 p-4 md:left-[77px]';
+
+/** Who uses this: somebody who practises alone, or a person in a company interview. */
+type Who = 'practice' | 'interviewer' | 'candidate';
+
+const TEXTS: Record<Who, { button: string; title: string; leave: string; ready: string; starting: string; paused: string; noAi: string }> = {
+  practice: {
+    button: 'AI voice', title: 'Start AI Interview', leave: 'Leave',
+    ready: 'Talk as you would to a person.',
+    starting: 'Connecting to the AI',
+    paused: '',
+    noAi: 'The AI interviewer did not come. Start it again in half a minute.'
+  },
+  interviewer: {
+    button: 'Listen in', title: 'Hear the AI interviewer. It does not hear you.', leave: 'Stop listening',
+    ready: 'It hears the candidate, and not you.',
+    starting: 'Starting',
+    paused: 'Paused. It hears and says nothing until you press Go on.',
+    noAi: 'The AI interviewer did not come. Turn it off and on again in Interviewer tools.'
+  },
+  candidate: {
+    button: 'Join AI', title: 'Join the AI interviewer', leave: 'Leave',
+    ready: 'Talk as you would to a person.',
+    starting: 'Starting. An interviewer must be in this call too.',
+    paused: 'Paused. It hears and says nothing. Talk with your interviewer.',
+    noAi: 'The AI interviewer did not come. Tell your interviewer.'
+  }
+};
+
+/** In a company interview only interviewers can turn the AI on. */
+interface AiInterview {
+  role: 'interviewer' | 'candidate';
+  /** false shows nothing and ends the call. true tells everyone in the room that the AI is on. The server checks this too. */
+  runs: boolean;
+  /** This window did the last thing that the AI was waiting for, so it joins by itself. */
+  joins: boolean;
+  /** It did, or the person does not want it. */
+  onJoined: () => void;
+  isPaused: boolean;
+  onPause: (isPaused: boolean) => void;
+}
 
 interface VoiceInterviewerProps {
   roomId: string;
+  /** Leave it out in practice. There a person talks with the AI alone, and it uses their own key. */
+  interview?: AiInterview;
   /**
-   * Whether the AI may be used in this room. In company interviews: it is turned on, and the interview is running.
-   * false shows nothing. true also tells everyone in the room that the AI is on.
-   * Leave it out in solo rooms. The server checks this too.
-   */
-  aiAvailable?: boolean;
-  /**
-   * false where the AI would talk about something else. It only takes the button away,
-   * and only while the AI is off: everyone in the room must see that it is on.
+   * false where the AI would talk about something else. It only takes the button of practice away.
    * A call that is running or starting stays until someone ends it.
    */
   offered?: boolean;
-  /** Whether this person's own AI key runs the call. False for the candidate in a company interview. */
-  bringsKey?: boolean;
   /** What the AI sees: the work in this room. Read while the call is open. Leave it out where the work of somebody else counts. */
   getWork?: () => RoomWork;
 }
 
 export function VoiceInterviewer(props: VoiceInterviewerProps) {
-  // Unmounting ends the call and forgets the token, so turning the AI on again needs a new click.
-  if (props.aiAvailable === false) return null;
+  // Unmounting ends the call and forgets the token, so turning the AI on again needs a new one.
+  if (props.interview?.runs === false) return null;
   return <Interviewer {...props} />;
 }
 
-/** A button in the rail, and the call itself in a small panel beside it. */
-function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, getWork }: VoiceInterviewerProps) {
+/** A button in the rail, and beside it the call in a small panel. */
+function Interviewer({ roomId, interview, offered = true, getWork }: VoiceInterviewerProps) {
   const { call, isStarting, message, start, leave, onDisconnected } = useVoiceCall(roomId);
   const [showUI, setShowUI] = useState(true);
   const { active: ai } = useAiSettings();
   const [needsKey, setNeedsKey] = useState(false);
+  const who = interview?.role ?? 'practice';
+  const text = TEXTS[who];
   const startInterview = () => {
-    setNeedsKey(bringsKey && !ai);
-    if (bringsKey && !ai) return;
+    interview?.onJoined();
+    setNeedsKey(!interview && !ai);
+    if (!interview && !ai) return;
     setShowUI(true);
     void start();
   };
 
   const inCall = call !== null;
-  if (!offered && !aiAvailable && !inCall && !isStarting && !message) return null;
+  // A candidate is asked once. After the call, or after "Not now", the button in the rail asks again.
+  const [asks, setAsks] = useState(who === 'candidate');
+  useEffect(() => { if (inCall) setAsks(false); }, [inCall]);
 
+  const joins = !!interview?.joins && !!ai;
+  const join = useRef(startInterview);
+  join.current = startInterview;
+  useEffect(() => { if (joins) join.current(); }, [joins]);
+
+  if (!offered && !interview && !inCall && !isStarting && !message) return null;
+
+  const leaveButton = <button type="button" onClick={() => leave()} className="rm-btn">{text.leave}</button>;
   return (
     <>
       <button
         type="button"
-        onClick={inCall ? () => setShowUI(!showUI) : startInterview}
+        onClick={inCall ? () => setShowUI(!showUI) : who === 'candidate' ? () => setAsks(!asks) : startInterview}
         disabled={isStarting}
-        aria-pressed={inCall ? showUI : undefined}
-        title={inCall ? 'Show or hide the AI panel. Use Disconnect to stop the AI.' : 'Start AI Interview'}
-        className={`rm-rail-item ${aiAvailable ? '!text-marigold' : ''}`}
+        aria-pressed={inCall ? showUI : who === 'candidate' ? asks : undefined}
+        title={inCall ? 'Show or hide the AI panel' : text.title}
+        className={`rm-rail-item ${interview ? '!text-marigold' : ''}`}
       >
         {isStarting ? <LoaderCircle className="motion-safe:animate-spin" /> : <Mic />}
-        {aiAvailable ? 'AI is on' : 'AI voice'}
-        {aiAvailable && <span role="status" className="sr-only">AI interviewer is on</span>}
+        {interview && inCall ? 'AI is on' : text.button}
       </button>
+      {interview && <span role="status" className="sr-only">AI interviewer is on</span>}
 
-      {needsKey && !ai && (
+      {asks && !inCall && (
+        <section aria-label="Join the AI interviewer" className={PLACE}>
+          <p role="status" className="text-[15px]">Your interviewer turned on an AI interviewer. It hears you and gets your board, notes and code.</p>
+          <div className="my-3 flex flex-wrap gap-2">
+            <button type="button" disabled={isStarting} onClick={startInterview} className="rm-btn rm-btn-main">Join with microphone</button>
+            <button type="button" onClick={() => setAsks(false)} className="rm-btn">Not now</button>
+          </div>
+          <a href={`${DOCS_URL}/docs/privacy`} target="_blank" rel="noreferrer" className="rm-link text-[13px]">What happens with your data</a>
+        </section>
+      )}
+      {!ai && (needsKey || interview?.joins) && (
         <Notice role="alert">
           <span>The AI interviewer uses your own AI key. <a href="/settings" target="_blank" className="rm-link">Add your AI key</a></span>
-          <button type="button" onClick={() => setNeedsKey(false)} className="rm-btn">Dismiss</button>
+          <button type="button" onClick={() => { setNeedsKey(false); interview?.onJoined(); }} className="rm-btn">Dismiss</button>
         </Notice>
       )}
       {message && (
@@ -97,22 +161,26 @@ function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, ge
       )}
 
       {call && (
-        <div hidden={!showUI} className="rm-float absolute bottom-4 left-3 z-[62] w-80 p-4 md:left-[77px]">
+        <div hidden={!showUI} className={PLACE}>
           <LiveKitRoom
             serverUrl={call.url}
             token={call.token}
             connect={true}
-            audio={true}
+            audio={who !== 'interviewer'}
             video={false}
             data-lk-theme="default"
             onDisconnected={onDisconnected}
           >
             <RoomAudioRenderer />
-            <LeaveWithoutAi onLeave={leave} />
-            {aiAvailable === undefined && <StillThere onLeave={leave} />}
+            <LeaveWithoutAi why={text.noAi} onLeave={leave} />
+            {!interview && <StillThere onLeave={leave} />}
             {getWork && <WorkspaceSync getWork={getWork} />}
-            {bringsKey && ai && <KeySync settings={JSON.stringify(ai)} />}
-            <AgentUI endsAt={call.endsAt} onClose={() => setShowUI(false)} waitsForInterviewer={!bringsKey} />
+            {who !== 'candidate' && ai && <KeySync settings={JSON.stringify(ai)} />}
+            <AgentUI who={who} hasKey={ai !== null} endsAt={call.endsAt} onHide={() => setShowUI(false)}>
+              {interview?.role === 'interviewer'
+                ? <div className="flex flex-wrap items-start gap-2"><PauseAi roomId={roomId} paused={interview.isPaused} onChange={interview.onPause} />{leaveButton}</div>
+                : <div className="lk-agent-control-bar"><Microphone />{leaveButton}</div>}
+            </AgentUI>
           </LiveKitRoom>
         </div>
       )}
@@ -167,16 +235,15 @@ function KeySync({ settings }: { settings: string }) {
   return null;
 }
 
-/** The AI did not come, or it broke down. */
-function LeaveWithoutAi({ onLeave }: { onLeave: (why: string) => void }) {
+/** The AI did not come, or it broke down. LiveKit keeps an empty call for a moment, and only calls the AI into a new one. */
+function LeaveWithoutAi({ why, onLeave }: { why: string; onLeave: (why: string) => void }) {
   const { agent } = useVoiceAssistant();
   const isThere = !!agent;
   useEffect(() => {
     if (isThere) return;
-    // LiveKit keeps an empty call for a moment, and only calls the AI into a new one
-    const timer = setTimeout(() => onLeave('The AI interviewer did not come. Start it again in half a minute.'), NO_AI_MS);
+    const timer = setTimeout(() => onLeave(why), NO_AI_MS);
     return () => clearTimeout(timer);
-  }, [isThere, onLeave]);
+  }, [isThere, onLeave, why]);
   return null;
 }
 
@@ -224,23 +291,57 @@ function MinutesLeft({ endsAt }: { endsAt: number }) {
   return <p className="text-[13px] text-muted">{minutes === 1 ? 'Less than a minute left' : `Up to ${minutes} minutes left`}</p>;
 }
 
-function AgentUI({ endsAt, onClose, waitsForInterviewer }: { endsAt: number; onClose: () => void; waitsForInterviewer: boolean }) {
-  const { state, audioTrack } = useVoiceAssistant();
-  const ready = state !== 'disconnected' && state !== 'initializing' && state !== 'connecting';
+/** What the server wrote into the call: who a person is, and whether the AI is paused. */
+function readMetadata(text: string | undefined): { role?: unknown; paused?: unknown } {
+  try {
+    return JSON.parse(text || '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function Microphone() {
+  const { localParticipant, microphoneTrack } = useLocalParticipant();
+  return (
+    <div className="lk-button-group !h-9">
+      <TrackToggle source={Track.Source.Microphone} aria-label="Microphone">
+        <BarVisualizer trackRef={{ participant: localParticipant, source: Track.Source.Microphone, publication: microphoneTrack }} barCount={7} options={{ minHeight: 5 }} />
+      </TrackToggle>
+      <div className="lk-button-group-menu"><MediaDeviceMenu kind="audioinput" aria-label="Choose a microphone" /></div>
+    </div>
+  );
+}
+
+/** `children`: what this person can do in the call. */
+function AgentUI({ who, hasKey, endsAt, onHide, children }: { who: Who; hasKey: boolean; endsAt: number; onHide: () => void; children: React.ReactNode }) {
+  const { agent, state, audioTrack } = useVoiceAssistant();
+  const people = useRemoteParticipants();
+  const text = TEXTS[who];
+  // The AI goes by the same text, so this never says that it hears nothing when it does
+  const isPaused = readMetadata(useRoomInfo().metadata).paused === true;
+  const isReady = state !== 'disconnected' && state !== 'initializing' && state !== 'connecting';
+  const waits = who === 'interviewer' && !people.some((person) => readMetadata(person.metadata).role === 'CANDIDATE');
 
   return (
     <div className="grid gap-3">
-      <div className="flex items-center justify-between">
-        <h2 className="rm-title">AI interviewer</h2>
-        <button type="button" title="Hide" aria-label="Hide the AI panel" onClick={onClose} className="rm-icon"><X /></button>
+      <div className="flex items-center gap-3">
+        <h2 className="rm-title mr-auto">AI interviewer</h2>
+        {/* Not a status: it changes with every sentence */}
+        {isReady && !isPaused && <span className="text-[13px] text-muted">{state === 'speaking' ? 'Speaking' : state === 'thinking' ? 'Thinking' : 'Listening'}</span>}
+        <button type="button" title="Hide" aria-label="Hide the AI panel" onClick={onHide} className="rm-icon"><X /></button>
       </div>
       <p role="status" className="text-[15px] text-muted">
-        {ready ? 'It is listening. Talk as you would to a person.' : waitsForInterviewer ? 'Starting. An interviewer must be in this call too.' : 'Connecting to the AI'}
+        {isPaused ? text.paused
+          : waits ? 'Waiting for the candidate'
+          : isReady ? text.ready
+          : !agent ? 'Connecting to the AI'
+          : who === 'interviewer' && !hasKey ? <>It needs an AI key from you or another interviewer. <a href="/settings" target="_blank" className="rm-link">Add your AI key</a></>
+          : text.starting}
       </p>
       <div className="h-16 bg-raised">
         {audioTrack && <BarVisualizer state={state} trackRef={audioTrack} barCount={5} options={{ minHeight: 4 }} />}
       </div>
-      <VoiceAssistantControlBar />
+      {children}
       <MinutesLeft endsAt={endsAt} />
     </div>
   );

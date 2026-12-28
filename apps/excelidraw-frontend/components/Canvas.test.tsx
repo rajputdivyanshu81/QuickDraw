@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InterviewStatus } from "@/hooks/useInterviews";
 import type { RoomWork } from "@/lib/ai-workspace";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
@@ -10,7 +10,8 @@ import type { LiveInterview } from "@/lib/interviews-api";
 
 const mocks = vi.hoisted(() => ({
     initDraw: vi.fn(), mounts: { code: 0, notes: 0 }, codeProps: {} as Record<string, unknown>, notesProps: {} as Record<string, unknown>,
-    ai: {} as { getWork?: () => RoomWork },
+    ai: {} as { getWork?: () => RoomWork; interview?: ComponentProps<typeof VoiceInterviewer>["interview"] },
+    tools: {} as InterviewStatus,
 }));
 vi.mock("@/draw", () => ({ initDraw: mocks.initDraw }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
@@ -44,9 +45,9 @@ vi.mock("./RoomRail", () => ({
     )
 }));
 vi.mock("./VoiceInterviewer", () => ({
-    VoiceInterviewer: ({ offered, aiAvailable, ...props }: { offered: boolean; aiAvailable?: boolean }) => {
+    VoiceInterviewer: ({ offered, ...props }: { offered: boolean }) => {
         mocks.ai = props;
-        return <i data-ai={String(offered)} data-available={String(aiAvailable)} />;
+        return <i data-ai={String(offered)} />;
     }
 }));
 vi.mock("./call/CallButton", () => ({ CallButton: () => <button data-call /> }));
@@ -54,10 +55,17 @@ vi.mock("./ChatSidebar", () => ({ ChatSidebar: () => null }));
 vi.mock("./AssistantPanel", () => ({ AssistantPanel: () => null }));
 vi.mock("./UmlEditor", () => ({ UmlEditor: () => null }));
 vi.mock("./SequenceEditor", () => ({ MARGIN: 0, MAX_HEIGHT: 0, SequenceEditor: () => null }));
-vi.mock("./interview/InterviewerPanel", () => ({ panelTitle: () => "Tools", InterviewerPanel: ({ open }: { open: boolean }) => <i data-tools={String(open)} /> }));
+vi.mock("./interview/InterviewerPanel", () => ({
+    panelTitle: () => "Tools",
+    InterviewerPanel: ({ open, status }: { open: boolean; status: InterviewStatus }) => {
+        mocks.tools = status;
+        return <i data-tools={String(open)} />;
+    }
+}));
 
 import type { RoomAccessMessage } from "@repo/common/share";
 import { Canvas } from "./Canvas";
+import type { VoiceInterviewer } from "./VoiceInterviewer";
 
 let root: Root, box: HTMLElement;
 const socket = Object.assign(new EventTarget(), { readyState: 0, send: vi.fn() }) as unknown as WebSocket;
@@ -576,19 +584,125 @@ it("marks solved problems and saves Submit in an ordinary room, and does neither
     expect(sent).toEqual([["GET", "/dsa/progress", undefined], ["PUT", "/dsa/progress/three-sum", { room: "1", result: { solved: false, language: "java", day: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) } }]]);
 });
 
-it("the AI interviewer is there only while an interview runs, for everybody, and in practice always", async () => {
-    await open("");
-    const available = async (change: Partial<LiveInterview>) => {
-        // The socket has not answered yet, so the page starts from what came over HTTP
-        await act(async () => root.render(<i />));
-        await show(interview({ track: "HLD", aiEnabled: true, ...change }));
-        return $("[data-ai]")!.dataset.available;
+describe("the AI interviewer", () => {
+    const T = "2026-01-01T00:00:00Z", twoSum = { screen: "dsa", problemId: "two-sum" } as const;
+    const runs = () => mocks.ai.interview!.runs, joins = () => mocks.ai.interview!.joins;
+    /** A room that keeps what this window changes, like useInterviewStatus. */
+    const enter = async (change: Partial<LiveInterview>) => {
+        window.history.replaceState(null, "", "/canvas/1");
+        let kept = change;
+        const draw = () => root.render(<Canvas roomId="1" socket={socket} token="a.b.c" interviewStatus={{ ...interview(kept), patch: (more) => { kept = { ...kept, ...more }; draw(); } }} />);
+        await act(async () => draw());
     };
-    for (const role of ["OWNER", "INTERVIEWER", "CANDIDATE"] as const) {
-        expect(await available({ role })).toBe("true");
-        expect(await available({ role, aiEnabled: false })).toBe("false");
-        expect(await available({ role, startedAt: null })).toBe("false");
-        expect(await available({ role, endedAt: "2026-01-01T01:00:00Z" })).toBe("false");
-    }
-    expect(await available({ mode: "solo", aiEnabled: false, startedAt: null })).toBe("undefined");
+    /** The server tells everybody in the room. */
+    const says = (state: object) => act(async () => {
+        const data = { type: "interview_state", stage: "CLARIFY", startedAt: T, endedAt: null, stageEndsAt: null, pausedSeconds: null, aiEnabled: true, aiPaused: false, revealedHints: 0, serverNow: T, ...state };
+        socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }));
+    });
+    const showTwoSum = () => act(async () => {
+        const picker = $<HTMLSelectElement>('select[aria-label="Problem"]')!;
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(picker, "two-sum");
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    beforeEach(() => {
+        Object.assign(socket, { readyState: WebSocket.OPEN });
+        vi.stubGlobal("confirm", () => true);
+    });
+    afterEach(() => { Object.assign(socket, { readyState: 0 }); });
+
+    it("runs only between start and Finish, for everybody, and practice does not ask", async () => {
+        await open("");
+        const seen = async (change: Partial<LiveInterview>) => {
+            // The socket has not answered yet, so the page starts from what came over HTTP
+            await act(async () => root.render(<i />));
+            await show(interview({ track: "HLD", aiEnabled: true, ...change }));
+            return mocks.ai.interview;
+        };
+        for (const role of ["OWNER", "INTERVIEWER", "CANDIDATE"] as const) {
+            expect(await seen({ role })).toMatchObject({ role: role === "CANDIDATE" ? "candidate" : "interviewer", runs: true, joins: false });
+            expect(await seen({ role, aiEnabled: false })).toMatchObject({ runs: false });
+            expect(await seen({ role, startedAt: null })).toMatchObject({ runs: false });
+            expect(await seen({ role, endedAt: "2026-01-01T01:00:00Z" })).toMatchObject({ runs: false });
+        }
+        expect(await seen({ mode: "solo", aiEnabled: false, startedAt: null })).toBeUndefined();
+    });
+
+    it("waits for a problem, and goes on when that is taken away", async () => {
+        await open("", interview({ aiEnabled: true }));
+        const seen = [runs()];
+        for (const change of [{ shownProblem: twoSum }, {}, { aiEnabled: false }, {}]) {
+            await show(interview({ aiEnabled: true, ...change }));
+            seen.push(runs());
+        }
+        expect(seen).toEqual([false, true, true, false, false]);
+    });
+
+    it("comes to the window that started the interview, once the server has saved that", async () => {
+        await enter({ track: "HLD", problemId: "tinyurl", aiEnabled: true, startedAt: null });
+        await press("Start interview");
+        expect(box.textContent).not.toContain("Start interview");
+        expect([runs(), joins()]).toEqual([false, false]);
+        await says({});
+        expect([runs(), joins()]).toEqual([true, true]);
+        await act(async () => mocks.ai.interview!.onJoined());
+        expect([runs(), joins()]).toEqual([true, false]);
+
+        // Finished here, and opened again by another interviewer
+        await says({ stage: "EXTEND" });
+        await press("Finish");
+        expect(runs()).toBe(false);
+        await says({ stage: "DONE", endedAt: T });
+        await says({ stage: "EXTEND" });
+        expect([runs(), joins()]).toEqual([true, false]);
+    });
+
+    it("does not come by itself after a start in another window, or a press while the room was offline", async () => {
+        await enter({ track: "HLD", problemId: "tinyurl", aiEnabled: true, startedAt: null });
+        Object.assign(socket, { readyState: WebSocket.CLOSED });
+        await press("Start interview");
+        await says({});
+        expect([runs(), joins()]).toEqual([true, false]);
+    });
+
+    it("comes to the window that showed the first problem, but not when the server did not save it", async () => {
+        let answer = (_: Response) => { };
+        vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+        await enter({ aiEnabled: true, startedAt: null });
+        // Not the last thing that is missing
+        await press("Start interview");
+        await says({});
+        expect(runs()).toBe(false);
+        await press("DSA");
+        await showTwoSum();
+        expect(runs()).toBe(false);
+        await act(async () => answer(new Response('{"message":"No"}', { status: 500 })));
+        await vi.waitFor(() => expect(box.textContent).toContain("The candidate does not see this problem."));
+        expect([runs(), joins()]).toEqual([false, false]);
+
+        await showTwoSum();
+        await act(async () => answer(new Response(JSON.stringify({ interview: { shownProblem: twoSum } }))));
+        await vi.waitFor(() => expect(runs()).toBe(true));
+        expect(joins()).toBe(true);
+    });
+
+    it("comes again after off and on, also when the socket is slow", async () => {
+        await enter({ track: "HLD", problemId: "tinyurl", aiEnabled: true });
+        await says({});
+        expect([runs(), joins()]).toEqual([true, false]);
+        await act(async () => mocks.tools.patch({ aiEnabled: false, aiPaused: false }));
+        expect(runs()).toBe(false);
+        await act(async () => mocks.tools.patch({ aiEnabled: true, aiPaused: false }));
+        expect([runs(), joins()]).toEqual([true, true]);
+    });
+
+    it("is paused for everybody", async () => {
+        await enter({ track: "HLD", problemId: "tinyurl", aiEnabled: true, aiPaused: false });
+        expect(mocks.ai.interview!.isPaused).toBe(false);
+        vi.mocked(socket.send).mockClear();
+        await act(async () => mocks.ai.interview!.onPause(true));
+        expect(mocks.ai.interview!.isPaused).toBe(true);
+        expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "interview_refresh", roomId: "1" }));
+        await says({ aiPaused: false });
+        expect(mocks.ai.interview!.isPaused).toBe(false);
+    });
 });
