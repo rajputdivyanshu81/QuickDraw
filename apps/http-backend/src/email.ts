@@ -73,7 +73,7 @@ async function sendWithSes({ to, subject, text }: Email): Promise<void> {
     const utf8 = (Data: string) => ({ Data, Charset: 'UTF-8' });
     try {
         await client.send(new Send({
-            FromEmailAddress: `QuickDraw <${from()}>`,
+            FromEmailAddress: `Hackerrank <${from()}>`,
             Destination: { ToAddresses: [to] },
             Content: { Simple: { Subject: utf8(subject.replace(/\s+/g, ' ')), Body: { Text: utf8(text) } } },
             // Bounces and complaints are reported through this set
@@ -115,7 +115,7 @@ export async function sendEmail(email: Email): Promise<void> {
     let res: Response;
     try {
         res = await brevo('POST', '/smtp/email', {
-            sender: { name: 'QuickDraw', email: from() },
+            sender: { name: 'Hackerrank', email: from() },
             to: [{ email: to }],
             subject: plain(subject.replace(/\s+/g, ' ')),
             textContent: plain(text),

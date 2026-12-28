@@ -25,7 +25,7 @@ const LAST_REMINDER_MS = REMINDERS[REMINDERS.length - 1]!.before;
 const MAX_PER_RUN = 500;
 const AT_ONCE = 5;
 
-export const FOOTER = '\n\nQuickDraw sent this because an interview was planned with this email address. If you do not expect it, ignore it. Replies do not reach the interviewer.';
+export const FOOTER = '\n\nHackerrank sent this because an interview was planned with this email address. If you do not expect it, ignore it. Replies do not reach the interviewer.';
 
 const waiting = { startedAt: null, endedAt: null, cancelledAt: null } as const;
 
