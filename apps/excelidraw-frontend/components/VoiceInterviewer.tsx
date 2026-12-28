@@ -1,11 +1,14 @@
 "use client";
 import { useState, useEffect, useRef } from 'react';
 import {
+  AudioTrack,
   LiveKitRoom,
   MediaDeviceMenu,
   RoomAudioRenderer,
   BarVisualizer,
   TrackToggle,
+  useAudioPlayback,
+  useConnectionState,
   useIsSpeaking,
   useLocalParticipant,
   useRemoteParticipants,
@@ -14,7 +17,7 @@ import {
   useVoiceAssistant
 } from '@livekit/components-react';
 import '@livekit/components-styles';
-import { Track } from 'livekit-client';
+import { ConnectionState, RoomEvent, Track } from 'livekit-client';
 import { LoaderCircle, Mic, X } from 'lucide-react';
 import { DOCS_URL } from '@/config/links';
 import { useAiSettings } from '@/hooks/useAiSettings';
@@ -22,6 +25,8 @@ import { useVoiceCall } from '@/hooks/useVoiceCall';
 import { AI_KEY_TOPIC } from '@/lib/ai-settings';
 import { SEND_INTERVAL_MS, WORKSPACE_TOPIC, packWork, type RoomWork } from '@/lib/ai-workspace';
 import { boardToText } from '@/lib/diagram-to-text';
+import { useRoomCall, type RoomCall } from './call/call-context';
+import { deviceProblem, deviceText } from './call/call-logic';
 import { PauseAi } from './interview/PauseAi';
 import { Notice } from './Notice';
 
@@ -59,6 +64,14 @@ const TEXTS: Record<Who, { button: string; title: string; leave: string; ready: 
     paused: 'Paused. It hears and says nothing. Talk with your interviewer.',
     noAi: 'The AI interviewer did not come. Tell your interviewer.'
   }
+};
+
+/** Why the AI of the key does not answer: the attribute `trouble` of the agent. It only takes the first key that it gets. */
+const TROUBLE: Record<string, string> = {
+  key: 'The AI key does not work. Change it',
+  model: 'The AI key cannot use this model. Change it',
+  limit: 'The AI key has reached its limit. Wait a minute. If that does not help, change it',
+  failed: 'The AI service does not answer. Wait a minute. If that does not help, change it'
 };
 
 /** In a company interview only interviewers can turn the AI on. */
@@ -99,6 +112,8 @@ function Interviewer({ roomId, interview, offered = true, getWork }: VoiceInterv
   const [showUI, setShowUI] = useState(true);
   const { active: ai } = useAiSettings();
   const [needsKey, setNeedsKey] = useState(false);
+  const videoCall = useRoomCall();
+  const inVideoCall = videoCall.phase === 'in';
   const who = interview?.role ?? 'practice';
   const text = TEXTS[who];
   const startInterview = () => {
@@ -166,12 +181,13 @@ function Interviewer({ roomId, interview, offered = true, getWork }: VoiceInterv
             serverUrl={call.url}
             token={call.token}
             connect={true}
-            audio={who !== 'interviewer'}
+            audio={who !== 'interviewer' && !inVideoCall}
             video={false}
             data-lk-theme="default"
             onDisconnected={onDisconnected}
           >
-            <RoomAudioRenderer />
+            <Sound onlyAi={inVideoCall || videoCall.external} />
+            {who !== 'interviewer' && inVideoCall && <SameMicrophone microphone={videoCall.microphone} />}
             <LeaveWithoutAi why={text.noAi} onLeave={leave} />
             {!interview && <StillThere onLeave={leave} />}
             {getWork && <WorkspaceSync getWork={getWork} />}
@@ -179,13 +195,54 @@ function Interviewer({ roomId, interview, offered = true, getWork }: VoiceInterv
             <AgentUI who={who} hasKey={ai !== null} endsAt={call.endsAt} onHide={() => setShowUI(false)}>
               {interview?.role === 'interviewer'
                 ? <div className="flex flex-wrap items-start gap-2"><PauseAi roomId={roomId} paused={interview.isPaused} onChange={interview.onPause} />{leaveButton}</div>
-                : <div className="lk-agent-control-bar"><Microphone />{leaveButton}</div>}
+                : (
+                  <div className="lk-agent-control-bar">
+                    {inVideoCall
+                      ? <p className="text-[13px] text-muted">{videoCall.microphone?.isMuted ? 'You are muted in the video call, so it does not hear you.' : 'It hears the microphone of the video call.'}</p>
+                      : <Microphone />}
+                    {leaveButton}
+                  </div>
+                )}
             </AgentUI>
           </LiveKitRoom>
         </div>
       )}
     </>
   );
+}
+
+/** Whoever is in a video call with the others hears only the AI from here, or every voice would come twice. */
+function Sound({ onlyAi }: { onlyAi: boolean }) {
+  const { audioTrack } = useVoiceAssistant();
+  if (!onlyAi) return <RoomAudioRenderer />;
+  return audioTrack ? <AudioTrack trackRef={audioTrack} /> : null;
+}
+
+/** In our video call the AI hears the microphone of that call, and nothing while it is muted there or not known yet. */
+function SameMicrophone({ microphone }: { microphone: RoomCall['microphone'] }) {
+  const room = useRoomContext();
+  const connection = useConnectionState();
+  const isOpen = microphone?.isMuted === false && connection !== ConnectionState.Connecting && connection !== ConnectionState.Disconnected;
+  const deviceId = microphone?.deviceId;
+  const wanted = useRef(isOpen);
+  wanted.current = isOpen;
+
+  useEffect(() => {
+    const { localParticipant } = room;
+    let isOld = false;
+    const open = async () => {
+      if (deviceId) await room.switchActiveDevice('audioinput', deviceId, false).catch(() => {});
+      if (isOld) return;
+      await localParticipant.setMicrophoneEnabled(true);
+      // They were muted while the browser still asked for permission
+      if (!wanted.current) await localParticipant.setMicrophoneEnabled(false);
+    };
+    // The panel says what went wrong
+    (isOpen ? open() : localParticipant.setMicrophoneEnabled(false)).catch(() => {});
+    return () => { isOld = true; };
+  }, [room, isOpen, deviceId]);
+
+  return null;
 }
 
 /** Keeps the AI up to date with the work. A change after a quiet moment is sent at once, and more of them wait together. */
@@ -312,11 +369,28 @@ function Microphone() {
   );
 }
 
+/** What the browser says when it gives no microphone. */
+function useMicrophoneProblem() {
+  const room = useRoomContext();
+  const { isMicrophoneEnabled } = useLocalParticipant();
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    const onError = (error: Error) => setProblem(deviceText('microphone', deviceProblem(error)));
+    room.on(RoomEvent.MediaDevicesError, onError);
+    return () => { room.off(RoomEvent.MediaDevicesError, onError); };
+  }, [room]);
+  useEffect(() => { if (isMicrophoneEnabled) setProblem(null); }, [isMicrophoneEnabled]);
+  return problem;
+}
+
 /** `children`: what this person can do in the call. */
 function AgentUI({ who, hasKey, endsAt, onHide, children }: { who: Who; hasKey: boolean; endsAt: number; onHide: () => void; children: React.ReactNode }) {
-  const { agent, state, audioTrack } = useVoiceAssistant();
+  const { agent, state, audioTrack, agentAttributes } = useVoiceAssistant();
   const people = useRemoteParticipants();
+  const { canPlayAudio, startAudio } = useAudioPlayback();
+  const microphoneProblem = useMicrophoneProblem();
   const text = TEXTS[who];
+  const trouble = agentAttributes?.trouble;
   // The AI goes by the same text, so this never says that it hears nothing when it does
   const isPaused = readMetadata(useRoomInfo().metadata).paused === true;
   const isReady = state !== 'disconnected' && state !== 'initializing' && state !== 'connecting';
@@ -327,17 +401,21 @@ function AgentUI({ who, hasKey, endsAt, onHide, children }: { who: Who; hasKey: 
       <div className="flex items-center gap-3">
         <h2 className="rm-title mr-auto">AI interviewer</h2>
         {/* Not a status: it changes with every sentence */}
-        {isReady && !isPaused && <span className="text-[13px] text-muted">{state === 'speaking' ? 'Speaking' : state === 'thinking' ? 'Thinking' : 'Listening'}</span>}
+        {isReady && !isPaused && !trouble && <span className="text-[13px] text-muted">{state === 'speaking' ? 'Speaking' : state === 'thinking' ? 'Thinking' : 'Listening'}</span>}
         <button type="button" title="Hide" aria-label="Hide the AI panel" onClick={onHide} className="rm-icon"><X /></button>
       </div>
       <p role="status" className="text-[15px] text-muted">
-        {isPaused ? text.paused
+        {trouble && who === 'candidate' ? 'The AI interviewer has a technical problem. Please go on with your interviewer.'
+          : trouble ? <>{TROUBLE[trouble] ?? TROUBLE.failed} in <a href="/settings" target="_blank" className="rm-link">AI settings</a>, then {who === 'practice' ? 'leave, and start the AI again half a minute later' : 'turn the AI interviewer off and on'}.</>
+          : isPaused ? text.paused
           : waits ? 'Waiting for the candidate'
           : isReady ? text.ready
           : !agent ? 'Connecting to the AI'
           : who === 'interviewer' && !hasKey ? <>It needs an AI key from you or another interviewer. <a href="/settings" target="_blank" className="rm-link">Add your AI key</a></>
           : text.starting}
       </p>
+      {microphoneProblem && <p role="alert" className="text-sm text-warn">{microphoneProblem}</p>}
+      {!canPlayAudio && <button type="button" onClick={() => { startAudio().catch(() => {}); }} className="rm-btn rm-btn-main">Turn the sound on</button>}
       <div className="h-16 bg-raised">
         {audioTrack && <BarVisualizer state={state} trackRef={audioTrack} barCount={5} options={{ minHeight: 4 }} />}
       </div>

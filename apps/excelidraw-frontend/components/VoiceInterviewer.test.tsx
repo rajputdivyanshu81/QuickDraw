@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,32 +15,51 @@ const lk = vi.hoisted(() => ({
     people: [] as { metadata?: string }[],
     metadata: undefined as string | undefined,
     /** Whether the call opens the microphone. */
-    audio: undefined as unknown
+    audio: undefined as unknown,
+    /** What the agent says about itself. */
+    attributes: {} as Record<string, string>,
+    canPlayAudio: true,
+    startAudio: vi.fn(async () => { }),
+    connection: 'connected',
+    isMicrophoneEnabled: true,
+    setMicrophoneEnabled: vi.fn(async (_on: boolean) => { }),
+    switchActiveDevice: vi.fn(async (..._: unknown[]) => { }),
+    /** What LiveKit calls when the browser gives no microphone. */
+    deviceFailed: (_error: Error) => { }
 }));
 vi.mock('@clerk/nextjs', () => ({ useAuth: () => ({ userId: 'me', getToken: async () => lk.login }) }));
 vi.mock('@livekit/components-styles', () => ({}));
 vi.mock('@livekit/components-react', () => {
-    const room = { localParticipant: { sendText: lk.sendText } };
+    const room = {
+        localParticipant: { sendText: lk.sendText, setMicrophoneEnabled: lk.setMicrophoneEnabled },
+        switchActiveDevice: lk.switchActiveDevice,
+        on: (event: string, handler: typeof lk.deviceFailed) => { if (event === 'mediaDevicesError') lk.deviceFailed = handler; },
+        off: () => { }
+    };
     return {
         LiveKitRoom: ({ children, onDisconnected, audio }: { children: React.ReactNode; onDisconnected: (reason?: number) => void; audio: unknown }) => {
             Object.assign(lk, { ended: onDisconnected, audio });
             return <div data-testid="call">{children}</div>;
         },
-        RoomAudioRenderer: () => null,
+        RoomAudioRenderer: () => <i data-sound="everybody" />,
+        AudioTrack: ({ trackRef }: { trackRef: string }) => <i data-sound={trackRef} />,
         BarVisualizer: () => null,
         MediaDeviceMenu: () => null,
         TrackToggle: () => <button>Microphone</button>,
         useRoomContext: () => room,
-        useLocalParticipant: () => room,
+        useLocalParticipant: () => ({ ...room, isMicrophoneEnabled: lk.isMicrophoneEnabled }),
+        useAudioPlayback: () => ({ canPlayAudio: lk.canPlayAudio, startAudio: lk.startAudio }),
+        useConnectionState: () => lk.connection,
         useIsSpeaking: () => lk.isSpeaking,
         useRemoteParticipants: () => lk.people,
         useRoomInfo: () => ({ metadata: lk.metadata }),
-        useVoiceAssistant: () => ({ state: lk.state, agent: lk.agent })
+        useVoiceAssistant: () => ({ state: lk.state, agent: lk.agent, agentAttributes: lk.attributes, audioTrack: lk.agent && 'the AI' })
     };
 });
 
 import { DisconnectReason } from 'livekit-client';
 import { VoiceInterviewer } from './VoiceInterviewer';
+import { RoomCallContext, type RoomCall } from './call/call-context';
 import { AI_KEY_TOPIC, removeAiSettings, saveAiSettings } from '@/lib/ai-settings';
 import { SEND_INTERVAL_MS, WORKSPACE_TOPIC, type RoomWork } from '@/lib/ai-workspace';
 import type { Shape } from '@/draw/shapes';
@@ -50,7 +69,11 @@ const fetchMock = vi.fn();
 const agent = { identity: 'agent-1' };
 const ai = { provider: 'anthropic', apiKey: 'sk-ant-my-own-key', model: 'claude-opus-5-6' } as const;
 type Props = React.ComponentProps<typeof VoiceInterviewer>;
-const show = (props: Partial<Props> = {}) => act(async () => root.render(<VoiceInterviewer roomId="1" {...props} />));
+const noVideo: RoomCall = { available: true, phase: 'off', people: 0, recording: false, external: false, microphone: null, othersSpeak: { current: false }, dock: 'right', setDock: () => { }, open: () => { } };
+/** `video`: our own video call. */
+const show = (props: Partial<Props> = {}, video: Partial<RoomCall> = {}) => act(async () => root.render(
+    <RoomCallContext.Provider value={{ ...noVideo, ...video }}><VoiceInterviewer roomId="1" {...props} /></RoomCallContext.Provider>
+));
 /** The button in the rail. */
 const start = () => act(async () => { box.querySelector('button')!.click(); });
 const inCall = () => box.querySelector('[data-testid=call]') !== null;
@@ -77,7 +100,8 @@ beforeEach(() => {
     fetchMock.mockImplementation(async (url: string) => url.endsWith('/token')
         ? { ok: ticket.ok, json: async () => ticket.body }
         : { ok: true, json: async () => ({ msLeft }) });
-    Object.assign(lk, { agent: undefined, isSpeaking: false, login: 'jwt', state: 'listening', people: [], metadata: undefined, audio: undefined });
+    Object.assign(lk, { agent: undefined, isSpeaking: false, login: 'jwt', state: 'listening', people: [], metadata: undefined, audio: undefined,
+        attributes: {}, canPlayAudio: true, connection: 'connected', isMicrophoneEnabled: true });
     saveAiSettings('me', ai);
     box = document.createElement('div');
     root = createRoot(box);
@@ -139,6 +163,12 @@ describe('an interviewer', () => {
         expect([inCall(), buttons()]).toEqual([false, ['Listen in']]);
         await press('Listen in');
         expect([inCall(), lk.audio]).toEqual([true, false]);
+    });
+
+    it('starts one call, although React runs effects twice in development', async () => {
+        await act(async () => root.render(<StrictMode><VoiceInterviewer roomId="1" {...as('interviewer', { joins: true })} /></StrictMode>));
+        expect(inCall()).toBe(true);
+        expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/token'))).toHaveLength(1);
     });
 
     it('without a key is asked for one, and joins once it is there', async () => {
@@ -249,6 +279,141 @@ it('shows why the server refused', async () => {
     await start();
     expect(inCall()).toBe(false);
     expect(box.textContent).toContain('The AI is off');
+});
+
+describe('sound', () => {
+    const sound = () => box.querySelector<HTMLElement>('[data-sound]')?.dataset.sound;
+
+    it.each([
+        ['hears everybody', {}, 'everybody'],
+        ['is in our video call and hears only the AI', { phase: 'in' }, 'the AI'],
+        ['came with Meet or Zoom and hears only the AI', { external: true }, 'the AI']
+    ] as const)('somebody who %s', async (_, video, heard) => {
+        lk.agent = agent;
+        await show(as('interviewer', { joins: true }), video);
+        expect(sound()).toBe(heard);
+    });
+
+    it('changes when they join or leave our video call, and the call goes on', async () => {
+        lk.agent = agent;
+        await show(as('interviewer', { joins: true }));
+        await show(as('interviewer'), { phase: 'in' });
+        expect(sound()).toBe('the AI');
+        await show(as('interviewer'), { phase: 'off' });
+        expect(sound()).toBe('everybody');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('can be turned on where the browser blocks it', async () => {
+        await show(as('interviewer', { joins: true }));
+        expect(buttons()).not.toContain('Turn the sound on');
+        lk.canPlayAudio = false;
+        lk.startAudio.mockRejectedValueOnce(new Error('still blocked'));
+        await show(as('interviewer'));
+        await press('Turn the sound on');
+        expect(lk.startAudio).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('the microphone in our video call', () => {
+    const video = (microphone: RoomCall['microphone']) => ({ phase: 'in', microphone }) as const;
+    const switched = () => lk.setMicrophoneEnabled.mock.calls.map(([on]) => on);
+    const join = async (microphone: RoomCall['microphone']) => {
+        await show(as('candidate'), video(microphone));
+        await press('Join with microphone');
+    };
+
+    it('is the same one, and muted with it', async () => {
+        await join(null);
+        // Not known yet, so the AI hears nothing
+        expect([lk.audio, switched(), buttons()]).toEqual([false, [false], ['AI is on', 'Hide the AI panel', 'Leave']]);
+        await show(as('candidate'), video({ deviceId: 'usb', isMuted: false }));
+        expect(switched()).toEqual([false, true]);
+        expect(lk.switchActiveDevice.mock.calls).toEqual([['audioinput', 'usb', false]]);
+        expect(box.textContent).toContain('It hears the microphone of the video call.');
+        await show(as('candidate'), video({ deviceId: 'usb', isMuted: true }));
+        expect(switched()).toEqual([false, true, false]);
+        expect(box.textContent).toContain('You are muted in the video call, so it does not hear you.');
+    });
+
+    it('opens only once the AI call is connected, and without a device that is gone', async () => {
+        lk.connection = 'connecting';
+        await join({ deviceId: 'gone', isMuted: false });
+        expect(switched()).toEqual([false]);
+        lk.connection = 'connected';
+        lk.switchActiveDevice.mockRejectedValueOnce(new Error('gone'));
+        await show(as('candidate'), video({ deviceId: 'gone', isMuted: false }));
+        expect(switched()).toEqual([false, true]);
+    });
+
+    it('stays closed when they mute themselves while the browser still asks', async () => {
+        let allow = () => { };
+        lk.setMicrophoneEnabled.mockImplementation((on) => on ? new Promise<void>((resolve) => { allow = resolve; }) : Promise.resolve());
+        await join({ isMuted: false });
+        await show(as('candidate'), video({ isMuted: true }));
+        await act(async () => allow());
+        expect(switched()).toEqual([true, false, false]);
+        lk.setMicrophoneEnabled.mockReset();
+        lk.setMicrophoneEnabled.mockResolvedValue(undefined);
+    });
+
+    it('has its own button again after the video call, and is not opened by that', async () => {
+        await join({ isMuted: true });
+        await show(as('candidate'), { phase: 'off' });
+        expect(buttons()).toContain('Microphone');
+        expect(switched()).toEqual([false]);
+    });
+
+    it('is never opened for an interviewer', async () => {
+        await show(as('interviewer', { joins: true }), video({ isMuted: false }));
+        expect([lk.audio, switched()]).toEqual([false, []]);
+    });
+});
+
+it('says why the browser gives no microphone, until it works', async () => {
+    lk.isMicrophoneEnabled = false;
+    await show(as('candidate'));
+    await press('Join with microphone');
+    await act(async () => lk.deviceFailed(new DOMException('', 'NotAllowedError')));
+    const alert = () => box.querySelector('[role=alert]')?.textContent;
+    expect(alert()).toContain('Your browser blocks the microphone.');
+    for (const isOn of [true, false]) {
+        lk.isMicrophoneEnabled = isOn;
+        await show(as('candidate'));
+        expect(alert()).toBeUndefined();
+    }
+});
+
+describe('an AI that does not answer', () => {
+    const said = async (trouble: string, props: Partial<Props>) => {
+        Object.assign(lk, { agent, attributes: { trouble }, people: [{ metadata: JSON.stringify({ role: 'CANDIDATE' }) }] });
+        await show(props);
+        await (props.interview?.role === 'candidate' ? press('Join with microphone') : start());
+        return box.querySelector('[data-testid=call] [role=status]')!.textContent;
+    };
+
+    it.each([
+        ['key', 'The AI key does not work. Change it in AI settings'],
+        ['model', 'The AI key cannot use this model. Change it in AI settings'],
+        ['limit', 'The AI key has reached its limit. Wait a minute.'],
+        ['failed', 'The AI service does not answer. Wait a minute.'],
+        ['something new', 'The AI service does not answer. Wait a minute.']
+    ])('tells the interviewer why: %s', async (trouble, reason) => {
+        const text = await said(trouble, as('interviewer'));
+        expect(text).toContain(reason);
+        expect(text).toMatch(/in AI settings, then turn the AI interviewer off and on\.$/);
+        expect(box.textContent).not.toContain('Listening');
+    });
+
+    it('tells the candidate only to go on, and somebody who practises to start again', async () => {
+        expect(await said('key', as('candidate'))).toBe('The AI interviewer has a technical problem. Please go on with your interviewer.');
+        await act(async () => root.render(<i />));
+        expect(await said('key', {})).toMatch(/then leave, and start the AI again half a minute later\.$/);
+    });
+
+    it('is fine again without a word', async () => {
+        expect(await said('', as('interviewer'))).toBe('It hears the candidate, and not you.');
+    });
 });
 
 const messages = (topic: string) => (lk.sendText.mock.calls as unknown as [string, { topic: string; destinationIdentities: string[] }][])
