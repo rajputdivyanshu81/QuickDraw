@@ -85,6 +85,12 @@ A few minutes after you stop, the video is under **My interviews**, then **Recor
 
 If you use Meet or Zoom instead, choose **Open the room without video**.
 
+### Let an AI ask the questions
+
+Turn on **AI interviewer** when you book the interview, or at the top of the interviewer tools in the room. Only interviewers can do this. It needs three things, and the list under the switch says what is missing: your own AI key, a problem, and voice minutes.
+
+After **Start interview** the candidate presses **Join with microphone**. The AI hears them, sees their board, notes and code, and asks about them. It gives small hints but never the answer. It does not hear you, so press **Pause AI** when you want to talk with the candidate yourself. **Finish** ends it.
+
 ### Interview as a team
 
 1. Open **Team** under **Interviews** and make a team. Enter the email address of each person, and QuickDraw sends them an invite link. You can also copy a link and send it yourself. A link works once, for a week.
@@ -114,6 +120,7 @@ Open **Practice** in the menu. It lists the 150 problems, with a search and filt
 - **Run** tries the examples or your own test cases. **Submit** checks all tests.
 - **Scratchpad** opens a small drawing board, for example to sketch a tree or a graph.
 - **Submissions**, beside the problem, keeps the last 20 answers you handed in, and always your last accepted one. Open one to read it. **Use this code** puts it back into the editor. It asks first, and undo (Ctrl+Z) brings back what was there. Your code in other languages stays.
+- **AI hints** helps when you are stuck, if you turn it on. It reads your code and your last result, and writes a small hint. Then you hear "I added a hint. Check it." It never writes the finished code, and it needs your own AI key.
 - **Timer** gives you 20, 30 or 45 minutes. When the time is up you get a message, and you can still go on.
 - **Start again** deletes your code for the problem, in every language, and gives you fresh code. It asks first. Your drawing and your mark stay.
 
@@ -129,13 +136,15 @@ If you used a board for a problem before, its code is on the practice page too. 
 
 Open **Practice**, then **HLD and LLD**. Choose a problem and a length. Every stage shows tips for what to do. After you finish, score yourself.
 
+Press **AI voice** if you want somebody to talk to. The AI interviewer sees your board, notes and code and asks about them.
+
 Only you can open the room. To let someone in, press **Share** and choose what they can do. They never see your hints, the model answer or your reviews.
 
 The built-in LLD problems have more help: **I'm stuck** gives one small hint at a time, and after you finish you can read a model answer.
 
 ## Use AI
 
-Open **Settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback and the AI voice interviewer. With the voice you can practise 45 minutes a day.
+Open **Settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback, hints for DSA problems and the AI interviewer with voice, which sees your work. With the voice you can practise 45 minutes a day.
 
 The assistant can read class diagrams, sequence diagrams and arrows that join two shapes. They are sent to the AI company with each question. It cannot see pictures, handwriting or loose arrows. A candidate in an interview does not have the assistant.
 

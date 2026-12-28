@@ -99,7 +99,7 @@ Send `code_sync` first. The answer has everything that you do not have yet.
 | `pointer` | `userId`, `name`, `x`, `y` | Someone else moves their mouse on the board |
 | `group_message` | `message`, `userId`, `name`, `id` | A text message |
 | `call_people` | `people` | Who is in the call has changed. Each person has `userId` and `name`. |
-| `interview_state` | `stage`, `stageEndsAt`, `startedAt`, `endedAt`, `pausedSeconds`, `aiEnabled`, `revealedHints`, `serverNow` | The interview has changed, or you asked |
+| `interview_state` | `stage`, `stageEndsAt`, `startedAt`, `endedAt`, `pausedSeconds`, `aiEnabled`, `aiPaused`, `revealedHints`, `serverNow` | The interview has changed, or you asked |
 | `code_sync` | `update`, `stateVector`, `awareness` | Answer to your `code_sync` |
 | `code_update` | `update` | Someone typed |
 | `code_awareness` | `update` | Someone moved their cursor |

@@ -66,7 +66,7 @@ Choose a problem on the DSA screen and the function or class to fill in appears 
 - **HLD and LLD:** pick a problem and a length. Every stage shows tips, and at the end you score yourself. The built-in LLD problems also have small hints for when you are stuck, and a model answer.
 
 ### Use AI, if you want it
-An assistant that can read the diagrams and joined arrows on the board, written feedback and a voice interviewer. Candidates in an interview do not have the assistant. They need your own Claude, OpenAI, Grok or Groq key, which you add in Settings. The key is saved in your browser and not in our database. With the voice interviewer you can practise 45 minutes a day.
+An assistant that can read the diagrams and joined arrows on the board, written feedback, hints for DSA problems, and a voice interviewer that sees your board, notes and code. Candidates in an interview do not have the assistant. They need your own Claude, OpenAI, Grok or Groq key, which you add in Settings. The key is saved in your browser and not in our database. With the voice interviewer you can practise 45 minutes a day.
 
 ## Run it on your computer
 

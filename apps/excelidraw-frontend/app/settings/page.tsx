@@ -10,7 +10,7 @@ export default function SettingsPage() {
             <h1>Settings</h1>
             <h2>AI settings</h2>
             <p className="iv-lead">
-                Use your own AI key for the AI assistant, AI feedback and the AI interviewer. Everything else in QuickDraw works without one.
+                Use your own AI key for the AI assistant, AI feedback, AI hints and the AI interviewer. Everything else in QuickDraw works without one.
             </p>
             <AiKeyForm />
             <AccountData />

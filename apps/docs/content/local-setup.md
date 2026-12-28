@@ -94,6 +94,8 @@ Drawing, notes, chat and interviews work without any other key. So does running 
   LIVEKIT_API_SECRET="secret"
   ```
 
+  Then allow the microphone for `http://localhost:3000` in the browser, with the button to the left of the address. Do this in every window of your test, also for an interviewer who only listens. Without it, Chrome on Windows cannot reach LiveKit on your own computer.
+
   Deepgram turns speech into text and back. It has no version for your computer, so `DEEPGRAM_API_KEY` needs a real key. Then start the app:
 
   ```bash
