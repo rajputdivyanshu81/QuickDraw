@@ -8,7 +8,7 @@ import type { HintsState } from "@/hooks/useHints";
 import { AskForm, Messages } from "../Conversation";
 import { Notice } from "../Notice";
 
-/** The written hints. When one comes by itself and is not in view, a notice says so, and nothing else moves. */
+/** The written hints. When a new one is not in view, a notice says so, and nothing else moves. */
 export function Hints({ hints, isInView, onShow }: { hints: HintsState; isInView: boolean; onShow: () => void }) {
     const { ai, messages, isBusy, canAsk, ask, writeBack, hasSound, turnSound, news, clearNews } = hints;
     const part = useRef<HTMLDivElement>(null);

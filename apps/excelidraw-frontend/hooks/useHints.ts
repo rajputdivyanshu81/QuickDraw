@@ -75,7 +75,7 @@ export function useHints(problemId: string) {
     const [messages, setMessages] = useState<Message[]>([]);
     /** They asked for the hint that is on its way. */
     const [isBusy, setIsBusy] = useState(false);
-    /** About a hint that came by itself, until they saw it. */
+    /** About a new hint, until they saw it. */
     const [news, setNews] = useState<{ text: string; failed: boolean } | null>(null);
     const [hasCode, setHasCode] = useState(false);
 
@@ -133,17 +133,16 @@ export function useHints(problemId: string) {
             watch.came(own.byItself);
             setIsBusy(false);
             setMessages((now) => [...now, { role: "assistant", content: hint }]);
-            if (!own.byItself) return;
             const kind = reason === "failed" ? "failing" : said.some((m) => m.role === "assistant") ? "another" : "added";
             setNews({ text: HINT_NEWS[kind].text, failed: false });
-            if (read(SOUND_KEY) !== "off") playHintSound(kind);
+            if (own.byItself && read(SOUND_KEY) !== "off") playHintSound(kind);
         } catch (e) {
             if (request.current !== own) return;
             // The watch is not told, so it waits until a hint comes that they asked for
             request.current = null;
             setIsBusy(false);
             setMessages((now) => [...now, { role: "assistant", content: `${errorMessage(e)} No hint comes by itself until you ask for one.`, failed: true }]);
-            if (own.byItself) setNews({ text: "The AI could not write a hint.", failed: true });
+            setNews({ text: "The AI could not write a hint.", failed: true });
         }
     };
     useEffect(() => { onStuck.current = (why) => void send(why); });

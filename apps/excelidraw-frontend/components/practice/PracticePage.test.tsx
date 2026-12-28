@@ -288,6 +288,23 @@ describe("AI hints", () => {
         expect([notice().textContent, sound.playHintSound.mock.calls]).toEqual(["", []]);
     });
 
+    it("say that they are there to somebody who asked and went back to the code", async () => {
+        setWide(false);
+        await practise();
+        for (const end of [() => sent[0]!.answer("What do you look for?"), () => sent[1]!.fail(new InterviewApiError(502, "Groq did not answer."))]) {
+            await press("Hints");
+            await press("Give me a hint");
+            await press("Code");
+            await end();
+            expect(pressed("Code")).toBe("true");
+        }
+        expect(notice().querySelector("strong")!.textContent).toBe("The AI could not write a hint.");
+        // They wait for it, so nobody has to say it aloud
+        expect(sound.playHintSound).not.toHaveBeenCalled();
+        await press("Hints");
+        expect([notice().textContent, log()!.textContent]).toEqual(["", "What do you look for?Groq did not answer. No hint comes by itself until you ask for one."]);
+    });
+
     it("answer what somebody writes back, with the hints so far", async () => {
         await practise();
         await press("Hints");
