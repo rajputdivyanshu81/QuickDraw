@@ -10,7 +10,7 @@ export function PauseAi({ roomId, paused, onChange, onUnsure }: {
     roomId: string;
     paused: boolean;
     onChange: (paused: boolean) => void;
-    /** true after a failure. Then do not say that it hears nothing, also when the server has saved the pause. */
+    /** true after a failure. Then nobody knows whether the AI is paused, whatever the server has saved. */
     onUnsure?: (unsure: boolean) => void;
 }) {
     const api = useInterviewsApi();

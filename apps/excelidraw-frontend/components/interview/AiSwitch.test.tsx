@@ -61,6 +61,7 @@ it("before the start: starts with the interview, and lists what it needs", async
 });
 
 it("while the interview runs: says what is missing, and notices a key from another tab", async () => {
+    const saved = localStorage.getItem("quickdraw:ai:me")!;
     removeAiSettings("me", "anthropic");
     const again = "2027-01-01T00:00:00Z";
     await show({ voice: { minutes: 0, again } }, { problem: null });
@@ -74,7 +75,9 @@ it("while the interview runs: says what is missing, and notices a key from anoth
     expect(status()).toBe("Starts when you show a problem.");
     await show({});
     expect(status()).toBe("Needs an AI key from you or another interviewer.");
-    await act(async () => saveAiSettings("me", { provider: "groq", apiKey: "gsk-test-key", model: "openai/gpt-oss-120b" }));
+    // The settings open in another tab, and the browser tells the others what was saved there
+    localStorage.setItem("quickdraw:ai:me", saved);
+    await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: "quickdraw:ai:me" })));
     expect(status()).toBe("Ready. The candidate can join with one click.");
     expect(needs()).toEqual(["+ Your AI key", "+ Problem: Two Sum", `+ Voice minutes: until ${time(45)}`]);
 });
@@ -115,16 +118,23 @@ it("pauses the AI and lets it go on", async () => {
     expect([status(), needs(), button("Pause AI")]).toEqual(["The interview is finished, so the AI interviewer has left.", [], undefined]);
 });
 
-it("does not say that the AI hears nothing when the pause may not have reached it", async () => {
+it("says nothing about the pause while nobody knows whether the AI has heard of it", async () => {
     await show({});
     api.pauseAi.mockRejectedValue(new InterviewApiError(502, "The AI interviewer may not have heard that it has to pause."));
     await press(button("Pause AI")!);
     // The server has saved it all the same
     await show({ aiPaused: true });
-    expect([status(), !!button("Pause AI")]).toEqual(["Ready. The candidate can join with one click.", true]);
+    expect([status(), !!button("Pause AI")]).toEqual(["", true]);
     api.pauseAi.mockResolvedValue({ aiPaused: true });
     await press(button("Pause AI")!);
     expect([status(), !!button("Go on")]).toEqual(["Paused. It hears and says nothing until you press Go on.", true]);
+
+    api.pauseAi.mockRejectedValue(new InterviewApiError(0, "We couldn't reach QuickDraw."));
+    await press(button("Go on")!);
+    expect([status(), !!button("Go on")]).toEqual(["", true]);
+    // Without the button nothing is unsure any more
+    await show(finished);
+    expect(status()).toContain("The interview is finished");
 });
 
 it("after a failed off it stays on, whatever the server has saved, until off worked", async () => {

@@ -128,7 +128,9 @@ export function AiSwitch({ roomId, interview, problem, place, onChange, onFailed
             )}
             {/* Always there, so that screen readers say what changes in it */}
             <p role="status" className="iv-hint">
-                {aiEnabled ? aiStatus({ phase, paused: aiPaused && !pauseUnsure, hasProblem: problem !== null, hasKey: key !== null, voice }) : !isOn && whyNotOn}
+                {aiEnabled
+                    ? !pauseUnsure && aiStatus({ phase, paused: aiPaused, hasProblem: problem !== null, hasKey: key !== null, voice })
+                    : !isOn && whyNotOn}
             </p>
             {aiEnabled && voice !== null && (phase === "before" || (isRunning && !onPage)) && (
                 <>
