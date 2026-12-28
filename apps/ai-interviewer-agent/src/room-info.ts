@@ -1,4 +1,5 @@
-import type { Track } from './prompts.js';
+/** What an interview is about: a system, classes, or a problem to solve in code. */
+export type Round = 'hld' | 'lld' | 'dsa';
 
 export interface Brief {
   title: string;
@@ -8,7 +9,8 @@ export interface Brief {
 }
 
 export interface RoomInfo {
-  track: Track;
+  /** The round of the room itself. Empty when everyone picks their own, or when the interviewer shows a problem. */
+  round?: Round;
   problemId?: string;
   /** The question, when the interviewer wrote their own. */
   brief?: Brief;
@@ -19,6 +21,11 @@ export interface RoomInfo {
   endsAt?: number;
 }
 
+export interface Topic {
+  round: Round;
+  problemId?: string;
+}
+
 function parseObject(text: string | undefined): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(text || '{}');
@@ -27,6 +34,10 @@ function parseObject(text: string | undefined): Record<string, unknown> {
     return {};
   }
 }
+
+const readText = (value: unknown) => (typeof value === 'string' ? value : undefined);
+export const readRound = (value: unknown): Round | undefined =>
+  value === 'hld' || value === 'lld' || value === 'dsa' ? value : undefined;
 
 function readBrief(value: unknown): Brief | undefined {
   const brief = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -40,19 +51,16 @@ function readBrief(value: unknown): Brief | undefined {
   };
 }
 
-/**
- * Reads what the backend signed into a participant's voice token. Browsers cannot change it.
- * Empty metadata means a room with no track, which gets the HLD interview.
- */
+/** Reads what the backend signed into a participant's voice token. Browsers cannot change it. */
 export function readRoomInfo(participantMetadata: string | undefined): RoomInfo {
   const data = parseObject(participantMetadata);
   const endsAt = typeof data.endsAt === 'string' ? Date.parse(data.endsAt) : NaN;
   return {
-    track: data.track === 'LLD' ? 'LLD' : 'HLD',
-    problemId: typeof data.problemId === 'string' ? data.problemId : undefined,
+    round: readRound(readText(data.track)?.toLowerCase()),
+    problemId: readText(data.problemId),
     brief: readBrief(data.brief),
     private: data.private === true,
-    role: typeof data.role === 'string' ? data.role : undefined,
+    role: readText(data.role),
     endsAt: Number.isNaN(endsAt) ? undefined : endsAt,
   };
 }
@@ -63,4 +71,10 @@ export function readRoomInfo(participantMetadata: string | undefined): RoomInfo 
  */
 export function mayTakePart(info: RoomInfo, roomMetadata: string | undefined): boolean {
   return !info.private || parseObject(roomMetadata).aiEnabled === true;
+}
+
+/** What a company interview is about now. The backend writes it into the room, again when the interviewer shows another problem. */
+export function readTopic(roomMetadata: string | undefined): Topic | undefined {
+  const data = parseObject(roomMetadata), round = readRound(data.round);
+  return round && { round, problemId: readText(data.problemId) };
 }

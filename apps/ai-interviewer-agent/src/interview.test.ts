@@ -12,51 +12,125 @@ vi.mock('@livekit/agents-plugin-deepgram', () => ({ STT: class {}, TTS: class {}
 
 import { AI_KEY_TOPIC } from './ai-key.js';
 import { runInterview } from './interview.js';
-import { HLD_GREETING, HLD_INSTRUCTIONS, LLD_GREETING, TIME_TEXTS } from './prompts.js';
-import { LldInterviewer } from './workspace.js';
+import { greetingFor, instructionsFor, TIME_TEXTS } from './prompts.js';
+import { WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
 
 const ON = '{"aiEnabled":true}';
 const person = (identity: string, info?: object) =>
   ({ identity, kind: ParticipantKind.STANDARD, metadata: info ? JSON.stringify(info) : '' });
 const company = (identity: string, role: string) => person(identity, { track: 'LLD', problemId: 'elevator', private: true, role });
 
+const HLD_GREETING = greetingFor('hld', true), LLD_GREETING = greetingFor('lld', true);
+
 const KEY = JSON.stringify({ provider: 'groq', apiKey: 'gsk_users-own-key', model: 'openai/gpt-oss-20b' });
 
-/** `keyFrom` sends their AI key as soon as the agent connects, as the browser does. */
+/** Everybody sends their work as soon as the agent connects, and `keyFrom` the AI key, as the browsers do. */
 function fakeJob(people: ReturnType<typeof person>[], roomMetadata?: string, keyFrom: string | null = people[0]!.identity) {
   const room = Object.assign(new EventEmitter(), {
     metadata: roomMetadata,
     remoteParticipants: new Map(people.map((p) => [p.identity, p])),
     registerTextStreamHandler: vi.fn(),
   });
-  const sendKey = (identity: string) => {
-    const handler = room.registerTextStreamHandler.mock.calls.find(([topic]) => topic === AI_KEY_TOPIC)![1];
-    handler((async function* () { yield KEY; })(), { identity });
+  const send = (to: string, identity: string, text: string) => {
+    const handler = room.registerTextStreamHandler.mock.calls.find(([topic]) => topic === to)![1];
+    handler((async function* () { yield text; })(), { identity });
   };
+  const sendKey = (identity: string) => send(AI_KEY_TOPIC, identity, KEY);
+  const sendWork = (identity: string, work: object = {}) => send(WORKSPACE_TOPIC, identity, JSON.stringify({ diagram: '', code: '', problem: null, ...work }));
   const ctx = {
-    room, connect: vi.fn(async () => { if (keyFrom) sendKey(keyFrom); }), deleteRoom: vi.fn(async () => {}), shutdown: vi.fn(),
+    room,
+    connect: vi.fn(async () => {
+      if (keyFrom) sendKey(keyFrom);
+      for (const { identity } of people) sendWork(identity);
+    }), deleteRoom: vi.fn(async () => {}), shutdown: vi.fn(),
     waitForParticipant: vi.fn(async () => people[0]),
   };
-  return { room, ctx, sendKey, run: () => runInterview(ctx as unknown as JobContext) };
+  return { room, ctx, sendKey, sendWork, run: () => runInterview(ctx as unknown as JobContext) };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'log').mockImplementation(() => {}); });
 
-it('a room with no track runs the HLD interview exactly as before', async () => {
-  const job = fakeJob([person('u')]);
-  await job.run();
-  const options = session.start.mock.calls[0]![0];
-  expect(Object.keys(options)).toEqual(['agent', 'room']);
-  expect(options.agent.instructions).toBe(HLD_INSTRUCTIONS);
-  expect(options.agent).not.toBeInstanceOf(LldInterviewer);
+const agent = () => session.start.mock.calls[0]![0].agent as WorkspaceInterviewer;
+
+it('sees the work in every room, and a reload does not end it', async () => {
+  await fakeJob([person('u')]).run();
+  expect(agent()).toBeInstanceOf(WorkspaceInterviewer);
+  expect(session.start.mock.calls[0]![0].inputOptions).toEqual({ participantIdentity: 'u', closeOnDisconnect: false });
+  expect(agent().instructions).toBe(instructionsFor({ round: 'hld' }, { private: false }));
   expect(session.say).toHaveBeenCalledExactlyOnceWith(HLD_GREETING);
 });
 
 it('solo LLD needs no permission from the room', async () => {
   await fakeJob([person('u', { track: 'LLD', problemId: 'elevator', private: false, role: 'OWNER' })]).run();
-  expect(session.start.mock.calls[0]![0].agent).toBeInstanceOf(LldInterviewer);
+  expect(agent().instructions).toBe(instructionsFor({ round: 'lld', problemId: 'elevator' }, { private: false }));
   expect(session.say).toHaveBeenCalledExactlyOnceWith(LLD_GREETING);
+});
+
+it('practice: follows the screen that is open, unless the room itself has a round', async () => {
+  vi.useFakeTimers();
+  try {
+    const job = fakeJob([person('u')]);
+    job.ctx.connect.mockImplementationOnce(async () => job.sendKey('u'));
+    const running = job.run();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(session.start).not.toHaveBeenCalled();
+    job.sendWork('u', { round: 'lld' });
+    await running;
+    expect(session.say).toHaveBeenCalledExactlyOnceWith(LLD_GREETING);
+
+    const change = vi.spyOn(agent(), 'updateInstructions').mockResolvedValue();
+    job.sendWork('u', { round: 'lld', diagram: 'class Lot' });
+    job.sendWork('somebody else', { round: 'hld' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(change).not.toHaveBeenCalled();
+    job.sendWork('u', { round: 'hld' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(change).toHaveBeenCalledExactlyOnceWith(instructionsFor({ round: 'hld' }, { private: false }));
+
+    session.start.mockClear();
+    const fixed = fakeJob([person('u', { track: 'HLD', problemId: 'url-shortener', private: false })]);
+    await fixed.run();
+    fixed.sendWork('u', { round: 'lld' });
+    expect(agent().instructions).toBe(instructionsFor({ round: 'hld', problemId: 'url-shortener' }, { private: false }));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('starts after three seconds without any work, and does not claim to see it', async () => {
+  vi.useFakeTimers();
+  try {
+    const job = fakeJob([person('u')]);
+    job.ctx.connect.mockImplementationOnce(async () => job.sendKey('u'));
+    const running = job.run();
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(session.say).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    await running;
+    expect(session.say).toHaveBeenCalledExactlyOnceWith(greetingFor('hld', false));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('interview: the server says what it is about, also when the problem changes', async () => {
+  const about = (round: string, problemId: string) => JSON.stringify({ aiEnabled: true, round, problemId });
+  const guest = (identity: string, role: string) => person(identity, { track: null, private: true, role });
+  const job = fakeJob([guest('c', 'CANDIDATE'), guest('boss', 'OWNER')], about('dsa', 'two-sum'), 'boss');
+  await job.run();
+  expect(agent().instructions).toBe(instructionsFor({ round: 'dsa', problemId: 'two-sum' }, { private: true }));
+  expect(session.say).toHaveBeenCalledExactlyOnceWith(greetingFor('dsa', true));
+
+  const change = vi.spyOn(agent(), 'updateInstructions').mockResolvedValue();
+  // A candidate can open any screen, and that changes nothing
+  job.sendWork('c', { round: 'hld' });
+  await flush();
+  expect(change).not.toHaveBeenCalled();
+  job.room.metadata = about('hld', 'url-shortener');
+  job.room.emit(RoomEvent.RoomMetadataChanged, job.room.metadata);
+  await flush();
+  expect(change).toHaveBeenCalledExactlyOnceWith(instructionsFor({ round: 'hld', problemId: 'url-shortener' }, { private: true }));
 });
 
 it('off: an old token cannot bring the AI back', async () => {
@@ -74,6 +148,7 @@ it('on: waits for the candidate and listens to them, not the interviewer', async
   await flush();
   expect(session.start).not.toHaveBeenCalled();
   job.room.emit(RoomEvent.ParticipantConnected, company('c', 'CANDIDATE'));
+  job.sendWork('c');
   await running;
   expect(session.start.mock.calls[0]![0].inputOptions).toEqual({ participantIdentity: 'c', closeOnDisconnect: false });
   expect(session.say).toHaveBeenCalledExactlyOnceWith(LLD_GREETING);

@@ -3,12 +3,14 @@ import * as deepgram from '@livekit/agents-plugin-deepgram';
 import { ParticipantKind, type RemoteParticipant, type Room, RoomEvent } from '@livekit/rtc-node';
 import { AI_KEY_TOPIC, createLlm, KeyInbox } from './ai-key.js';
 import { CallClock } from './call-clock.js';
-import { promptFor, TIME_TEXTS } from './prompts.js';
-import { mayTakePart, readRoomInfo } from './room-info.js';
-import { LldInterviewer, Workspace, WORKSPACE_TOPIC } from './workspace.js';
+import { greetingFor, instructionsFor, TIME_TEXTS } from './prompts.js';
+import { mayTakePart, readRoomInfo, readTopic, type Topic } from './room-info.js';
+import { describeWork, Workspace, WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
 
 /** The browser sends the key as soon as it sees the agent. */
 const SOLO_KEY_WAIT_MS = 30_000;
+/** The browser sends the work together with the key. An older site sends none in some rooms. */
+const WORK_WAIT_MS = 3_000;
 /** In a company interview. Whoever waits in the call uses up voice minutes. */
 const PATIENCE_MS = 15 * 60_000;
 const AI_PROBLEM = 'I could not reach your AI provider. Please check your key and credit in AI settings, then start me again.';
@@ -36,9 +38,13 @@ function waitForCandidate(room: Room): Promise<RemoteParticipant | null> {
 }
 
 export async function runInterview(ctx: JobContext): Promise<void> {
-  const workspace = new Workspace();
-  ctx.room.registerTextStreamHandler(WORKSPACE_TOPIC, (reader) => {
-    workspace.receive(reader).catch((e) => console.error('Could not read the workspace:', e));
+  /** Whoever the AI listens to. */
+  let participant: RemoteParticipant | undefined;
+  /** Does nothing until the AI talks. */
+  let followTopic = () => {};
+  const workspace = new Workspace((identity) => { if (identity === participant?.identity) followTopic(); });
+  ctx.room.registerTextStreamHandler(WORKSPACE_TOPIC, (reader, { identity }) => {
+    workspace.receive(reader, identity).catch((e) => console.error('Could not read the workspace:', e));
   });
 
   const keys = new KeyInbox((identity) => {
@@ -60,7 +66,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   await ctx.connect();
   console.log('Agent connected to room, waiting for participant...');
 
-  let participant = await ctx.waitForParticipant();
+  participant = await ctx.waitForParticipant();
   const info = readRoomInfo(participant.metadata);
 
   let left = false;
@@ -80,7 +86,8 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     return left;
   };
 
-  const session = new voice.AgentSession();
+  // An answer that is prepared while somebody still speaks is often thrown away, and their key pays for each one
+  const session = new voice.AgentSession({ turnHandling: { preemptiveGeneration: { maxRetries: 1 } } });
   let canSpeak = false;
   const texts = info.private ? TIME_TEXTS.interview : TIME_TEXTS.practice;
   const clock = new CallClock({
@@ -98,12 +105,12 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   ctx.room.on(RoomEvent.ParticipantConnected, (p: RemoteParticipant) => {
     const { endsAt } = readRoomInfo(p.metadata);
     // After a reload there is a new token, and the time of someone who practises can be another one then
-    if (!left && endsAt !== undefined && (info.private || p.identity === participant.identity)) clock.set(endsAt);
+    if (!left && endsAt !== undefined && (info.private || p.identity === participant?.identity)) clock.set(endsAt);
   });
 
   if (await leaveIfOff()) return;
   if (info.private) {
-    ctx.room.on(RoomEvent.RoomMetadataChanged, () => void leaveIfOff());
+    ctx.room.on(RoomEvent.RoomMetadataChanged, () => void leaveIfOff().then((isOff) => { if (!isOff) followTopic(); }));
     const candidate = await waitForCandidate(ctx.room);
     if (!candidate) return leave('The candidate did not come');
     participant = candidate;
@@ -114,17 +121,30 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   const settings = await keys.wait(info.private ? PATIENCE_MS : SOLO_KEY_WAIT_MS);
   if (!settings) return leave('No AI key arrived');
   if (await leaveIfOff()) return;
-  console.log(`Starting AI ${info.track} interview for ${participant.identity}`);
 
-  const { instructions, greeting } = promptFor(info.track, info.problemId, info.brief);
-  const options = {
-    instructions,
+  const { identity } = participant;
+  const seesWork = !!(await workspace.first(identity, WORK_WAIT_MS));
+  /** In an interview the server decides, in practice the room or else the screen that the person has open. */
+  const topicNow = (): Topic => {
+    const fromServer = info.private ? readTopic(ctx.room.metadata) : undefined;
+    return fromServer ?? { round: info.round ?? (info.private ? undefined : workspace.of(identity)?.work.round) ?? 'hld', problemId: info.problemId };
+  };
+  let topic = topicNow();
+  const startedAt = Date.now();
+  console.log(`Starting AI ${topic.round} interview for ${identity}`);
+
+  const agent = new WorkspaceInterviewer({
+    instructions: instructionsFor(topic, info),
     stt: new deepgram.STT({ apiKey: process.env.DEEPGRAM_API_KEY }),
     tts: new deepgram.TTS({ apiKey: process.env.DEEPGRAM_API_KEY }),
     llm: createLlm(settings),
+  }, () => describeWork(workspace.of(identity), { topic, info, minutes: Math.floor((Date.now() - startedAt) / 60_000) }));
+  followTopic = () => {
+    const next = topicNow();
+    if (next.round === topic.round && next.problemId === topic.problemId) return;
+    topic = next;
+    agent.updateInstructions(instructionsFor(topic, info)).catch((e) => console.error('Could not change the topic:', e));
   };
-  const isLld = info.track === 'LLD';
-  const agent = isLld ? new LldInterviewer(options, workspace) : new voice.Agent(options);
 
   let toldAboutProblem = false;
   session.on(voice.AgentSessionEventTypes.Error, ({ error }) => {
@@ -138,12 +158,11 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     agent,
     room: ctx.room,
     // Keep going if the candidate reloads the page or stops and starts again quickly.
-    ...((isLld || info.private) && {
-      inputOptions: { participantIdentity: participant.identity, closeOnDisconnect: false },
-    }),
+    inputOptions: { participantIdentity: identity, closeOnDisconnect: false },
   });
   if (await leaveIfOff()) return;
+  followTopic(); // another problem may have been shown while the session started
 
   canSpeak = true;
-  session.say(greeting);
+  session.say(greetingFor(topic.round, seesWork));
 }
