@@ -88,7 +88,7 @@ describe('sending with SES', () => {
         expect(email.isEmailReady()).toBe(true);
         await email.sendEmail(mail);
         expect(sent).toMatchObject([{
-            FromEmailAddress: 'QuickDraw <from@test.dev>', Destination: { ToAddresses: ['c@test.dev'] }, ConfigurationSetName: 'events',
+            FromEmailAddress: 'Hackerrank <from@test.dev>', Destination: { ToAddresses: ['c@test.dev'] }, ConfigurationSetName: 'events',
             Content: { Simple: { Subject: { Data: 'Invitation: Backend' }, Body: { Text: { Data: 'Bring {{ water }}', Charset: 'UTF-8' } } } },
             signedBy: expect.stringContaining('/ap-south-1/ses/aws4_request')
         }]);

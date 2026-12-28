@@ -71,7 +71,7 @@ const brevo = createServer((req, res) => {
             return res.writeHead(before === sent.length ? 404 : 204).end();
         }
         const { to, subject, textContent, scheduledAt = null, batchId = null, sender } = JSON.parse(body);
-        expect(sender).toEqual({ name: 'QuickDraw', email: 'from@test.dev' });
+        expect(sender).toEqual({ name: 'Hackerrank', email: 'from@test.dev' });
         sent.push({ to: to[0].email, subject, text: textContent, at: scheduledAt, batch: batchId });
         res.writeHead(201).end('{"messageId":"<x@test>"}');
     });
