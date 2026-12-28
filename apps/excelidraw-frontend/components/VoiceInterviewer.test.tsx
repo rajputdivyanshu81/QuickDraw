@@ -492,6 +492,58 @@ describe('the work in the room', () => {
         error.mockRestore();
     });
 
+    it('says when somebody types, clicks or draws, at most every 3 seconds, and not when the mouse only moves', async () => {
+        const happens = (event: Event) => act(async () => { document.body.dispatchEvent(event); });
+        const activity = () => sent().map((w) => w.activity);
+        // The board keeps its keys to itself
+        const own = (event: Event) => event.stopPropagation();
+        document.body.addEventListener('keydown', own);
+        await show({ getWork });
+        await start();
+        await pass(SEND_INTERVAL_MS);
+        await happens(new PointerEvent('pointermove', { bubbles: true }));
+        await pass(SEND_INTERVAL_MS);
+        expect(activity()).toEqual([0]);
+
+        await happens(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+        await pass(500);
+        for (let i = 0; i < 5; i++) {
+            await happens(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+            await pass(500);
+        }
+        expect(activity()).toEqual([0, 1]);
+        await pass(500);
+        expect(activity()).toEqual([0, 1, 2]);
+        await pass(10_000);
+        expect(activity()).toEqual([0, 1, 2]);
+
+        for (const event of [new PointerEvent('pointerdown', { bubbles: true }), new PointerEvent('pointermove', { bubbles: true, buttons: 1 }), new PointerEvent('pointerup', { bubbles: true })]) {
+            await happens(event);
+            await pass(SEND_INTERVAL_MS);
+        }
+        expect(activity()).toEqual([0, 1, 2, 3, 4, 5]);
+        document.body.removeEventListener('keydown', own);
+    });
+
+    it('says who is in our video call, and that somebody else speaks there', async () => {
+        const othersSpeak = { current: false };
+        const signs = () => sent().map((w) => [w.activity, w.inCall]);
+        await show({ getWork, ...as('candidate') }, { othersSpeak });
+        await press('Join with microphone');
+        await show({ getWork, ...as('candidate') }, { othersSpeak, phase: 'in' });
+        await pass(SEND_INTERVAL_MS);
+        expect(signs()).toEqual([[0, false], [0, true]]);
+        // One word between two messages counts too
+        othersSpeak.current = true;
+        await pass(500);
+        othersSpeak.current = false;
+        await pass(2 * SEND_INTERVAL_MS);
+        expect(signs().slice(2)).toEqual([[1, true]]);
+        othersSpeak.current = true;
+        await pass(3 * SEND_INTERVAL_MS);
+        expect(signs().slice(3)).toEqual([[2, true], [3, true], [4, true]]);
+    });
+
     it('stays here when it is not the work that counts', async () => {
         await show(as('interviewer'));
         await start();

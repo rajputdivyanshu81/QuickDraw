@@ -245,23 +245,36 @@ function SameMicrophone({ microphone }: { microphone: RoomCall['microphone'] }) 
   return null;
 }
 
+/** Somebody who only moves the mouse may be stuck. */
+const DOES_SOMETHING = ['keydown', 'pointerdown', 'pointerup', 'pointermove'] as const;
+
 /** Keeps the AI up to date with the work. A change after a quiet moment is sent at once, and more of them wait together. */
 function WorkspaceSync({ getWork }: { getWork: () => RoomWork }) {
   const room = useRoomContext();
   const { agent } = useVoiceAssistant();
   const agentIdentity = agent?.identity;
+  const videoCall = useRoomCall();
+  const latestCall = useRef(videoCall);
+  latestCall.current = videoCall;
 
   useEffect(() => {
     if (!agentIdentity) return;
     const board = { version: -1, at: 0, text: '' };
-    let sent = '', sentAt = 0;
+    let sent = '', sentAt = 0, activity = 0, isActive = false;
+    const onSign = (event: Event) => {
+      if (event.type !== 'pointermove' || (event as PointerEvent).buttons) isActive = true;
+    };
     const look = () => {
-      const now = Date.now();
+      const now = Date.now(), { phase, othersSpeak } = latestCall.current;
+      // The AI stays quiet while they talk with each other
+      if (othersSpeak.current) isActive = true;
       if (now - sentAt < SEND_INTERVAL_MS) return;
+      if (isActive) activity++;
+      isActive = false;
       const { shapes, version, ...work } = getWork();
       // Describing a large board takes a moment, and only moving the view gives a new version too
       if (version !== board.version && now - board.at >= SEND_INTERVAL_MS) Object.assign(board, { version, at: now, text: boardToText(shapes) });
-      const { text, same } = packWork(work, board.text, { activity: 0, inCall: false }, now);
+      const { text, same } = packWork(work, board.text, { activity, inCall: phase === 'in' }, now);
       if (same === sent) return;
       sentAt = now;
       room.localParticipant
@@ -270,7 +283,11 @@ function WorkspaceSync({ getWork }: { getWork: () => RoomWork }) {
     };
     look();
     const timer = setInterval(look, LOOK_MS);
-    return () => clearInterval(timer);
+    for (const sign of DOES_SOMETHING) window.addEventListener(sign, onSign, { capture: true, passive: true });
+    return () => {
+      clearInterval(timer);
+      for (const sign of DOES_SOMETHING) window.removeEventListener(sign, onSign, { capture: true });
+    };
   }, [room, agentIdentity, getWork]);
 
   return null;
