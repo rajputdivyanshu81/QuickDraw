@@ -2,10 +2,12 @@ import { type JobContext, voice } from '@livekit/agents';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import { ParticipantKind, type RemoteParticipant, type Room, RoomEvent } from '@livekit/rtc-node';
 import { AI_KEY_TOPIC, createLlm, KeyInbox, type Trouble, troubleFrom } from './ai-key.js';
+import { BoardMemory } from './board-memory.js';
 import { CallClock } from './call-clock.js';
-import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, TIME_TEXTS } from './prompts.js';
+import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, speakFirstText, TIME_TEXTS } from './prompts.js';
 import { isPaused, mayTakePart, readRoomInfo, readTopic, type Topic } from './room-info.js';
-import { describeWork, Workspace, WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
+import { SpeakFirst } from './speak-first.js';
+import { describeWork, isAnswer, Workspace, WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
 
 /** The browser sends the key as soon as it sees the agent. */
 const SOLO_KEY_WAIT_MS = 30_000;
@@ -41,9 +43,10 @@ function waitForCandidate(room: Room): Promise<RemoteParticipant | null> {
 export async function runInterview(ctx: JobContext): Promise<void> {
   /** Whoever the AI listens to. */
   let participant: RemoteParticipant | undefined;
-  /** Both do nothing until the AI talks. */
-  let followTopic = () => {}, followPause = () => {};
-  const workspace = new Workspace((identity) => { if (identity === participant?.identity) followTopic(); });
+  /** They do nothing until the AI talks. */
+  let followWork = () => {}, followTopic = () => {}, followPause = () => {};
+  let speakFirst: SpeakFirst | undefined;
+  const workspace = new Workspace((identity) => { if (identity === participant?.identity) followWork(); });
   ctx.room.registerTextStreamHandler(WORKSPACE_TOPIC, (reader, { identity }) => {
     workspace.receive(reader, identity).catch((e) => console.error('Could not read the workspace:', e));
   });
@@ -77,6 +80,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     left = true;
     canSpeak = false;
     clock.stop();
+    speakFirst?.stop();
     keys.close();
     console.log(`${why}, leaving`);
     // A closed room can be open again already, with another agent in it
@@ -155,12 +159,18 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   const startedAt = Date.now();
   console.log(`Starting AI ${topic.round} interview for ${identity}`);
 
+  const boardMemory = new BoardMemory();
   const agent = new WorkspaceInterviewer({
     instructions: instructionsFor(topic, info),
     stt: new deepgram.STT({ apiKey: process.env.DEEPGRAM_API_KEY }),
     tts: new deepgram.TTS({ apiKey: process.env.DEEPGRAM_API_KEY }),
     llm: createLlm(settings),
-  }, () => describeWork(workspace.of(identity), { topic, info, minutes: Math.floor((Date.now() - startedAt) / 60_000) }));
+  }, () => {
+    const snapshot = workspace.of(identity);
+    if (snapshot) boardMemory.look(snapshot.work.diagram);
+    const changes = snapshot && boardMemory.changes(snapshot.work.diagram);
+    return describeWork(snapshot, { topic, info, minutes: Math.floor((Date.now() - startedAt) / 60_000), changes });
+  });
   followTopic = () => {
     const next = topicNow();
     if (next.round === topic.round && next.problemId === topic.problemId) return;
@@ -169,7 +179,11 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   };
 
   let greeted = false;
-  const greet = () => { greeted = say(greetingFor(topic.round, !!workspace.of(identity))); };
+  const greet = () => {
+    const snapshot = workspace.of(identity);
+    boardMemory.start(snapshot?.work.diagram);
+    greeted = say(greetingFor(topic.round, !!snapshot));
+  };
   followPause = () => {
     const paused = isPaused(info, ctx.room.metadata);
     if (!canSpeak || paused === agent.isSilent) return;
@@ -196,11 +210,30 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     toldAboutTrouble ||= say(PROBLEM_TEXTS[kind]);
   });
   session.on(voice.AgentSessionEventTypes.ConversationItemAdded, ({ item }) => {
-    // The fixed texts are added too, but only an answer of the AI has this time
-    if (item.type !== 'message' || item.metrics.llmNodeTtft === undefined) return;
+    if (!isAnswer(item)) return;
+    boardMemory.spoke(item.createdAt);
     setTrouble('');
     toldAboutTrouble = false;
   });
+
+  speakFirst = new SpeakFirst({
+    isInterview: info.private,
+    work: () => workspace.of(identity)?.work,
+    isNew: (board) => boardMemory.changes(board).length > 0,
+    mayTalk: () => canSpeak && greeted && !agent.isSilent && !trouble && ctx.room.remoteParticipants.has(identity),
+    isBusy: () => session.userState === 'speaking' || session.agentState !== 'listening',
+    speak: (reason, times) => session.generateReply({ instructions: speakFirstText(reason, kind, times) }),
+  });
+  session.on(voice.AgentSessionEventTypes.UserStateChanged, ({ oldState, newState }) => {
+    if (oldState === 'speaking' || newState === 'speaking') speakFirst?.personSpoke();
+  });
+  session.on(voice.AgentSessionEventTypes.UserInputTranscribed, () => speakFirst?.personSpoke());
+  followWork = () => {
+    const { work } = workspace.of(identity)!;
+    followTopic();
+    boardMemory.first(work.diagram);
+    speakFirst?.received(work);
+  };
   session.on(voice.AgentSessionEventTypes.Close, ({ reason }) => {
     canSpeak = false;
     // It would stay in the call, deaf and silent, and use up voice minutes

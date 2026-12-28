@@ -3,6 +3,7 @@ import { ReadableStream } from 'node:stream/web';
 import { llm, voice } from '@livekit/agents';
 import type { AudioFrame } from '@livekit/rtc-node';
 import { readRound, type RoomInfo, type Round, type Topic } from './room-info.js';
+import { shorten } from './shorten.js';
 
 /** Must match lib/ai-workspace.ts in the frontend. */
 export const WORKSPACE_TOPIC = 'quickdraw.workspace';
@@ -10,7 +11,8 @@ export const WORKSPACE_TOPIC = 'quickdraw.workspace';
 export const LIMITS = { diagram: 8_000, code: 8_000, notes: 4_000, problem: 3_000, added: 1_500, together: 16_000 };
 // JSON escaping makes text longer, so allow more than the limit for all of it
 const MAX_MESSAGE_CHARS = 40_000;
-const CUT = '\n(the rest is left out)';
+/** The whole board is in the message too, so this is only what to look at first. */
+const MAX_CHANGES_CHARS = 1_000;
 
 export interface Work {
   /** Practice only: the screen that is open. In an interview the server says what it is about. */
@@ -22,8 +24,10 @@ export interface Work {
   notes?: string;
   /** `added`: requirements that came later. */
   problem?: { id?: string; text: string; added: string };
-  /** Goes up while the person does something in the room. */
+  /** Goes up while the person does something in the room, and while somebody else speaks in our own video call. */
   activity: number;
+  /** They are in our own video call. Only there the browser knows that somebody else speaks. */
+  inCall: boolean;
   /** From a site that sends only class diagrams and joined arrows. Nothing there does not mean an empty board. */
   isOld: boolean;
 }
@@ -36,11 +40,6 @@ export interface Snapshot {
 
 const readObject = (value: unknown) => (value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined);
 const readText = (value: unknown, max: number) => (typeof value === 'string' ? shorten(value, max) : undefined);
-
-/** Always says when something is missing, so that nobody takes a long text for a short or an empty one. */
-function shorten(text: string, max: number): string {
-  return text.length <= max ? text : text.slice(0, Math.max(0, max - CUT.length)) + CUT;
-}
 
 export function readWork(message: string): Work | null {
   let data: Record<string, unknown> | undefined;
@@ -72,6 +71,7 @@ export function readWork(message: string): Work | null {
     notes: readText(data.notes, Math.min(LIMITS.notes, left)),
     problem,
     activity: Number.isFinite(data.activity) ? (data.activity as number) : 0,
+    inCall: data.inCall === true,
     isOld: !('problem' in data),
   };
 }
@@ -135,10 +135,12 @@ export interface About {
   info: Pick<RoomInfo, 'private' | 'brief'>;
   /** How long the AI has been talking with them. */
   minutes: number;
+  /** What is new or gone on the board since the AI last spoke. */
+  changes?: string[];
 }
 
 /** The work as a message for the AI. Everything a person wrote is inside a marked section. */
-export function describeWork(snapshot: Snapshot | undefined, { topic, info, minutes }: About, now = Date.now()): string {
+export function describeWork(snapshot: Snapshot | undefined, { topic, info, minutes, changes = [] }: About, now = Date.now()): string {
   const start = `Workspace now. You have been talking for ${minutes} minutes.`;
   if (!snapshot) return `${start} Their browser has not sent it yet, so you cannot see their work. Do not say that it is empty.`;
 
@@ -153,6 +155,7 @@ export function describeWork(snapshot: Snapshot | undefined, { topic, info, minu
     ...(problem?.text && !info.brief ? [`Problem:\n${problem.text.trim()}`] : []),
     ...(problem?.added ? [`New requirements:\n${problem.added.trim()}`] : []),
     ...section('Board', work.diagram, work.isOld ? '(no class diagram and no joined arrows yet)' : '(the board is empty)'),
+    ...(changes.length ? [`Changed on the board since you last spoke (+ is new, - is gone):\n${shorten(changes.join('\n'), MAX_CHANGES_CHARS)}`] : []),
     ...section('Code', work.code || topic.round !== 'hld' ? work.code : undefined, '(no code yet)'),
     ...section('Notes', work.notes, '(no notes yet)'),
   ];
@@ -164,14 +167,19 @@ ${parts.join('\n\n')}
 <<${mark}>>`;
 }
 
-/** Returns a copy with the workspace placed before the candidate's latest words. The original is not changed. */
+/** Returns a copy with the workspace before the latest words of the candidate, or at the end when the AI spoke last. The original is not changed. */
 export function withWorkspace(chatCtx: llm.ChatContext, description: string): llm.ChatContext {
   const items = [...chatCtx.items];
-  const lastUser = items.map((item) => item.type === 'message' && item.role === 'user').lastIndexOf(true);
+  const speakers = items.map((item) => (item.type === 'message' && item.role !== 'system' ? item.role : undefined));
+  const lastUser = speakers.lastIndexOf('user');
   const message = llm.ChatMessage.create({ role: 'user', content: description });
-  items.splice(lastUser === -1 ? items.length : lastUser, 0, message);
+  items.splice(lastUser > speakers.lastIndexOf('assistant') ? lastUser : items.length, 0, message);
   return new llm.ChatContext(items);
 }
+
+/** An answer that the AI thought of and spoke, and not a fixed text or the words of a person: only that has this time. */
+export const isAnswer = (item: { type: string; metrics?: { llmNodeTtft?: number } }): boolean =>
+  item.type === 'message' && item.metrics?.llmNodeTtft !== undefined;
 
 /** Shows the model the current workspace on every reply, without saving it to the conversation. */
 export class WorkspaceInterviewer extends voice.Agent {

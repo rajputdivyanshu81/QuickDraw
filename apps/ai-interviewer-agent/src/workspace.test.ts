@@ -2,9 +2,10 @@ import { ReadableStream, type ReadableStreamDefaultController } from 'node:strea
 import { initializeLogger, llm, stt, voice } from '@livekit/agents';
 import { AudioFrame } from '@livekit/rtc-node';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { BoardMemory } from './board-memory.js';
 import { greetingFor, instructionsFor } from './prompts.js';
 import { isPaused, mayTakePart, readRoomInfo, readTopic } from './room-info.js';
-import { describeWork, LIMITS, readWork, withWorkspace, Workspace, WorkspaceInterviewer } from './workspace.js';
+import { describeWork, isAnswer, LIMITS, readWork, withWorkspace, Workspace, WorkspaceInterviewer } from './workspace.js';
 
 beforeAll(() => initializeLogger({ pretty: false, level: 'silent' }));
 
@@ -122,14 +123,15 @@ describe('what the browser sends', () => {
 
   it('reads the message of a site from before', () => {
     expect(readWork('{"diagram":"class Lot","code":"class Lot {}"}')).toEqual({
-      diagram: 'class Lot', code: 'class Lot {}', notes: undefined, problem: undefined, round: undefined, stage: undefined, activity: 0, isOld: true,
+      diagram: 'class Lot', code: 'class Lot {}', notes: undefined, problem: undefined, round: undefined, stage: undefined, activity: 0, inCall: false, isOld: true,
     });
   });
 
   it('takes only sensible values', () => {
     expect(read({ round: 'dsa', stage: { name: 5, secondsLeft: 'soon', paused: 'yes' }, notes: 7, problem: 'x', activity: 'many' }))
       .toMatchObject({ round: undefined, stage: { name: undefined, secondsLeft: undefined, paused: false }, notes: undefined, problem: undefined, activity: 0 });
-    expect(read({ round: 'hld', activity: 12 })).toMatchObject({ round: 'hld', activity: 12, isOld: false });
+    expect(read({ round: 'hld', activity: 12, inCall: true })).toMatchObject({ round: 'hld', activity: 12, inCall: true, isOld: false });
+    expect(read({ inCall: 'yes' }).inCall).toBe(false);
   });
 
   it('cuts long texts, the notes first and then the board, and says so', () => {
@@ -176,6 +178,16 @@ describe('how the AI reads it', () => {
     expect(nothing).not.toContain('<<');
   });
 
+  it('says what changed inside the section, because a person wrote it', () => {
+    const about = { topic: { round: 'hld' as const }, info: PRACTICE, minutes: 0 };
+    const text = describeWork({ work: read({ diagram: 'API -> Cache' }), at: 0 }, { ...about, changes: ['+ API -> Cache', '- API'] });
+    expect(text).toMatch(/<<\w+>>[^]*Board:\nAPI -> Cache\n\nChanged on the board since you last spoke \(\+ is new, - is gone\):\n\+ API -> Cache\n- API\n<<\w+>>$/);
+    const many = describeWork({ work: read({}), at: 0 }, { ...about, changes: Array(500).fill('+ Box') });
+    expect(many.length).toBeLessThan(1_500);
+    expect(many).toContain('(the rest is left out)');
+    expect(describeWork({ work: read({}), at: 0 }, about)).not.toContain('Changed');
+  });
+
   it('leaves out what does not belong there', () => {
     // Nobody opened the notes, and system design has no code
     expect(say({}, { round: 'hld' })).not.toMatch(/Notes|Code/);
@@ -208,6 +220,15 @@ describe('how the AI reads it', () => {
     // A mark seen once is no use the next time
     expect(say({})).not.toContain(mark);
   });
+});
+
+it('goes to the end when the AI spoke last', () => {
+  const ctx = new llm.ChatContext();
+  ctx.addMessage({ role: 'user', content: 'hi' });
+  ctx.addMessage({ role: 'assistant', content: 'Why?' });
+  const texts = (from: llm.ChatContext) => (withWorkspace(from, 'work').items as llm.ChatMessage[]).map((m) => m.textContent);
+  expect(texts(ctx)).toEqual(['hi', 'Why?', 'work']);
+  expect(texts(new llm.ChatContext())).toEqual(['work']);
 });
 
 it('goes before the latest words, as a user message, on a copy', () => {
@@ -257,6 +278,39 @@ it('in a real session, each reply sees only the newest work and none is saved', 
   expect(seen[2]!.filter((m) => m.startsWith('system'))).toEqual(['system: other rules']);
   expect(JSON.stringify(agent.chatCtx.toJSON())).not.toContain('Workspace now');
   expect(JSON.stringify(session.history.toJSON())).not.toContain('Workspace now');
+}, 20_000);
+
+it('in a real session, only an answer that was spoken uses up a change on the board', async () => {
+  const model = new RecordingLLM();
+  model.lookup = (input) => ({ input, content: 'Why?' });
+  const memory = new BoardMemory();
+  let board = 'API';
+  memory.start(board);
+  const agent = new WorkspaceInterviewer({ instructions: 'rules', llm: model }, () => {
+    memory.look(board);
+    return memory.changes(board).join();
+  });
+  const session = new voice.AgentSession();
+  const added: unknown[] = [];
+  session.on(voice.AgentSessionEventTypes.ConversationItemAdded, ({ item }) => {
+    added.push([item.type === 'message' ? item.role : item.type, isAnswer(item)]);
+    if (isAnswer(item)) memory.spoke(item.createdAt);
+  });
+  await session.start({ agent });
+  try {
+    board = 'API\nCache';
+    await session.say('Hello').waitForPlayout();
+    // Thought of, and then thrown away
+    await session.generateReply({ instructions: 'ask' }).interrupt().waitForPlayout();
+    expect(memory.changes(board)).toEqual(['+ Cache']);
+    await session.generateReply({ instructions: 'ask' }).waitForPlayout();
+    expect(memory.changes(board)).toEqual([]);
+    expect(model.seen.at(-1)).toEqual(['system: rules\nask', 'assistant: Hello', 'user: + Cache']);
+    await session.run({ userInput: 'Because it is fast' }).wait();
+  } finally {
+    await session.close();
+  }
+  expect(added).toEqual([['agent_handoff', false], ['assistant', false], ['assistant', true], ['user', false], ['assistant', true]]);
 }, 20_000);
 
 /** The test sends its sound. */
