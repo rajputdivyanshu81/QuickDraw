@@ -1,19 +1,16 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FilePlus2, ListChecks, Play, RotateCcw, Square, X } from "lucide-react";
-import { MAX_RUN_INPUT_CHARS, MAX_RUN_OUTPUT_CHARS, SERVER_RUN_LANGUAGES, type RunOutcome, type RunResult } from "@repo/common/run";
-import { inputsOf } from "@/config/dsa-cases";
+import { MAX_RUN_INPUT_CHARS, MAX_RUN_OUTPUT_CHARS, SERVER_RUN_LANGUAGES, type RunResult } from "@repo/common/run";
 import { DSA_PROBLEMS } from "@/config/dsa-problems";
-import type { Value } from "@/config/dsa-tests";
 import type { SaveResult } from "@/hooks/useDsaProgress";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import type { CodeFile } from "@/lib/code-files";
 import { InterviewApiError } from "@/lib/interviews-api";
 import { hasTests } from "@/lib/run/has-tests";
+import { CASE_TEXT, OUTCOME_TEXT, isAccepted, rowsOf, summaryOf, type FinishedRun, type RunEnd, type RunKind } from "@/lib/run/result-text";
 import type { Runner, RunStage } from "@/lib/run/runner";
 import type { CaseResult, TestReport } from "@/lib/run/types";
-
-type Kind = "run" | "test";
 
 export interface RunSettings {
     problemId: string | null;
@@ -21,60 +18,29 @@ export interface RunSettings {
     onSubmitted?: SaveResult;
     /** Alone with one problem: the test cases are in view, and there is one file for each language. */
     isPractice?: boolean;
+    /** Called when a run came to its end. Not when somebody stopped it, and not when it could not run. */
+    onResult?: (run: FinishedRun) => void;
 }
-
-/** Every test passed. */
-const isAccepted = ({ run, cases }: TestReport) => run.outcome !== "compile_error" && cases.length > 0 && cases.every((c) => c.state === "passed");
 
 /** The last run. It keeps the name and the problem it was started with, because both can change meanwhile. */
 interface Shown {
-    kind: Kind;
+    kind: RunKind;
     name: string;
     problemId: string | null;
     /** Submit gave a result, but it is not in the list of solved problems. */
     unsaved?: boolean;
     state:
         | { type: "busy"; text: string }
-        | { type: "result"; result: RunResult }
-        | { type: "report"; report: TestReport }
+        | RunEnd
         | { type: "failed"; message: string }
         | { type: "cancelled" };
 }
 
-const OUTCOME_TEXT: Record<RunOutcome, string> = {
-    finished: "Finished",
-    compile_error: "Did not compile",
-    crashed: "Stopped with an error",
-    stopped: "Stopped: it took too long or used too much memory",
-    too_much_output: "Stopped: it printed too much"
-};
-
-const CASE_TEXT: Record<CaseResult["state"], string> = {
-    answered: "Your answer",
-    passed: "Passed",
-    wrong: "Wrong answer",
-    error: "Stopped with an error",
-    timeout: "Took too long",
-    not_run: "Not run, because the program ended before it"
-};
-
-/** Written as in the examples of a problem. */
-const show = (value: Value): string => Array.isArray(value) ? `[${value.map(show).join(", ")}]` : JSON.stringify(value);
-
 function summary({ kind, state }: Shown): string {
     switch (state.type) {
         case "busy": return state.text;
-        case "result": return OUTCOME_TEXT[state.result.outcome];
-        case "report": {
-            const { run, cases } = state.report;
-            if (run.outcome === "compile_error" || !cases.length) return OUTCOME_TEXT[run.outcome];
-            const checked = cases.filter((c) => c.case.expected !== undefined);
-            const passed = checked.filter((c) => c.state === "passed").length;
-            const count = `${passed} of ${checked.length} tests passed`;
-            if (kind === "test") return passed === cases.length ? `Accepted: ${count}` : `Not accepted: ${count}`;
-            if (checked.length) return count;
-            return cases.every((c) => c.state === "answered") ? "Finished" : OUTCOME_TEXT.crashed;
-        }
+        case "result":
+        case "report": return summaryOf(kind, state);
         case "failed": return "Could not run";
         case "cancelled": return "You stopped it";
     }
@@ -112,7 +78,7 @@ export function useCodeRunner(file: CodeFile | null, on: RunSettings | undefined
         current.current = null;
         setShown((old) => old && { ...old, state: { type: "cancelled" } });
     };
-    const start = async (kind: Kind) => {
+    const start = async (kind: RunKind) => {
         if (current.current || !file || file.language === "text") return;
         // Read now, because others can keep typing
         const toRun = { language: file.language, name: file.name, code: file.text.toString() };
@@ -145,6 +111,7 @@ export function useCodeRunner(file: CodeFile | null, on: RunSettings | undefined
         if (current.current !== own) return;
         current.current = null;
         report(end);
+        if (end.type === "result" || end.type === "report") on?.onResult?.({ kind, problemId, name: toRun.name, code: toRun.code, end });
         if (kind !== "test" || end.type !== "report" || !save) return;
         // After the result is on screen, so a slow or failed save cannot touch it
         const { cases: checked } = end.report;
@@ -194,7 +161,7 @@ export function RunBar({ runner, file, fileCount, canAdd, onStarter }: {
     ].filter(Boolean).join(" ");
 
     /** The pressed button turns into Stop, so it keeps the focus. */
-    const button = (kind: Kind, label: string, title: string, icon: ReactNode, look: string) => (
+    const button = (kind: RunKind, label: string, title: string, icon: ReactNode, look: string) => (
         <button
             type="button"
             disabled={busy ? busy !== kind : !runnable}
@@ -356,14 +323,7 @@ function Report({ report: { run, cases }, problemId }: { report: TestReport; pro
 
 function Case({ number, result, problemId }: { number: number; result: CaseResult; problemId: string | null }) {
     const { state } = result;
-    const example = DSA_PROBLEMS.find((p) => p.id === problemId)?.examples[0];
-    const names = example ? inputsOf(example).map(([name]) => name) : [];
-    const rows: [string, string][] = [
-        ...result.case.args.map((arg, i): [string, string] => ["Input", `${names[i] ?? i + 1} = ${show(arg)}`]),
-    ];
-    if (result.case.expected !== undefined) rows.push(["Expected", show(result.case.expected)]);
-    if (state === "passed" || state === "wrong" || state === "answered") rows.push(["Your answer", show(result.value)]);
-    if (state === "error") rows.push(["Error", result.message]);
+    const rows = rowsOf(result, problemId);
     return (
         <details open={state !== "passed" && state !== "not_run"}>
             <summary className="cursor-pointer py-1.5 font-semibold">

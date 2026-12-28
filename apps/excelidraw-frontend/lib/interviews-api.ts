@@ -1,6 +1,6 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
-import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
+import { MAX_BOARD_CHARS, type AiSettings, type DsaHintRequest } from "@repo/common/ai";
 import { DELETE_WORD, type AccountDataPart, type AccountSummary, type DeleteAccountResult } from "@repo/common/account";
 import type { Board, BoardList } from "@repo/common/board";
 import type { DsaProgress, DsaProgressList, DsaSubmission, SaveDsaProgress } from "@repo/common/dsa";
@@ -475,6 +475,9 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         /** `board` is what is on the board, as text. */
         askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings, board = "") =>
             call<{ content: string }>("POST", "/ai-chat", { messages, ai, ...(board && { board: board.slice(0, MAX_BOARD_CHARS) }) }, AI_CHAT_TIMEOUT_MS),
+        /** A written hint in DSA practice. Aborting the signal rejects with an AbortError. */
+        dsaHint: (request: DsaHintRequest, ai: AiSettings, signal?: AbortSignal) =>
+            call<{ hint: string }>("POST", "/ai/dsa-hint", { ...request, ai }, AI_TIMEOUT_MS, signal),
 
         /** Java and C++ only. Aborting the signal rejects with an AbortError. */
         runCode: (body: RunCode, signal?: AbortSignal) => call<RunResult>("POST", "/code/run", body, RUN_TIMEOUT_MS, signal),
