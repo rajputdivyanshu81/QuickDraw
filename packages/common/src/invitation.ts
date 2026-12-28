@@ -95,7 +95,7 @@ export function teamInvitation({ url, team, from, isAdmin, expiresAt, timeZone }
             'Sign in or sign up when you open it, with the account you want to use. The link works once, for one person.',
             `It stops working on ${fullWhen(expiresAt, timeZone)}. Once you have joined, find the team at ${new URL(url).origin}/interviews/team.`,
             '',
-            'QuickDraw sent this because an admin of the team entered this email address. If you do not expect it, ignore it. Replies do not reach them.'
+            'Hackerrank sent this because an admin of the team entered this email address. If you do not expect it, ignore it. Replies do not reach them.'
         ].join('\n')
     };
 }
