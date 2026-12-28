@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { ReadableStream } from 'node:stream/web';
 import { llm, voice } from '@livekit/agents';
+import type { AudioFrame } from '@livekit/rtc-node';
 import { readRound, type RoomInfo, type Round, type Topic } from './room-info.js';
 
 /** Must match lib/ai-workspace.ts in the frontend. */
@@ -173,11 +175,30 @@ export function withWorkspace(chatCtx: llm.ChatContext, description: string): ll
 
 /** Shows the model the current workspace on every reply, without saving it to the conversation. */
 export class WorkspaceInterviewer extends voice.Agent {
+  /** While this is true it hears nothing and answers nothing. Fixed texts with session.say still work. */
+  isSilent = false;
+
   constructor(options: voice.AgentOptions<unknown>, private readonly describe: () => string) {
     super(options);
   }
 
+  // session.input.setAudioEnabled(false) stops nothing in this version of LiveKit: Deepgram would still get every word
+  override async sttNode(...[audio, settings]: Parameters<voice.Agent['sttNode']>) {
+    return voice.Agent.default.sttNode(this, this.unlessSilent(audio), settings);
+  }
+
+  private async *unlessSilent(audio: AsyncIterable<AudioFrame>) {
+    for await (const frame of audio) if (!this.isSilent) yield frame;
+  }
+
+  /** What somebody said just before the silence can still arrive. */
+  override async onUserTurnCompleted() {
+    if (this.isSilent) throw new voice.StopResponse();
+  }
+
   override async llmNode(...[chatCtx, toolCtx, settings]: Parameters<voice.Agent['llmNode']>) {
+    // An answer without words. LiveKit does not take null here: it would close a stream twice.
+    if (this.isSilent) return new ReadableStream<string>({ start: (answer) => answer.close() });
     return voice.Agent.default.llmNode(this, withWorkspace(chatCtx, this.describe()), toolCtx, settings);
   }
 }

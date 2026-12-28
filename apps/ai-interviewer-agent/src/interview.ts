@@ -1,10 +1,10 @@
 import { type JobContext, voice } from '@livekit/agents';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import { ParticipantKind, type RemoteParticipant, type Room, RoomEvent } from '@livekit/rtc-node';
-import { AI_KEY_TOPIC, createLlm, KeyInbox } from './ai-key.js';
+import { AI_KEY_TOPIC, createLlm, KeyInbox, type Trouble, troubleFrom } from './ai-key.js';
 import { CallClock } from './call-clock.js';
-import { greetingFor, instructionsFor, TIME_TEXTS } from './prompts.js';
-import { mayTakePart, readRoomInfo, readTopic, type Topic } from './room-info.js';
+import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, TIME_TEXTS } from './prompts.js';
+import { isPaused, mayTakePart, readRoomInfo, readTopic, type Topic } from './room-info.js';
 import { describeWork, Workspace, WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
 
 /** The browser sends the key as soon as it sees the agent. */
@@ -13,7 +13,8 @@ const SOLO_KEY_WAIT_MS = 30_000;
 const WORK_WAIT_MS = 3_000;
 /** In a company interview. Whoever waits in the call uses up voice minutes. */
 const PATIENCE_MS = 15 * 60_000;
-const AI_PROBLEM = 'I could not reach your AI provider. Please check your key and credit in AI settings, then start me again.';
+/** LiveKit ends the session after more failures than this in a row. A key that reached its limit works again a minute later. */
+const FAILURES_IN_A_ROW = 20;
 
 /** In a company interview the interviewer may join first, but the AI must listen to the candidate. null: nobody came. */
 function waitForCandidate(room: Room): Promise<RemoteParticipant | null> {
@@ -40,8 +41,8 @@ function waitForCandidate(room: Room): Promise<RemoteParticipant | null> {
 export async function runInterview(ctx: JobContext): Promise<void> {
   /** Whoever the AI listens to. */
   let participant: RemoteParticipant | undefined;
-  /** Does nothing until the AI talks. */
-  let followTopic = () => {};
+  /** Both do nothing until the AI talks. */
+  let followTopic = () => {}, followPause = () => {};
   const workspace = new Workspace((identity) => { if (identity === participant?.identity) followTopic(); });
   ctx.room.registerTextStreamHandler(WORKSPACE_TOPIC, (reader, { identity }) => {
     workspace.receive(reader, identity).catch((e) => console.error('Could not read the workspace:', e));
@@ -74,6 +75,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   const leave = async (why: string): Promise<void> => {
     if (left) return;
     left = true;
+    canSpeak = false;
     clock.stop();
     keys.close();
     console.log(`${why}, leaving`);
@@ -86,18 +88,29 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     return left;
   };
 
-  // An answer that is prepared while somebody still speaks is often thrown away, and their key pays for each one
-  const session = new voice.AgentSession({ turnHandling: { preemptiveGeneration: { maxRetries: 1 } } });
+  const session = new voice.AgentSession({
+    // An answer that is prepared while somebody still speaks is often thrown away, and their key pays for each one
+    turnHandling: { preemptiveGeneration: { maxRetries: 1 } },
+    connOptions: { maxUnrecoverableErrors: FAILURES_IN_A_ROW },
+  });
+  /** The session runs, and the AI has not said goodbye. */
   let canSpeak = false;
-  const texts = info.private ? TIME_TEXTS.interview : TIME_TEXTS.practice;
+  /** Returns whether it was said. A paused AI says nothing. */
+  const say = (text: string): boolean => {
+    if (!canSpeak || agent.isSilent) return false;
+    session.say(text);
+    return true;
+  };
+  const kind = info.private ? 'interview' : 'practice';
   const clock = new CallClock({
-    warn: () => { if (canSpeak) session.say(texts.warning); },
+    warn: () => say(TIME_TEXTS[kind].warning),
     goodbye: () => {
       if (!canSpeak) return;
+      canSpeak = false;
+      if (agent.isSilent) return;
+      agent.isSilent = true; // otherwise the AI would answer to a goodbye, and be cut off
       session.interrupt();
-      // Otherwise the AI would answer to a goodbye, and be cut off
-      session.input.setAudioEnabled(false);
-      session.say(texts.goodbye, { allowInterruptions: false });
+      session.say(TIME_TEXTS[kind].goodbye, { allowInterruptions: false });
     },
     end: () => void leave('The time of this call is over'),
   });
@@ -108,9 +121,18 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     if (!left && endsAt !== undefined && (info.private || p.identity === participant?.identity)) clock.set(endsAt);
   });
 
+  /** Attributes of our participant. LiveKit changes only the ones it gets, and '' removes one. */
+  const tellBrowsers = (attributes: { trouble: Trouble }) => {
+    ctx.room.localParticipant?.setAttributes(attributes).catch(() => console.error('Could not tell the browsers about the AI'));
+  };
+
   if (await leaveIfOff()) return;
   if (info.private) {
-    ctx.room.on(RoomEvent.RoomMetadataChanged, () => void leaveIfOff().then((isOff) => { if (!isOff) followTopic(); }));
+    ctx.room.on(RoomEvent.RoomMetadataChanged, () => void leaveIfOff().then((isOff) => {
+      if (isOff) return;
+      followTopic();
+      followPause();
+    }));
     const candidate = await waitForCandidate(ctx.room);
     if (!candidate) return leave('The candidate did not come');
     participant = candidate;
@@ -123,7 +145,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   if (await leaveIfOff()) return;
 
   const { identity } = participant;
-  const seesWork = !!(await workspace.first(identity, WORK_WAIT_MS));
+  await workspace.first(identity, WORK_WAIT_MS);
   /** In an interview the server decides, in practice the room or else the screen that the person has open. */
   const topicNow = (): Topic => {
     const fromServer = info.private ? readTopic(ctx.room.metadata) : undefined;
@@ -146,14 +168,46 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     agent.updateInstructions(instructionsFor(topic, info)).catch((e) => console.error('Could not change the topic:', e));
   };
 
-  let toldAboutProblem = false;
+  let greeted = false;
+  const greet = () => { greeted = say(greetingFor(topic.round, !!workspace.of(identity))); };
+  followPause = () => {
+    const paused = isPaused(info, ctx.room.metadata);
+    if (!canSpeak || paused === agent.isSilent) return;
+    agent.isSilent = paused;
+    if (paused) {
+      session.interrupt();
+      session.clearUserTurn(); // or half a sentence from before would be answered after the pause
+    } else if (greeted) session.generateReply({ instructions: GO_ON });
+    else greet();
+  };
+
+  let trouble: Trouble = '', toldAboutTrouble = false;
+  const setTrouble = (next: Trouble) => {
+    if (next === trouble) return;
+    trouble = next;
+    tellBrowsers({ trouble });
+  };
   session.on(voice.AgentSessionEventTypes.Error, ({ error }) => {
     // Only the type: a provider's message can repeat the key.
     console.error('AI interviewer error:', error.type);
-    if (error.type !== 'llm_error' || toldAboutProblem) return;
-    toldAboutProblem = true;
-    session.say(AI_PROBLEM);
+    // LiveKit tries again by itself after a recoverable one
+    if (error.type !== 'llm_error' || error.recoverable) return;
+    setTrouble(troubleFrom(error.error));
+    toldAboutTrouble ||= say(PROBLEM_TEXTS[kind]);
   });
+  session.on(voice.AgentSessionEventTypes.ConversationItemAdded, ({ item }) => {
+    // The fixed texts are added too, but only an answer of the AI has this time
+    if (item.type !== 'message' || item.metrics.llmNodeTtft === undefined) return;
+    setTrouble('');
+    toldAboutTrouble = false;
+  });
+  session.on(voice.AgentSessionEventTypes.Close, ({ reason }) => {
+    canSpeak = false;
+    // It would stay in the call, deaf and silent, and use up voice minutes
+    if (reason === voice.CloseReason.ERROR) void leave('The voice session failed');
+  });
+
+  agent.isSilent = isPaused(info, ctx.room.metadata);
   await session.start({
     agent,
     room: ctx.room,
@@ -161,8 +215,10 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     inputOptions: { participantIdentity: identity, closeOnDisconnect: false },
   });
   if (await leaveIfOff()) return;
-  followTopic(); // another problem may have been shown while the session started
+  // Both can have changed while the session started
+  followTopic();
+  agent.isSilent = isPaused(info, ctx.room.metadata);
 
   canSpeak = true;
-  session.say(greetingFor(topic.round, seesWork));
+  greet();
 }

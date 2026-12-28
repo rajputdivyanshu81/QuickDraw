@@ -1,12 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { initializeLogger, llm } from '@livekit/agents';
-import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createLlm, QuickClaude, readAiSettings } from './ai-key.js';
+import * as openai from '@livekit/agents-plugin-openai';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { createLlm, QuickClaude, readAiSettings, troubleFrom } from './ai-key.js';
 
 const good = { provider: 'anthropic', apiKey: 'sk-ant-users-own-key', model: 'claude-opus-5-6' };
 
-let server: Server;
+let server: Server, baseURL = '', status = 200;
 const requests: { url?: string; key?: unknown; body: any }[] = [];
 beforeAll(async () => {
   initializeLogger({ pretty: false, level: 'silent' });
@@ -28,17 +29,20 @@ beforeAll(async () => {
     let body = '';
     for await (const chunk of req) body += chunk;
     requests.push({ url: req.url, key: req.headers['x-api-key'], body: JSON.parse(body) });
+    if (status !== 200) {
+      res.writeHead(status, { 'content-type': 'application/json', 'x-should-retry': 'false' });
+      return res.end(JSON.stringify({ error: { type: 'error', message: `Something is wrong with ${good.apiKey}` } }));
+    }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''));
   }).listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
+  baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.close(); });
 
 it('Claude: speaks only its answer, and accepts a conversation the interviewer opened', async () => {
-  const claude = new QuickClaude({
-    apiKey: good.apiKey, model: good.model, baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-  });
+  const claude = new QuickClaude({ ...good, baseURL });
   const chatCtx = llm.ChatContext.empty();
   chatCtx.addMessage({ role: 'system', content: 'You interview.' });
   chatCtx.addMessage({ role: 'assistant', content: 'Welcome.' });
@@ -55,6 +59,30 @@ it('Claude: speaks only its answer, and accepts a conversation the interviewer o
   expect(body.messages[0].role).toBe('user');
   expect(body.messages.at(-1).role).toBe('user');
   for (const refused of ['temperature', 'thinking', 'tool_choice']) expect(body).not.toHaveProperty(refused);
+});
+
+it.each([
+  [401, 'key'], [403, 'key'], [404, 'model'], [402, 'limit'], [413, 'limit'], [429, 'limit'], [400, 'failed'], [500, 'failed'],
+])('a provider that answers with %i: the trouble is "%s"', async (code, trouble) => {
+  status = code;
+  // LiveKit throws the error once more where nobody can catch it. In a call its process ignores that.
+  const thrown = vi.fn();
+  const [vitest] = process.rawListeners('unhandledRejection');
+  process.off('unhandledRejection', vitest as () => void).on('unhandledRejection', thrown);
+  try {
+    const chatCtx = llm.ChatContext.empty();
+    chatCtx.addMessage({ role: 'user', content: 'Hi' });
+    for (const model of [new QuickClaude({ ...good, baseURL }), new openai.LLM({ ...good, baseURL })]) {
+      const troubles: unknown[] = [];
+      model.on('error', ({ error, recoverable }) => troubles.push([troubleFrom(error), recoverable]));
+      for await (const _ of model.chat({ chatCtx, connOptions: { maxRetry: 0, retryIntervalMs: 0, timeoutMs: 5_000 } }));
+      expect(troubles).toEqual([[trouble, false]]);
+    }
+    await vi.waitFor(() => expect(thrown).toHaveBeenCalledTimes(2));
+  } finally {
+    status = 200;
+    process.off('unhandledRejection', thrown).on('unhandledRejection', vitest as () => void);
+  }
 });
 
 it.each([

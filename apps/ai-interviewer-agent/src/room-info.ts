@@ -73,6 +73,11 @@ export function mayTakePart(info: RoomInfo, roomMetadata: string | undefined): b
   return !info.private || parseObject(roomMetadata).aiEnabled === true;
 }
 
+/** The interviewer pressed Pause AI. The backend keeps this in the room, so a new token or a reload does not end the pause. */
+export function isPaused(info: RoomInfo, roomMetadata: string | undefined): boolean {
+  return info.private && parseObject(roomMetadata).paused === true;
+}
+
 /** What a company interview is about now. The backend writes it into the room, again when the interviewer shows another problem. */
 export function readTopic(roomMetadata: string | undefined): Topic | undefined {
   const data = parseObject(roomMetadata), round = readRound(data.round);

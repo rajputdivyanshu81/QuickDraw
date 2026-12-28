@@ -56,6 +56,16 @@ export const TIME_TEXTS = {
   },
 };
 
+/** Said when the AI of the person's key does not answer. */
+export const PROBLEM_TEXTS = {
+  practice: 'I could not reach your AI provider. Please check your key and credit in AI settings, then start me again.',
+  // The candidate can do nothing about the key. The interviewer sees the reason.
+  interview: 'I have a technical problem, please go on with your interviewer.',
+};
+
+/** Added to the rules when the AI speaks without being spoken to. Fixed texts: words of a person would become rules here. */
+export const GO_ON = 'The interviewer paused you and talked with the candidate. You did not hear any of it. Now you go on. In one short sentence, ask the candidate where they are with their solution now.';
+
 /** Ids come from the database, but keep anything that is not a plain id out of the prompt. */
 const isPlainId = (id: string | undefined): id is string => !!id && /^[a-z0-9-]{1,64}$/.test(id);
 

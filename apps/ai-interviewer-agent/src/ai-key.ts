@@ -39,6 +39,19 @@ export function readAiSettings(text: string): AiSettings | null {
   return { provider: provider as AiSettings['provider'], apiKey, model };
 }
 
+/** Why the AI of a key does not answer. '' means that it does. The browsers show it. */
+export type Trouble = '' | 'key' | 'model' | 'limit' | 'failed';
+
+/** Only from the status: the message of a provider can repeat the key. */
+export function troubleFrom(error: Error): Trouble {
+  const status = 'statusCode' in error ? error.statusCode : undefined;
+  if (status === 401 || status === 403) return 'key';
+  if (status === 404) return 'model';
+  // Groq answers 413 when one question alone is over the limit of a minute
+  if (status === 402 || status === 413 || status === 429) return 'limit';
+  return 'failed';
+}
+
 type TextChunks = { [Symbol.asyncIterator](): { next(): Promise<IteratorResult<string>> } };
 
 /** Holds the first usable key sent by someone who may provide one. */

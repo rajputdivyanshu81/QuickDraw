@@ -1,7 +1,9 @@
-import { initializeLogger, llm, voice } from '@livekit/agents';
+import { ReadableStream, type ReadableStreamDefaultController } from 'node:stream/web';
+import { initializeLogger, llm, stt, voice } from '@livekit/agents';
+import { AudioFrame } from '@livekit/rtc-node';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { greetingFor, instructionsFor } from './prompts.js';
-import { mayTakePart, readRoomInfo, readTopic } from './room-info.js';
+import { isPaused, mayTakePart, readRoomInfo, readTopic } from './room-info.js';
 import { describeWork, LIMITS, readWork, withWorkspace, Workspace, WorkspaceInterviewer } from './workspace.js';
 
 beforeAll(() => initializeLogger({ pretty: false, level: 'silent' }));
@@ -59,6 +61,12 @@ describe('what the server says', () => {
     for (const off of [undefined, '', '{}', '{"aiEnabled":false}', '{"aiEnabled":"true"}', 'junk']) {
       expect(mayTakePart(info, off)).toBe(false);
     }
+  });
+
+  it('knows a pause, but only in an interview', () => {
+    expect(isPaused({ private: true }, '{"aiEnabled":true,"paused":true}')).toBe(true);
+    expect(isPaused({ private: false }, '{"paused":true}')).toBe(false);
+    for (const metadata of [undefined, '', 'junk', '{}', '{"paused":false}', '{"paused":"true"}']) expect(isPaused({ private: true }, metadata)).toBe(false);
   });
 
   it('reads the topic of an interview from the room', () => {
@@ -211,15 +219,18 @@ it('goes before the latest words, as a user message, on a copy', () => {
   expect(ctx.items).toHaveLength(2);
 });
 
-it('in a real session, each reply sees only the newest work and none is saved', async () => {
-  const seen: string[][] = [];
-  class RecordingLLM extends voice.testing.FakeLLM {
-    override chat(args: Parameters<voice.testing.FakeLLM['chat']>[0]) {
-      seen.push(args.chatCtx.items.flatMap((i) => (i.type === 'message' ? [`${i.role}: ${i.textContent}`] : [])));
-      return super.chat(args);
-    }
+/** Writes down what it is asked. */
+class RecordingLLM extends voice.testing.FakeLLM {
+  readonly seen: string[][] = [];
+  override chat(args: Parameters<voice.testing.FakeLLM['chat']>[0]) {
+    this.seen.push(args.chatCtx.items.flatMap((i) => (i.type === 'message' ? [`${i.role}: ${i.textContent}`] : [])));
+    return super.chat(args);
   }
+}
+
+it('in a real session, each reply sees only the newest work and none is saved', async () => {
   const model = new RecordingLLM(['one', 'two', 'three'].map((input) => ({ input, content: 'Why?' })));
+  const { seen } = model;
   const w = new Workspace();
   const agent = new WorkspaceInterviewer({ instructions: 'rules', llm: model }, () => describeWork(w.of('me'), { topic: { round: 'lld' }, info: PRACTICE, minutes: 0 }));
   const session = new voice.AgentSession({ llm: model });
@@ -246,4 +257,75 @@ it('in a real session, each reply sees only the newest work and none is saved', 
   expect(seen[2]!.filter((m) => m.startsWith('system'))).toEqual(['system: other rules']);
   expect(JSON.stringify(agent.chatCtx.toJSON())).not.toContain('Workspace now');
   expect(JSON.stringify(session.history.toJSON())).not.toContain('Workspace now');
+}, 20_000);
+
+/** The test sends its sound. */
+class Microphone extends voice.AudioInput {
+  private sound!: ReadableStreamDefaultController<AudioFrame>;
+  constructor() {
+    super();
+    this.multiStream.addInputStream(new ReadableStream<AudioFrame>({ start: (sound) => { this.sound = sound; } }));
+  }
+  send(value: number) {
+    this.sound.enqueue(new AudioFrame(new Int16Array(160).fill(value), 16_000, 1, 160));
+  }
+}
+
+/** In place of Deepgram: writes down the sound it gets, and the test says which words are in it. */
+class Ears extends stt.STT {
+  label = 'ears';
+  readonly heard: number[] = [];
+  say = (_: string) => {};
+  constructor() { super({ streaming: true, interimResults: false }); }
+  protected async _recognize(): Promise<never> { throw new Error('not used'); }
+  stream(): stt.SpeechStream {
+    const ears = this;
+    return new (class extends stt.SpeechStream {
+      label = 'ears';
+      protected async run() {
+        ears.say = (text) => {
+          const alternatives: [stt.SpeechData] = [{ text, language: 'en', startTime: 0, endTime: 0, confidence: 1 } as stt.SpeechData];
+          this.queue.put({ type: stt.SpeechEventType.FINAL_TRANSCRIPT, alternatives });
+          this.queue.put({ type: stt.SpeechEventType.END_OF_SPEECH });
+        };
+        for await (const frame of this.input) if (typeof frame !== 'symbol') ears.heard.push(frame.data[0]!);
+      }
+    })(this);
+  }
+}
+
+it('in a real session, a silent AI gets no sound and gives no answer', async () => {
+  const model = new RecordingLLM(['before', 'after'].map((input) => ({ input, content: 'Why?' })));
+  const microphone = new Microphone(), ears = new Ears();
+  const agent = new WorkspaceInterviewer({ instructions: 'rules', llm: model, stt: ears }, () => 'work');
+  const session = new voice.AgentSession({ vad: null, turnHandling: { turnDetection: 'stt', endpointing: { minDelay: 0, maxDelay: 0 } } });
+  session.input.audio = microphone;
+  await session.start({ agent });
+  const asked = () => model.seen.map((messages) => messages.at(-1));
+  try {
+    microphone.send(1);
+    await vi.waitFor(() => expect(ears.heard).toEqual([1]));
+    ears.say('before');
+    await vi.waitFor(() => expect(asked()).toEqual(['user: before']));
+
+    agent.isSilent = true;
+    // Deepgram answers a bit later than somebody speaks
+    ears.say('the end of a sentence');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    session.clearUserTurn();
+    microphone.send(2);
+    await session.generateReply({ instructions: 'Say something' }).waitForPlayout();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(ears.heard).toEqual([1]);
+    expect(asked()).toHaveLength(1);
+
+    agent.isSilent = false;
+    microphone.send(3);
+    await vi.waitFor(() => expect(ears.heard).toEqual([1, 3]));
+    ears.say('after');
+    await vi.waitFor(() => expect(asked()).toEqual(['user: before', 'user: after']));
+    expect(JSON.stringify(session.history.toJSON())).not.toContain('the end of a sentence');
+  } finally {
+    await session.close();
+  }
 }, 20_000);

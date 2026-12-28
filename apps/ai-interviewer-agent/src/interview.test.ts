@@ -1,9 +1,9 @@
 import { EventEmitter } from 'node:events';
-import type { JobContext } from '@livekit/agents';
+import { type JobContext, voice } from '@livekit/agents';
 import { ParticipantKind, RoomEvent } from '@livekit/rtc-node';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const session = vi.hoisted(() => ({ start: vi.fn(), say: vi.fn(), on: vi.fn(), interrupt: vi.fn(), input: { setAudioEnabled: vi.fn() } }));
+const session = vi.hoisted(() => ({ start: vi.fn(), say: vi.fn(), on: vi.fn(), interrupt: vi.fn(), generateReply: vi.fn(), clearUserTurn: vi.fn() }));
 vi.mock('@livekit/agents', async (load) => {
   const real = await load<typeof import('@livekit/agents')>();
   return { ...real, voice: { ...real.voice, AgentSession: class { constructor() { return session; } } } };
@@ -12,7 +12,7 @@ vi.mock('@livekit/agents-plugin-deepgram', () => ({ STT: class {}, TTS: class {}
 
 import { AI_KEY_TOPIC } from './ai-key.js';
 import { runInterview } from './interview.js';
-import { greetingFor, instructionsFor, TIME_TEXTS } from './prompts.js';
+import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, TIME_TEXTS } from './prompts.js';
 import { WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
 
 const ON = '{"aiEnabled":true}';
@@ -30,6 +30,7 @@ function fakeJob(people: ReturnType<typeof person>[], roomMetadata?: string, key
     metadata: roomMetadata,
     remoteParticipants: new Map(people.map((p) => [p.identity, p])),
     registerTextStreamHandler: vi.fn(),
+    localParticipant: { setAttributes: vi.fn(async (_: Record<string, string>) => {}) },
   });
   const send = (to: string, identity: string, text: string) => {
     const handler = room.registerTextStreamHandler.mock.calls.find(([topic]) => topic === to)![1];
@@ -52,6 +53,11 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'log').mockImplementation(() => {}); });
 
 const agent = () => session.start.mock.calls[0]![0].agent as WorkspaceInterviewer;
+const said = () => session.say.mock.calls.map(([text]) => text);
+const { AgentSessionEventTypes: Events, CloseReason } = voice;
+/** Something that the voice session tells. */
+const tell = (event: voice.AgentSessionEventTypes, about: object) =>
+  session.on.mock.calls.forEach(([name, listener]) => { if (name === event) listener(about); });
 
 it('sees the work in every room, and a reload does not end it', async () => {
   await fakeJob([person('u')]).run();
@@ -208,20 +214,158 @@ it('solo: gives up without a key, even if the server has one', async () => {
   expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
 });
 
-it('says once that the AI provider failed', async () => {
-  await fakeJob([person('u')]).run();
-  const onError = session.on.mock.calls.find(([event]) => event === 'error')![1];
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  session.say.mockClear();
-  onError({ error: { type: 'llm_error' } });
-  onError({ error: { type: 'llm_error' } });
-  expect(session.say).toHaveBeenCalledOnce();
+describe('when the AI of the key fails', () => {
+  beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+  const fail = (statusCode?: number, recoverable = false) =>
+    tell(Events.Error, { error: { type: 'llm_error', recoverable, error: Object.assign(new Error('gsk_users-own-key is wrong'), { statusCode }) } });
+  const answer = (metrics: object = { llmNodeTtft: 0.4 }) =>
+    tell(Events.ConversationItemAdded, { item: { type: 'message', role: 'assistant', metrics } });
+  const attributes = (job: ReturnType<typeof fakeJob>) => job.room.localParticipant.setAttributes.mock.calls.map(([a]) => a);
+
+  it('says it once, tells the browsers why, and takes it back after an answer', async () => {
+    const job = fakeJob([person('u')]);
+    await job.run();
+    // LiveKit tries again by itself
+    fail(429, true);
+    expect(said()).toEqual([HLD_GREETING]);
+    expect(attributes(job)).toEqual([]);
+    fail(429);
+    fail(429);
+    expect(said()).toEqual([HLD_GREETING, PROBLEM_TEXTS.practice]);
+    expect(attributes(job)).toEqual([{ trouble: 'limit' }]);
+    fail(401);
+    expect(attributes(job).at(-1)).toEqual({ trouble: 'key' });
+
+    // A fixed text is not an answer of the AI
+    answer({});
+    expect(attributes(job)).toHaveLength(2);
+    answer();
+    answer();
+    expect(attributes(job).slice(2)).toEqual([{ trouble: '' }]);
+    fail();
+    expect(said()).toEqual([HLD_GREETING, PROBLEM_TEXTS.practice, PROBLEM_TEXTS.practice]);
+    expect(attributes(job).at(-1)).toEqual({ trouble: 'failed' });
+    // The message of a provider can repeat the key
+    expect(vi.mocked(console.error).mock.calls.flat().join()).not.toContain('gsk_');
+  });
+
+  it('interview: the candidate hears nothing about a key', async () => {
+    await fakeJob([company('c', 'CANDIDATE'), company('boss', 'OWNER')], ON, 'boss').run();
+    fail(401);
+    expect(said()).toEqual([LLD_GREETING, PROBLEM_TEXTS.interview]);
+    expect(PROBLEM_TEXTS.interview).not.toMatch(/key|credit|settings/);
+  });
+
+  it('goes on when the browsers cannot be told', async () => {
+    const job = fakeJob([person('u')]);
+    await job.run();
+    job.room.localParticipant.setAttributes.mockRejectedValueOnce(new Error('no answer'));
+    fail(401);
+    await flush();
+    expect(said()).toHaveLength(2);
+  });
+
+  it('leaves when the voice session failed, because it would stay there deaf and silent', async () => {
+    const job = fakeJob([person('u')]);
+    await job.run();
+    tell(Events.Close, { reason: CloseReason.JOB_SHUTDOWN });
+    expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
+    tell(Events.Close, { reason: CloseReason.ERROR });
+    fail(500);
+    expect(said()).toEqual([HLD_GREETING]);
+    expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the interviewer pauses the AI', () => {
+  const metadata = (paused: boolean, problemId = 'elevator') => JSON.stringify({ aiEnabled: true, round: 'lld', problemId, paused });
+  const interview = (paused = false, about = {}) =>
+    fakeJob([person('c', { private: true, role: 'CANDIDATE', ...about }), person('boss', { private: true, role: 'OWNER', ...about })], metadata(paused), 'boss');
+  const write = async (job: ReturnType<typeof fakeJob>, text: string) => {
+    job.room.metadata = text;
+    job.room.emit(RoomEvent.RoomMetadataChanged, text);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  };
+
+  it('stops in the middle of a word, hears nothing, and then asks where they are', async () => {
+    const job = interview();
+    await job.run();
+    expect(agent().isSilent).toBe(false);
+    await write(job, metadata(true));
+    expect(agent().isSilent).toBe(true);
+    expect(session.interrupt).toHaveBeenCalledOnce();
+    expect(session.clearUserTurn).toHaveBeenCalledOnce();
+    // Another problem is no reason to speak again
+    const change = vi.spyOn(agent(), 'updateInstructions').mockResolvedValue();
+    await write(job, metadata(true, 'parking-lot'));
+    expect(change).toHaveBeenCalledOnce();
+    expect(session.interrupt).toHaveBeenCalledOnce();
+    expect(session.generateReply).not.toHaveBeenCalled();
+
+    await write(job, metadata(false, 'parking-lot'));
+    expect(agent().isSilent).toBe(false);
+    expect(session.generateReply).toHaveBeenCalledExactlyOnceWith({ instructions: GO_ON });
+    expect(said()).toEqual([LLD_GREETING]);
+  });
+
+  it('a pause that was there first: the greeting comes after it', async () => {
+    const job = interview(true);
+    await job.run();
+    expect(agent().isSilent).toBe(true);
+    expect(session.say).not.toHaveBeenCalled();
+    await write(job, metadata(false));
+    expect(said()).toEqual([LLD_GREETING]);
+    expect(session.generateReply).not.toHaveBeenCalled();
+  });
+
+  it.each([[true, []], [false, [LLD_GREETING]]])('a change to paused = %s while the session starts counts too', async (paused, texts) => {
+    const job = interview(!paused);
+    session.start.mockImplementationOnce(async () => write(job, metadata(paused)));
+    await job.run();
+    expect(agent().isSilent).toBe(paused);
+    expect(said()).toEqual(texts);
+    expect(session.generateReply).not.toHaveBeenCalled();
+  });
+
+  it('says nothing at all while it is paused, and the call still ends on time', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const job = interview(true, { endsAt: new Date(Date.now() + 90 * 60_000).toISOString() });
+      await job.run();
+      tell(Events.Error, { error: { type: 'llm_error', recoverable: false, error: new Error() } });
+      await vi.advanceTimersByTimeAsync(90 * 60_000 - 1);
+      // Too late for a question
+      await write(job, metadata(false));
+      expect(agent().isSilent).toBe(true);
+      expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
+      for (const speak of [session.say, session.generateReply, session.interrupt]) expect(speak).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a pause does not touch the goodbye, because LiveKit throws when that is cut off', async () => {
+    vi.useFakeTimers();
+    try {
+      const job = interview(false, { endsAt: new Date(Date.now() + 60_000).toISOString() });
+      await job.run();
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(said()).toEqual([LLD_GREETING, TIME_TEXTS.interview.goodbye]);
+      session.interrupt.mockClear();
+      await write(job, metadata(true));
+      expect(session.interrupt).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('the time of a call', () => {
   const MINUTE = 60_000;
   const endingIn = (minutes: number) => ({ endsAt: new Date(Date.now() + minutes * MINUTE).toISOString() });
-  const said = () => session.say.mock.calls.map(([text]) => text);
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
@@ -235,8 +379,9 @@ describe('the time of a call', () => {
     expect(said()).toEqual([HLD_GREETING, TIME_TEXTS.practice.warning]);
     await pass(2 * MINUTE - 12_001);
     expect(session.interrupt).not.toHaveBeenCalled();
+    expect(agent().isSilent).toBe(false);
     await pass(1);
-    expect(session.input.setAudioEnabled).toHaveBeenCalledExactlyOnceWith(false);
+    expect(agent().isSilent).toBe(true);
     expect(session.say).toHaveBeenLastCalledWith(TIME_TEXTS.practice.goodbye, { allowInterruptions: false });
     expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
     await pass(12_000);
