@@ -81,14 +81,21 @@ jobs:
       - name: Install Chromium
         run: pnpm --filter e2e exec playwright install --with-deps chromium
 
+      # The calls of the AI interviewer stay on this machine. The key and the secret are those of its test mode.
+      - name: Start LiveKit
+        run: docker compose --profile voice up -d livekit
+
       - name: Build the servers and the site
         run: pnpm --filter e2e build:e2e
+        env:
+          E2E_LIVEKIT_URL: ws://127.0.0.1:7880
 
       - name: Browser tests
         run: pnpm --filter e2e test:e2e
         env:
           E2E_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/e2e
           E2E_REDIS_URL: redis://127.0.0.1:6379
+          E2E_LIVEKIT_URL: ws://127.0.0.1:7880
 
       - name: Upload the report
         if: failure()
