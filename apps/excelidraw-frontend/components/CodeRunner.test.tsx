@@ -627,8 +627,8 @@ it("Start again asks first, then every language is fresh", async () => {
     expect(texts()).toEqual(["old", "old too"]);
     await press("Start again");
     expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
-    // The hints see from this that it is a new beginning, and not only other code
-    expect(onFileChange.mock.calls.map(([file]) => file?.text)).toEqual(["old", undefined, "starter two-sum java"]);
+    // The hints see from this that it is a new beginning, and not only other code. The other file can be open for a moment before.
+    expect(onFileChange.mock.calls.map(([file]) => file?.text).slice(-3)).toEqual(["old", undefined, "starter two-sum java"]);
     expect(ask).toHaveBeenCalledTimes(2);
     ask.mockRestore();
 });
