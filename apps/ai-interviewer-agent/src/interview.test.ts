@@ -620,10 +620,10 @@ describe('the time of a call', () => {
     expect(job.ctx.shutdown).toHaveBeenCalledOnce();
   });
 
-  it('a very short call gets no warning, only the goodbye', async () => {
-    await fakeJob([person('u', endingIn(3))]).run();
-    await pass(3 * MINUTE);
-    expect(said()).toEqual([HLD_GREETING, TIME_TEXTS.practice.goodbye]);
+  it.each([[3, [TIME_TEXTS.practice.warning]], [2, []]] as const)('a call of %i minutes warns only if that is not right after the greeting', async (minutes, warning) => {
+    await fakeJob([person('u', endingIn(minutes))]).run();
+    await pass(minutes * MINUTE);
+    expect(said()).toEqual([HLD_GREETING, ...warning, TIME_TEXTS.practice.goodbye]);
   });
 
   it('a second agent does not start the time again, and an old token gets no call', async () => {

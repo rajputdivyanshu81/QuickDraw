@@ -20,8 +20,8 @@ export class CallClock {
     this.stop();
     const left = endsAt - Date.now();
     const before = (ms: number, step: () => void) => this.timers.push(setTimeout(step, left - ms));
-    // In a very short call the warning would come right after the greeting
-    if (left > 2 * WARN_MS) before(WARN_MS, this.steps.warn);
+    // In a shorter call the warning would come right after the greeting
+    if (left > WARN_MS + 30_000) before(WARN_MS, this.steps.warn);
     if (left > GOODBYE_MS) before(GOODBYE_MS, this.steps.goodbye);
     before(0, this.steps.end);
   }
