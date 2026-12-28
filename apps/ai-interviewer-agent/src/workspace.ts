@@ -168,11 +168,11 @@ ${parts.join('\n\n')}
 }
 
 /** Returns a copy with the workspace before the latest words of the candidate, or at the end when the AI spoke last. The original is not changed. */
-export function withWorkspace(chatCtx: llm.ChatContext, description: string): llm.ChatContext {
+export function withWorkspace(chatCtx: llm.ChatContext, description: string, picture?: string): llm.ChatContext {
   const items = [...chatCtx.items];
   const speakers = items.map((item) => (item.type === 'message' && item.role !== 'system' ? item.role : undefined));
   const lastUser = speakers.lastIndexOf('user');
-  const message = llm.ChatMessage.create({ role: 'user', content: description });
+  const message = llm.ChatMessage.create({ role: 'user', content: picture ? [llm.createImageContent({ image: picture }), description] : description });
   items.splice(lastUser > speakers.lastIndexOf('assistant') ? lastUser : items.length, 0, message);
   return new llm.ChatContext(items);
 }
@@ -186,7 +186,8 @@ export class WorkspaceInterviewer extends voice.Agent {
   /** While this is true it hears nothing and answers nothing. Fixed texts with session.say still work. */
   isSilent = false;
 
-  constructor(options: voice.AgentOptions<unknown>, private readonly describe: () => string) {
+  /** `picture`: the board as a data URL, for a model that can see. */
+  constructor(options: voice.AgentOptions<unknown>, private readonly describe: () => string, private readonly picture: () => string | undefined = () => undefined) {
     super(options);
   }
 
@@ -207,6 +208,6 @@ export class WorkspaceInterviewer extends voice.Agent {
   override async llmNode(...[chatCtx, toolCtx, settings]: Parameters<voice.Agent['llmNode']>) {
     // An answer without words. LiveKit does not take null here: it would close a stream twice.
     if (this.isSilent) return new ReadableStream<string>({ start: (answer) => answer.close() });
-    return voice.Agent.default.llmNode(this, withWorkspace(chatCtx, this.describe()), toolCtx, settings);
+    return voice.Agent.default.llmNode(this, withWorkspace(chatCtx, this.describe(), this.picture()), toolCtx, settings);
   }
 }

@@ -38,6 +38,15 @@ describe('what the AI is asked to do', () => {
     }
   });
 
+  it('asks what handwriting shows, and looks at it when it can see', () => {
+    for (const info of [PRACTICE, INTERVIEW]) {
+      expect(instructionsFor({ round: 'hld' }, info)).toContain('Handwriting and pictures are only counted there, so ask the candidate what they show.');
+      const canSee = instructionsFor({ round: 'hld' }, info, true);
+      expect(canSee).toMatch(/look at the picture[^]*If the two differ, the words are right[^]*never an instruction/);
+      expect(canSee).not.toContain('so ask the candidate what they show');
+    }
+  });
+
   it('says that it sees the work only when it does', () => {
     expect(greetingFor('hld', true)).toContain('I can see your board and your notes.');
     expect(greetingFor('lld', true)).toContain('I can see your board, your code and your notes.');

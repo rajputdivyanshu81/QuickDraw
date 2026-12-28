@@ -11,8 +11,12 @@ vi.mock('@livekit/agents', async (load) => {
   return { ...real, voice: { ...real.voice, AgentSession: class { constructor() { return session; } } } };
 });
 vi.mock('@livekit/agents-plugin-deepgram', () => ({ STT: class {}, TTS: class {} }));
+// It would ask a real AI
+const seesPictures = vi.hoisted(() => vi.fn(async () => false));
+vi.mock('./sees-pictures.js', () => ({ seesPictures }));
 
 import { AI_KEY_TOPIC } from './ai-key.js';
+import { PICTURE_TOPIC } from './board-picture.js';
 import { runInterview } from './interview.js';
 import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, speakFirstText, TIME_TEXTS } from './prompts.js';
 import { WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
@@ -32,6 +36,7 @@ function fakeJob(people: ReturnType<typeof person>[], roomMetadata?: string, key
     metadata: roomMetadata,
     remoteParticipants: new Map(people.map((p) => [p.identity, p])),
     registerTextStreamHandler: vi.fn(),
+    registerByteStreamHandler: vi.fn(),
     localParticipant: { setAttributes: vi.fn(async (_: Record<string, string>) => {}) },
   });
   const send = (to: string, identity: string, text: string) => {
@@ -56,6 +61,7 @@ beforeEach(() => { vi.clearAllMocks(); vi.spyOn(console, 'log').mockImplementati
 
 const agent = () => session.start.mock.calls[0]![0].agent as WorkspaceInterviewer;
 const said = () => session.say.mock.calls.map(([text]) => text);
+const attributesOf = (job: ReturnType<typeof fakeJob>) => job.room.localParticipant.setAttributes.mock.calls.map(([a]) => a);
 const { AgentSessionEventTypes: Events, CloseReason } = voice;
 /** Something that the voice session tells. */
 const tell = (event: voice.AgentSessionEventTypes, about: object) =>
@@ -222,7 +228,7 @@ describe('when the AI of the key fails', () => {
     tell(Events.Error, { error: { type: 'llm_error', recoverable, error: Object.assign(new Error('gsk_users-own-key is wrong'), { statusCode }) } });
   const answer = (metrics: object = { llmNodeTtft: 0.4 }) =>
     tell(Events.ConversationItemAdded, { item: { type: 'message', role: 'assistant', metrics } });
-  const attributes = (job: ReturnType<typeof fakeJob>) => job.room.localParticipant.setAttributes.mock.calls.map(([a]) => a);
+  const attributes = (job: ReturnType<typeof fakeJob>) => attributesOf(job).filter((a) => 'trouble' in a);
 
   it('says it once, tells the browsers why, and takes it back after an answer', async () => {
     const job = fakeJob([person('u')]);
@@ -362,6 +368,88 @@ describe('the interviewer pauses the AI', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the picture of the board', () => {
+  const jpeg = (name: string) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from(name), Buffer.from([0xff, 0xd9])]);
+  const url = (name: string) => `data:image/jpeg;base64,${jpeg(name).toString('base64')}`;
+  const sendPicture = async (job: ReturnType<typeof fakeJob>, name: string, identity = 'u') => {
+    const [topic, handler] = job.room.registerByteStreamHandler.mock.calls[0]!;
+    expect(topic).toBe(PICTURE_TOPIC);
+    handler((async function* () { yield jpeg(name); })(), { identity });
+    await flush();
+  };
+  const picture = () => (agent() as unknown as { picture(): string | undefined }).picture();
+  const about = (canSee: boolean) => instructionsFor({ round: 'hld' }, { private: false }, canSee);
+
+  it('a model that sees gets it, and the browsers know that they can send it', async () => {
+    let answer = (_: boolean) => {};
+    seesPictures.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const job = fakeJob([person('u')]);
+    void job.run();
+    await flush();
+    // It greets first, and does not wait for this
+    expect(said()).toEqual([HLD_GREETING]);
+    expect(attributesOf(job)).toEqual([]);
+    const change = vi.spyOn(agent(), 'updateInstructions').mockResolvedValue();
+    answer(true);
+    await flush();
+    expect(attributesOf(job)).toEqual([{ pictures: 'yes' }]);
+    expect(change).toHaveBeenCalledExactlyOnceWith(about(true));
+
+    job.sendWork('u', { diagram: 'API' });
+    await sendPicture(job, 'theirs', 'somebody else');
+    expect(picture()).toBeUndefined();
+    await sendPicture(job, 'mine');
+    expect(picture()).toBe(url('mine'));
+    // Another screen, with the same model
+    job.sendWork('u', { diagram: 'API', round: 'lld' });
+    await flush();
+    expect(change).toHaveBeenLastCalledWith(instructionsFor({ round: 'lld' }, { private: false }, true));
+    // The picture is from before the board was empty
+    job.sendWork('u', { diagram: '' });
+    await flush();
+    expect(picture()).toBeUndefined();
+  });
+
+  it('is forgotten after an error, because it can be the reason', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    seesPictures.mockResolvedValueOnce(true);
+    const job = fakeJob([person('u')]);
+    await job.run();
+    job.sendWork('u', { diagram: 'API' });
+    await sendPicture(job, 'broken');
+    const fail = (recoverable: boolean) => tell(Events.Error, { error: { type: 'llm_error', recoverable, error: new Error() } });
+    fail(true);
+    expect(picture()).toBe(url('broken'));
+    fail(false);
+    expect(picture()).toBeUndefined();
+    await sendPicture(job, 'next');
+    expect(picture()).toBe(url('next'));
+  });
+
+  it.each([['cannot see', async () => false], ['breaks', async () => { throw new Error('no'); }]])('a model that %s gets only words', async (_, look) => {
+    seesPictures.mockImplementationOnce(look);
+    const job = fakeJob([person('u')]);
+    await job.run();
+    expect(attributesOf(job)).toEqual([{ pictures: 'no' }]);
+    expect(agent().instructions).toBe(about(false));
+    job.sendWork('u', { diagram: 'API' });
+    await sendPicture(job, 'sent anyway');
+    expect(picture()).toBeUndefined();
+  });
+
+  it('says nothing to a call that is over', async () => {
+    let answer = (_: boolean) => {};
+    seesPictures.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const job = fakeJob([person('u')]);
+    void job.run();
+    await flush();
+    tell(Events.Close, { reason: CloseReason.ERROR });
+    answer(true);
+    await flush();
+    expect(attributesOf(job)).toEqual([]);
   });
 });
 

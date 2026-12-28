@@ -3,9 +3,11 @@ import * as deepgram from '@livekit/agents-plugin-deepgram';
 import { ParticipantKind, type RemoteParticipant, type Room, RoomEvent } from '@livekit/rtc-node';
 import { AI_KEY_TOPIC, createLlm, KeyInbox, type Trouble, troubleFrom } from './ai-key.js';
 import { BoardMemory } from './board-memory.js';
+import { BoardPicture, PICTURE_TOPIC } from './board-picture.js';
 import { CallClock } from './call-clock.js';
 import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, speakFirstText, TIME_TEXTS } from './prompts.js';
 import { isPaused, mayTakePart, readRoomInfo, readTopic, type Topic } from './room-info.js';
+import { seesPictures } from './sees-pictures.js';
 import { SpeakFirst } from './speak-first.js';
 import { describeWork, isAnswer, Workspace, WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
 
@@ -49,6 +51,12 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   const workspace = new Workspace((identity) => { if (identity === participant?.identity) followWork(); });
   ctx.room.registerTextStreamHandler(WORKSPACE_TOPIC, (reader, { identity }) => {
     workspace.receive(reader, identity).catch((e) => console.error('Could not read the workspace:', e));
+  });
+  /** Known after a moment. The browser sends pictures only when it is true. */
+  let canSee = false;
+  const boardPicture = new BoardPicture();
+  ctx.room.registerByteStreamHandler(PICTURE_TOPIC, (reader, { identity }) => {
+    if (canSee && identity === participant?.identity) boardPicture.receive(reader).catch((e) => console.error('Could not read the picture of the board:', e));
   });
 
   const keys = new KeyInbox((identity) => {
@@ -126,7 +134,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   });
 
   /** Attributes of our participant. LiveKit changes only the ones it gets, and '' removes one. */
-  const tellBrowsers = (attributes: { trouble: Trouble }) => {
+  const tellBrowsers = (attributes: { trouble: Trouble } | { pictures: 'yes' | 'no' }) => {
     ctx.room.localParticipant?.setAttributes(attributes).catch(() => console.error('Could not tell the browsers about the AI'));
   };
 
@@ -160,22 +168,28 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   console.log(`Starting AI ${topic.round} interview for ${identity}`);
 
   const boardMemory = new BoardMemory();
+  const describe = () => {
+    const snapshot = workspace.of(identity);
+    if (snapshot) boardMemory.look(snapshot.work.diagram);
+    const changes = snapshot && boardMemory.changes(snapshot.work.diagram);
+    return describeWork(snapshot, { topic, info, minutes: Math.floor((Date.now() - startedAt) / 60_000), changes });
+  };
+  // The last picture of an empty board is from before it was empty
+  const picture = () => (workspace.of(identity)?.work.diagram ? boardPicture.url : undefined);
   const agent = new WorkspaceInterviewer({
     instructions: instructionsFor(topic, info),
     stt: new deepgram.STT({ apiKey: process.env.DEEPGRAM_API_KEY }),
     tts: new deepgram.TTS({ apiKey: process.env.DEEPGRAM_API_KEY }),
     llm: createLlm(settings),
-  }, () => {
-    const snapshot = workspace.of(identity);
-    if (snapshot) boardMemory.look(snapshot.work.diagram);
-    const changes = snapshot && boardMemory.changes(snapshot.work.diagram);
-    return describeWork(snapshot, { topic, info, minutes: Math.floor((Date.now() - startedAt) / 60_000), changes });
-  });
+  }, describe, picture);
+  const updateInstructions = () => {
+    agent.updateInstructions(instructionsFor(topic, info, canSee)).catch((e) => console.error('Could not change the instructions:', e));
+  };
   followTopic = () => {
     const next = topicNow();
     if (next.round === topic.round && next.problemId === topic.problemId) return;
     topic = next;
-    agent.updateInstructions(instructionsFor(topic, info)).catch((e) => console.error('Could not change the topic:', e));
+    updateInstructions();
   };
 
   let greeted = false;
@@ -206,6 +220,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     console.error('AI interviewer error:', error.type);
     // LiveKit tries again by itself after a recoverable one
     if (error.type !== 'llm_error' || error.recoverable) return;
+    boardPicture.forget(); // if it was the reason, the next answer works again
     setTrouble(troubleFrom(error.error));
     toldAboutTrouble ||= say(PROBLEM_TEXTS[kind]);
   });
@@ -254,4 +269,9 @@ export async function runInterview(ctx: JobContext): Promise<void> {
 
   canSpeak = true;
   greet();
+
+  canSee = await seesPictures(createLlm(settings)).catch(() => false);
+  if (left) return;
+  tellBrowsers({ pictures: canSee ? 'yes' : 'no' });
+  if (canSee) updateInstructions();
 }

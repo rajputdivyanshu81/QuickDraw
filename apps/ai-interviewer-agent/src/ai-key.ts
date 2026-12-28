@@ -87,18 +87,39 @@ export class KeyInbox {
   }
 }
 
+/** LiveKit's own class leaves every picture out without a word. This one puts it right before the text of its message. */
+class Claude extends anthropic.LLM {
+  protected override _buildAnthropicContext(chatCtx: llm.ChatContext) {
+    const context = super._buildAnthropicContext(chatCtx);
+    for (const item of chatCtx.items) {
+      const picture = item.type === 'message' && item.content.find((part) => typeof part === 'object' && part.type === 'image_content');
+      // "data:image/jpeg;base64,…"
+      if (!picture || typeof picture.image !== 'string') continue;
+      const [mediaType, data] = picture.image.slice('data:'.length).split(';base64,') as ['image/jpeg' | 'image/png', string];
+      for (const message of context.messages) {
+        const blocks = typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : message.content;
+        const at = blocks.findIndex((block) => block.type === 'text' && block.text === item.rawTextContent);
+        if (at < 0) continue;
+        message.content = [...blocks.slice(0, at), { type: 'image', source: { type: 'base64', media_type: mediaType, data } }, ...blocks.slice(at)];
+        break;
+      }
+    }
+    return context;
+  }
+}
+
 /** Claude 5 and later think before they answer, and here every pause is heard. */
-export class QuickClaude extends anthropic.LLM {
-  override chat(options: Parameters<anthropic.LLM['chat']>[0]) {
+class QuickClaude extends Claude {
+  override chat(options: Parameters<Claude['chat']>[0]) {
     return super.chat({ ...options, extraKwargs: { ...options.extraKwargs, output_config: { effort: 'low' } } });
   }
 }
 
-export function createLlm({ provider, apiKey, model }: AiSettings): llm.LLM {
-  const baseURL = BASE_URLS[provider];
+/** Only tests give another `baseURL`. */
+export function createLlm({ provider, apiKey, model }: AiSettings, baseURL: string = BASE_URLS[provider]): llm.LLM {
   if (provider === 'anthropic') {
-    const Claude = /^claude-(opus|sonnet|haiku|fable)-5/.test(model) ? QuickClaude : anthropic.LLM;
-    return new Claude({ apiKey, model, baseURL });
+    const Model = /^claude-(opus|sonnet|haiku|fable)-5/.test(model) ? QuickClaude : Claude;
+    return new Model({ apiKey, model, baseURL });
   }
   // Others may refuse this option.
   const thinksFirst = model.startsWith('openai/gpt-oss') || model.startsWith('gpt-6');
