@@ -1,22 +1,25 @@
 pools:
-  # The drawing server, the API, PgBouncer, interviews with the AI, Envoy
+  # Envoy. The other servers are on Spot (placement.capacityType in infra/helm/quickdraw/values-production.yaml).
   on-demand:
     capacityType: on-demand
     taint: false
     categories: [t, c, m, r]
     maxCpuPerNode: 8
-    # THE BRAKE ON THE COSTS: Karpenter never starts more than this. The servers ask for about 3 processors when it
-    # is quiet and 8 when all autoscalers are at their end, and an update needs some more for a while.
-    limits: { cpu: "16", memory: 64Gi }
+    # THE BRAKE ON THE COSTS: Karpenter never starts more than this, here and below. Whoever moves the servers to the
+    # other pool has to move the room as well, or an update finds no place for the new version and stops.
+    limits: { cpu: "8", memory: 32Gi }
     # Only empty machines go away. Moving servers together saves a little, and disconnects people each time.
     consolidationPolicy: WhenEmpty
     consolidateAfter: 10m
-  # For work that can wait or start again. It starts nothing while nobody asks for it (worker.capacityType: spot).
+  # The drawing server, the API, PgBouncer, interviews with the AI. AWS may take these machines back, two minutes ahead.
   spot:
     capacityType: spot
     taint: true
     categories: [t, c, m, r]
     maxCpuPerNode: 4
-    limits: { cpu: "4", memory: 16Gi }
-    consolidationPolicy: WhenEmptyOrUnderutilized
-    consolidateAfter: 5m
+    # The servers ask for about 3 processors when it is quiet and 8 when all autoscalers are at their end, and an update
+    # needs some more for a while.
+    limits: { cpu: "12", memory: 48Gi }
+    # Like above: people who draw are on these machines
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 10m

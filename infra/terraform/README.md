@@ -46,8 +46,8 @@ Staging for four hours costs about **1.40 USD**, so 100 USD are about 70 such se
 at night, also when nobody is there.** For a project without paying users, staging by the hour is the version that fits.
 
 **Karpenter may start more than the table counts.** Its limits are in `infra/argocd/platform/karpenter-nodes`: 6 processors on Spot
-in staging, 16 in production plus 4 on Spot. 16 processors as t3a.large are 8 machines, 0.39 an hour or 288 a month, and
-other types cost more. These limits are the only real brake, so think before you raise them.
+in staging, and in production 12 on Spot plus 8 others. Those 20 as t3a.large at the full price are 10 machines, 0.49 an hour or
+360 a month. Spot costs less, and other types cost more. These limits are the only real brake, so think before you raise them.
 
 **Off, and not in the table.** Each part costs this from the hour it is turned on:
 
