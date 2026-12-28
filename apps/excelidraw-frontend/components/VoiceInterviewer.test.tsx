@@ -33,10 +33,12 @@ vi.mock('@livekit/components-react', () => {
 import { DisconnectReason } from 'livekit-client';
 import { VoiceInterviewer } from './VoiceInterviewer';
 import { AI_KEY_TOPIC, removeAiSettings, saveAiSettings } from '@/lib/ai-settings';
-import { MAX_CODE_CHARS, SEND_INTERVAL_MS, WORKSPACE_TOPIC } from '@/lib/ai-workspace';
+import { SEND_INTERVAL_MS, WORKSPACE_TOPIC, type RoomWork } from '@/lib/ai-workspace';
+import type { Shape } from '@/draw/shapes';
 
 let root: Root, box: HTMLElement;
 const fetchMock = vi.fn();
+const agent = { identity: 'agent-1' };
 const ai = { provider: 'anthropic', apiKey: 'sk-ant-my-own-key', model: 'claude-opus-5-6' } as const;
 type Props = React.ComponentProps<typeof VoiceInterviewer>;
 const show = (props: Partial<Props> = {}) => act(async () => root.render(<VoiceInterviewer roomId="1" {...props} />));
@@ -110,36 +112,91 @@ it('shows why the server refused', async () => {
     expect(box.textContent).toContain('The AI is off');
 });
 
-it('sends the newest work to the agent only, limited in size and rate', async () => {
-    lk.agent = { identity: 'agent-1' };
-    await show({ bringsKey: false, diagramText: 'class A', codeText: 'x'.repeat(MAX_CODE_CHARS + 1) });
-    await start();
-    await act(async () => { vi.advanceTimersByTime(0); });
-    expect(lk.sendText).toHaveBeenCalledTimes(1);
-    const [text, options] = lk.sendText.mock.calls[0] as unknown as [string, object];
-    expect(options).toEqual({ topic: WORKSPACE_TOPIC, destinationIdentities: ['agent-1'] });
-    expect(JSON.parse(text).code).toHaveLength(MAX_CODE_CHARS);
+const messages = (topic: string) => (lk.sendText.mock.calls as unknown as [string, { topic: string; destinationIdentities: string[] }][])
+    .filter(([, options]) => options.topic === topic);
 
-    for (const name of ['B', 'C', 'D']) {
-        await show({ bringsKey: false, diagramText: `class ${name}`, codeText: '' });
-        await act(async () => { vi.advanceTimersByTime(500); });
-    }
-    expect(lk.sendText).toHaveBeenCalledTimes(1);
-    await act(async () => { vi.advanceTimersByTime(SEND_INTERVAL_MS); });
-    expect(lk.sendText).toHaveBeenCalledTimes(2);
-    expect(lk.sendText).toHaveBeenLastCalledWith('{"diagram":"class D","code":""}', options);
+describe('the work in the room', () => {
+    let work: RoomWork;
+    const box1: Shape = { type: 'rect', id: 'a', x: 0, y: 0, width: 100, height: 60, label: 'API' };
+    const getWork = () => work;
+    const sent = () => messages(WORKSPACE_TOPIC).map(([text]) => JSON.parse(text));
+    beforeEach(() => {
+        work = { round: 'hld', stage: null, notes: null, code: '', openFile: null, problem: null, shapes: [box1], version: 1 };
+        lk.agent = agent;
+    });
+
+    it('goes to the AI only: all of it at once, and later what is new, at most every 3 seconds', async () => {
+        await show({ getWork });
+        await start();
+        expect(messages(WORKSPACE_TOPIC)[0]![1]).toEqual({ topic: WORKSPACE_TOPIC, destinationIdentities: ['agent-1'] });
+        expect(sent()).toEqual([{ round: 'hld', stage: null, diagram: 'Not joined to anything:\nAPI', code: '', notes: null, problem: null, activity: 0, inCall: false }]);
+        await pass(20_000);
+        expect(sent()).toHaveLength(1);
+
+        work = { ...work, code: 'a' };
+        await pass(500);
+        expect(sent().slice(1)).toMatchObject([{ code: 'a' }]);
+        for (const code of ['b', 'c', 'd']) {
+            work = { ...work, code };
+            await pass(500);
+        }
+        expect(sent()).toHaveLength(2);
+        await pass(SEND_INTERVAL_MS - 1_500);
+        expect(sent().slice(2)).toMatchObject([{ code: 'd' }]);
+    });
+
+    it('looks at the shapes again only when the board says that they may have changed', async () => {
+        await show({ getWork });
+        await start();
+        work.shapes.push({ ...box1, id: 'b', y: 500, label: 'Cache' });
+        await pass(10_000);
+        expect(sent()).toHaveLength(1);
+        work = { ...work, version: 2 };
+        await pass(500);
+        expect(sent().slice(1)).toMatchObject([{ diagram: 'Not joined to anything:\nAPI\nCache' }]);
+        // Somebody only moves the view
+        for (const version of [3, 4, 5, 6, 7, 8]) { work = { ...work, version }; await pass(1_000); }
+        expect(sent()).toHaveLength(2);
+    });
+
+    it('is not sent because time goes by, but when somebody changes the timer', async () => {
+        const stage = { name: 'Code', stageEndsAt: new Date(Date.now() + 5 * MINUTE).toISOString(), pausedSeconds: null, offset: 0 };
+        work = { ...work, stage };
+        await show({ getWork, aiAvailable: true });
+        await start();
+        await pass(MINUTE);
+        expect(sent().map((w) => w.stage)).toEqual([{ name: 'Code', secondsLeft: 300, paused: false }]);
+        work = { ...work, stage: { ...stage, stageEndsAt: null, pausedSeconds: 240 } };
+        await pass(500);
+        expect(sent()[1].stage).toEqual({ name: 'Code', secondsLeft: 240, paused: true });
+    });
+
+    it('is sent again when it did not arrive, and to a new AI', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => { });
+        lk.sendText.mockRejectedValueOnce(new Error('offline'));
+        await show({ getWork, bringsKey: false });
+        await start();
+        expect([sent().length, error.mock.calls.length]).toEqual([1, 1]);
+        await pass(SEND_INTERVAL_MS);
+        expect(sent()).toHaveLength(2);
+        await pass(10_000);
+        expect(sent()).toHaveLength(2);
+        lk.agent = { identity: 'agent-2' };
+        await show({ getWork, bringsKey: false });
+        expect(sent()).toHaveLength(3);
+        expect(messages(WORKSPACE_TOPIC)[2]![1].destinationIdentities).toEqual(['agent-2']);
+        error.mockRestore();
+    });
+
+    it('stays here when it is not the work that counts', async () => {
+        await show({ aiAvailable: true });
+        await start();
+        await pass(10_000);
+        expect(sent()).toEqual([]);
+    });
 });
 
-it('sends nothing when no work is passed in', async () => {
-    lk.agent = { identity: 'agent-1' };
-    await show({ bringsKey: false });
-    await start();
-    await act(async () => { vi.advanceTimersByTime(SEND_INTERVAL_MS * 2); });
-    expect(lk.sendText).not.toHaveBeenCalled();
-});
-
-const keyMessages = () => (lk.sendText.mock.calls as unknown as [string, { topic: string; destinationIdentities: string[] }][])
-    .filter(([, options]) => options.topic === AI_KEY_TOPIC);
+const keyMessages = () => messages(AI_KEY_TOPIC);
 
 it('sends the person\'s own key to the AI only', async () => {
     lk.agent = { identity: 'agent-1' };
@@ -203,8 +260,6 @@ it('not offered on this screen: a call that is starting still starts', async () 
     await act(async () => answer({ ok: true, json: async () => ticket.body }));
     expect(inCall()).toBe(true);
 });
-
-const agent = { identity: 'agent-1' };
 
 it('no minutes left: says so, and when new ones come', async () => {
     ticket = { ok: false, body: { message: 'You have used your 45 minutes with the AI interviewer for today.', again: '2027-03-02T00:00:00.000Z' } };

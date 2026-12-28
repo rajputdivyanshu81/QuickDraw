@@ -15,13 +15,16 @@ import { LoaderCircle, Mic, X } from 'lucide-react';
 import { useAiSettings } from '@/hooks/useAiSettings';
 import { useVoiceCall } from '@/hooks/useVoiceCall';
 import { AI_KEY_TOPIC } from '@/lib/ai-settings';
-import { WORKSPACE_TOPIC, packWorkspace, waitBeforeSending } from '@/lib/ai-workspace';
+import { SEND_INTERVAL_MS, WORKSPACE_TOPIC, packWork, type RoomWork } from '@/lib/ai-workspace';
+import { boardToText } from '@/lib/diagram-to-text';
 import { Notice } from './Notice';
 
 /** Without the AI in the call, a person only uses up voice minutes. */
 const NO_AI_MS = 60_000;
 /** Whoever practises and does or says nothing for this long is asked, and then has a minute to answer. */
 const QUIET_MS = 5 * 60_000, ANSWER_MS = 60_000;
+/** How often to look whether the work changed. */
+const LOOK_MS = 500;
 
 interface VoiceInterviewerProps {
   roomId: string;
@@ -39,10 +42,8 @@ interface VoiceInterviewerProps {
   offered?: boolean;
   /** Whether this person's own AI key runs the call. False for the candidate in a company interview. */
   bringsKey?: boolean;
-  /** The class diagram as text. Sent to the AI while the call is open. */
-  diagramText?: string;
-  /** The candidate's code. Sent to the AI while the call is open. */
-  codeText?: string;
+  /** What the AI sees: the work in this room. Read while the call is open. Leave it out where the work of somebody else counts. */
+  getWork?: () => RoomWork;
 }
 
 export function VoiceInterviewer(props: VoiceInterviewerProps) {
@@ -52,7 +53,7 @@ export function VoiceInterviewer(props: VoiceInterviewerProps) {
 }
 
 /** A button in the rail, and the call itself in a small panel beside it. */
-function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, diagramText, codeText }: VoiceInterviewerProps) {
+function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, getWork }: VoiceInterviewerProps) {
   const { call, isStarting, message, start, leave, onDisconnected } = useVoiceCall(roomId);
   const [showUI, setShowUI] = useState(true);
   const { active: ai } = useAiSettings();
@@ -64,7 +65,6 @@ function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, di
     void start();
   };
 
-  const hasWorkspace = diagramText !== undefined || codeText !== undefined;
   const inCall = call !== null;
   if (!offered && !aiAvailable && !inCall && !isStarting && !message) return null;
 
@@ -110,7 +110,7 @@ function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, di
             <RoomAudioRenderer />
             <LeaveWithoutAi onLeave={leave} />
             {aiAvailable === undefined && <StillThere onLeave={leave} />}
-            {hasWorkspace && <WorkspaceSync diagram={diagramText ?? ''} code={codeText ?? ''} />}
+            {getWork && <WorkspaceSync getWork={getWork} />}
             {bringsKey && ai && <KeySync settings={JSON.stringify(ai)} />}
             <AgentUI endsAt={call.endsAt} onClose={() => setShowUI(false)} waitsForInterviewer={!bringsKey} />
           </LiveKitRoom>
@@ -120,24 +120,33 @@ function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, di
   );
 }
 
-/** Keeps the agent up to date with the newest diagram and code. */
-function WorkspaceSync({ diagram, code }: { diagram: string; code: string }) {
+/** Keeps the AI up to date with the work. A change after a quiet moment is sent at once, and more of them wait together. */
+function WorkspaceSync({ getWork }: { getWork: () => RoomWork }) {
   const room = useRoomContext();
   const { agent } = useVoiceAssistant();
   const agentIdentity = agent?.identity;
-  const lastSentAt = useRef(0);
-  const payload = packWorkspace(diagram, code);
 
   useEffect(() => {
     if (!agentIdentity) return;
-    const timer = setTimeout(() => {
-      lastSentAt.current = Date.now();
+    const board = { version: -1, at: 0, text: '' };
+    let sent = '', sentAt = 0;
+    const look = () => {
+      const now = Date.now();
+      if (now - sentAt < SEND_INTERVAL_MS) return;
+      const { shapes, version, ...work } = getWork();
+      // Describing a large board takes a moment, and only moving the view gives a new version too
+      if (version !== board.version && now - board.at >= SEND_INTERVAL_MS) Object.assign(board, { version, at: now, text: boardToText(shapes) });
+      const { text, same } = packWork(work, board.text, { activity: 0, inCall: false }, now);
+      if (same === sent) return;
+      sentAt = now;
       room.localParticipant
-        .sendText(payload, { topic: WORKSPACE_TOPIC, destinationIdentities: [agentIdentity] })
-        .catch((e) => console.error('Could not send the workspace to the AI:', e));
-    }, waitBeforeSending(lastSentAt.current, Date.now()));
-    return () => clearTimeout(timer);
-  }, [room, agentIdentity, payload]);
+        .sendText(text, { topic: WORKSPACE_TOPIC, destinationIdentities: [agentIdentity] })
+        .then(() => { sent = same; }, () => console.error('Could not send the work to the AI interviewer'));
+    };
+    look();
+    const timer = setInterval(look, LOOK_MS);
+    return () => clearInterval(timer);
+  }, [room, agentIdentity, getWork]);
 
   return null;
 }

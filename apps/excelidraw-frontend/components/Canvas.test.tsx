@@ -3,11 +3,15 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InterviewStatus } from "@/hooks/useInterviews";
+import type { RoomWork } from "@/lib/ai-workspace";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
 import { formatDate } from "@/lib/interview-labels";
 import type { LiveInterview } from "@/lib/interviews-api";
 
-const mocks = vi.hoisted(() => ({ initDraw: vi.fn(), mounts: { code: 0, notes: 0 }, codeProps: {} as Record<string, unknown>, notesProps: {} as Record<string, unknown> }));
+const mocks = vi.hoisted(() => ({
+    initDraw: vi.fn(), mounts: { code: 0, notes: 0 }, codeProps: {} as Record<string, unknown>, notesProps: {} as Record<string, unknown>,
+    ai: {} as { getWork?: () => RoomWork },
+}));
 vi.mock("@/draw", () => ({ initDraw: mocks.initDraw }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
@@ -40,7 +44,10 @@ vi.mock("./RoomRail", () => ({
     )
 }));
 vi.mock("./VoiceInterviewer", () => ({
-    VoiceInterviewer: ({ offered, aiAvailable }: { offered: boolean; aiAvailable?: boolean }) => <i data-ai={String(offered)} data-available={String(aiAvailable)} />
+    VoiceInterviewer: ({ offered, aiAvailable, ...props }: { offered: boolean; aiAvailable?: boolean }) => {
+        mocks.ai = props;
+        return <i data-ai={String(offered)} data-available={String(aiAvailable)} />;
+    }
 }));
 vi.mock("./call/CallButton", () => ({ CallButton: () => <button data-call /> }));
 vi.mock("./ChatSidebar", () => ({ ChatSidebar: () => null }));
@@ -286,7 +293,60 @@ it("offers the AI only where it fits, and tells it instead of removing it", asyn
         await press(name);
         seen.push($("[data-ai]")!.dataset.ai);
     }
-    expect(seen).toEqual(["true", "false", "false", "true"]);
+    expect(seen).toEqual(["true", "true", "false", "true"]);
+});
+
+/** What the AI interviewer would get now. */
+const work = () => mocks.ai.getWork!();
+
+it("gives the AI the work in the room, and keeps talking about the design that was open last", async () => {
+    await open("");
+    expect(work()).toEqual({ round: null, stage: null, notes: null, code: "", openFile: null, problem: null, shapes: [], version: 0 });
+    await open("?screen=lld&problemId=elevator");
+    await act(async () => root.render(<i />));
+    await show();
+    expect(work()).toMatchObject({ round: "lld", problem: { id: "elevator", text: expect.stringContaining("Design an Elevator System"), added: "" } });
+
+    const shapes = [{ type: "rect", id: "a", x: 0, y: 0, width: 9, height: 9 }], getWork = mocks.ai.getWork;
+    await act(async () => {
+        mocks.initDraw.mock.lastCall![9].onShapes(shapes);
+        (mocks.notesProps.onText as (text: string) => void)("Read heavy");
+        (mocks.codeProps.onCodeChange as (text: string) => void)("// File: A.java\nclass A {}");
+        (mocks.codeProps.onFileChange as (file: object | null) => void)({ name: "A.java", language: "java", text: "class A {}" });
+    });
+    expect(work()).toMatchObject({ version: 1, notes: "Read heavy", code: "// File: A.java\nclass A {}", openFile: "A.java" });
+    expect(work().shapes).toBe(shapes);
+    // Always the same function, so a running call does not begin again
+    expect(mocks.ai.getWork).toBe(getWork);
+
+    for (const elsewhere of ["Board", "DSA"]) {
+        await press(elsewhere);
+        expect(work()).toMatchObject({ round: "lld", problem: { id: "elevator" } });
+    }
+    await press("HLD");
+    expect(work()).toMatchObject({ round: "hld", problem: null });
+});
+
+it("in an interview only the candidate's work goes to the AI, with the stage and the problem that is shown", async () => {
+    await open("");
+    for (const role of ["OWNER", "INTERVIEWER"] as const) {
+        await show(interview({ role }));
+        expect(mocks.ai.getWork).toBeUndefined();
+    }
+    await act(async () => root.render(<i />));
+    await show(interview({ role: "CANDIDATE", stage: "CODE" }));
+    expect(work()).toMatchObject({ round: null, stage: { name: null, stageEndsAt: null, pausedSeconds: null }, problem: null });
+    await show(interview({ role: "CANDIDATE", shownProblem: { screen: "dsa", problemId: "two-sum" } }));
+    expect(work()).toMatchObject({ round: null, problem: { id: "two-sum", text: expect.stringContaining("nums = [4, 9, 1, 6], target = 7") } });
+    // The AI goes on with the last one
+    await show(interview({ role: "CANDIDATE", shownProblem: null }));
+    expect(work().problem).toMatchObject({ id: "two-sum" });
+
+    await act(async () => root.render(<i />));
+    await show(interview({ role: "CANDIDATE", track: "HLD", problemId: "tinyurl", stage: "DIAGRAM", stageEndsAt: "2026-01-01T00:10:00Z", followUps: ["Also private links"] }));
+    expect(work()).toMatchObject({ round: null, stage: { name: "Architecture", stageEndsAt: "2026-01-01T00:10:00Z" }, problem: { id: "tinyurl", added: "Also private links" } });
+    await show(interview({ mode: "solo", track: "LLD", problemId: "elevator" }));
+    expect(work()).toMatchObject({ round: null, stage: { name: "Clarify" }, problem: { id: "elevator" } });
 });
 
 it("no switch before the server has said what kind of room it is", async () => {

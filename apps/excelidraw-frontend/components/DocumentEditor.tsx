@@ -5,6 +5,7 @@ import axios from "axios";
 import { HTTP_BACKEND } from "@/config";
 import { ChevronDown, Code, List, ListOrdered, SquareCode } from "lucide-react";
 import { SYSTEM_DESIGN_PROBLEMS } from "@/config/problems";
+import { NOTES_START, notesToText } from "@/lib/notes-text";
 import { sanitizeNotes } from "@/lib/sanitize-notes";
 import { Popover } from "./Popover";
 
@@ -18,8 +19,9 @@ const STYLES = [
 const EMPTY = "<div><br></div>";
 const POLL_MS = 2500;
 const RETRY_MS = 5000;
+const TEXT_MS = 500;
 
-export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = false, template }: {
+export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = false, template, onText }: {
     roomId: string;
     /**
      * The system design problem of an interview. Its brief is put at the top of the notes, for everyone.
@@ -31,6 +33,8 @@ export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = f
     tabbed?: boolean;
     /** Headings the button in the bar adds. Leave out to hide it. */
     template?: readonly string[];
+    /** Called with the notes as plain text once they are loaded, and shortly after a change by anyone. */
+    onText?: (text: string) => void;
 }) {
     const { getToken } = useAuth();
     const [content, setContent] = useState("");
@@ -77,7 +81,7 @@ export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = f
 
             let html: string = res.data.document || EMPTY;
             if (problem && !html.includes('contenteditable="false"')) {
-                html = getSpecCardHTML() + "<div>// Write your system design notes or API designs here...<br></div>" + (html === EMPTY ? "" : html);
+                html = getSpecCardHTML() + `<div>${NOTES_START}<br></div>` + (html === EMPTY ? "" : html);
                 // Sync back to database immediately
                 if (!readOnly) axios.put(`${HTTP_BACKEND}/document/${roomId}`, { document: html }, { headers }).catch(e => console.error(e));
             }
@@ -96,6 +100,14 @@ export function DocumentEditor({ roomId, problemId, readOnly = false, tabbed = f
         const timer = setInterval(() => void pull.current(), POLL_MS);
         return () => clearInterval(timer);
     }, [roomId, problemId]);
+
+    const onTextRef = useRef(onText);
+    onTextRef.current = onText;
+    useEffect(() => {
+        if (!loaded) return;
+        const timer = setTimeout(() => { if (editorRef.current) onTextRef.current?.(notesToText(editorRef.current)); }, TEXT_MS);
+        return () => clearTimeout(timer);
+    }, [content, loaded]);
 
     // Debounced save
     useEffect(() => {
