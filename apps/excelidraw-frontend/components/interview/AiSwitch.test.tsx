@@ -115,6 +115,18 @@ it("pauses the AI and lets it go on", async () => {
     expect([status(), needs(), button("Pause AI")]).toEqual(["The interview is finished, so the AI interviewer has left.", [], undefined]);
 });
 
+it("does not say that the AI hears nothing when the pause may not have reached it", async () => {
+    await show({});
+    api.pauseAi.mockRejectedValue(new InterviewApiError(502, "The AI interviewer may not have heard that it has to pause."));
+    await press(button("Pause AI")!);
+    // The server has saved it all the same
+    await show({ aiPaused: true });
+    expect([status(), !!button("Pause AI")]).toEqual(["Ready. The candidate can join with one click.", true]);
+    api.pauseAi.mockResolvedValue({ aiPaused: true });
+    await press(button("Pause AI")!);
+    expect([status(), !!button("Go on")]).toEqual(["Paused. It hears and says nothing until you press Go on.", true]);
+});
+
 it("after a failed off it stays on, whatever the server has saved, until off worked", async () => {
     await show({});
     api.setAi.mockRejectedValue(new InterviewApiError(502, "The AI is off but may still be in the call. Turn it off again."));

@@ -1,17 +1,28 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import { errorMessage } from "@/lib/interviews-api";
 
 /** For interviewers, to talk with the candidate themselves. While the AI is paused, it hears and says nothing. */
-export function PauseAi({ roomId, paused, onChange }: { roomId: string; paused: boolean; onChange: (paused: boolean) => void }) {
+export function PauseAi({ roomId, paused, onChange, onUnsure }: {
+    roomId: string;
+    paused: boolean;
+    onChange: (paused: boolean) => void;
+    /** true after a failure. Then do not say that it hears nothing, also when the server has saved the pause. */
+    onUnsure?: (unsure: boolean) => void;
+}) {
     const api = useInterviewsApi();
     const [busy, setBusy] = useState(false);
     const [failure, setFailure] = useState<{ error: unknown; wanted: boolean } | null>(null);
     // After a failure the AI may not have heard of it, whatever the server has saved. So the button asks for the same again.
     const wanted = failure ? failure.wanted : !paused;
+    const unsure = failure !== null;
+    useEffect(() => {
+        onUnsure?.(unsure);
+        return () => onUnsure?.(false);
+    }, [onUnsure, unsure]);
 
     const press = async () => {
         setBusy(true);
