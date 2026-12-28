@@ -13,11 +13,11 @@ const db = vi.hoisted(() => {
     );
     return { ...models, $transaction: vi.fn(), $queryRaw: vi.fn() };
 });
-const deleteRoom = vi.hoisted(() => vi.fn());
+const { deleteRoom, updateRoomMetadata } = vi.hoisted(() => ({ deleteRoom: vi.fn(), updateRoomMetadata: vi.fn() }));
 const getUser = vi.hoisted(() => vi.fn());
 vi.mock('livekit-server-sdk', async load => ({
     ...(await load<typeof import('livekit-server-sdk')>()),
-    RoomServiceClient: class { deleteRoom = deleteRoom; }
+    RoomServiceClient: class { deleteRoom = deleteRoom; updateRoomMetadata = updateRoomMetadata; }
 }));
 // So that the keys of whoever runs this are never used
 vi.mock('@stream-io/node-sdk', () => ({ StreamClient: class { constructor() { throw new Error('not in this test'); } } }));
@@ -74,17 +74,17 @@ const updateMany = (table: () => any[]) => async ({ where, data }: any) => {
     return { count: hit.length };
 };
 const fullRoom = (r: any, userId?: string) =>
-    r && { ...r, members: members.filter(m => m.roomId === r.id && (!userId || m.userId === userId)), invites };
+    r && { ...r, members: members.filter(m => m.roomId === r.id && (!userId || m.userId === userId)), invites, interview: interviews.find(i => i.roomId === r.id) ?? null };
 const fullInterview = (i: any, userId?: string) =>
     i && { ...i, room: fullRoom(rooms.find(r => r.id === i.roomId), userId), notes, reviews };
 
 let server: Server, toggleServer: Server, base: string, toggleBase: string;
-const onAiDisabled = vi.fn();
+const onAiDisabled = vi.fn(), onAiChanged = vi.fn();
 beforeAll(async () => {
     Object.assign(process.env, { CLERK_SECRET_KEY: 'x', LIVEKIT_URL: 'wss://livekit.invalid', STREAM_API_KEY: '', STREAM_API_SECRET: '', BREVO_API_KEY: '', EMAIL_FROM: '' });
     const { app } = await import('./index.ts');
     const { createInterviewsRouter } = await import('./interviews.ts');
-    const toggleApp = express().use(express.json()).use('/interviews', createInterviewsRouter({ onAiDisabled }));
+    const toggleApp = express().use(express.json()).use('/interviews', createInterviewsRouter({ onAiDisabled, onAiChanged }));
     server = app.listen(0);
     toggleServer = toggleApp.listen(0);
     base = `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -109,6 +109,7 @@ beforeEach(() => {
         invitedAt: null, timeZone: 'PRIVATE-zone', reminderBatch: null, oldReminders: ['PRIVATE-batch']
     }));
     getUser.mockResolvedValue({ emailAddresses: [] });
+    onAiChanged.mockResolvedValue(undefined);
     const review = (id: number, interviewId: number, author: string, authorId: string | null, shared: boolean, s: any, summary: string) =>
         ({ id, interviewId, author, authorId, shared, scores: s, summary, createdAt: new Date(0), user: authorId && user(authorId) });
     reviews = [
@@ -495,6 +496,19 @@ describe('planning', () => {
         for (const bad of [{ screen: 'board', problemId: 'two-sum' }, { screen: 'dsa', problemId: '<b>' }, { screen: 'dsa' }]) {
             expect((await put('int', '/shown-problem', { shown: bad })).status).toBe(400);
         }
+    });
+
+    it.each([
+        ['answers', async () => {}], ['does not answer', () => new Promise(() => {})], ['fails', async () => { throw new Error('PRIVATE-livekit'); }]
+    ])('the candidate gets the problem, and the AI too, when the voice service %s', async (_, voice) => {
+        Object.assign(room(), { track: null, problemId: null });
+        mine().startedAt = new Date();
+        onAiChanged.mockImplementation(voice);
+        const shown = { screen: 'dsa', problemId: 'two-sum' };
+        const res = await call('int', 'PUT', '/2/shown-problem', { shown }, toggleBase);
+        expect(res).toMatchObject({ status: 200, body: { interview: { shownProblem: shown } } });
+        expect((await call('cand', 'GET', '/2')).body.interview.shownProblem).toEqual(shown);
+        expect(onAiChanged).toHaveBeenCalledExactlyOnceWith(COMPANY);
     });
 
     it('a chosen question takes the place of a shown problem', async () => {
@@ -956,6 +970,13 @@ describe('AI interviewer', () => {
         expect(deleteRoom).toHaveBeenCalledWith('interview-2');
         deleteRoom.mockRejectedValueOnce(new Error('offline'));
         expect((await call('int', 'PUT', '/2/ai', { enabled: false })).status).toBe(502);
+    });
+
+    it('showing a problem in the real app reaches its voice call', async () => {
+        Object.assign(rooms.find(r => r.id === COMPANY), { track: null, problemId: null });
+        Object.assign(interviews.find(i => i.roomId === COMPANY), { aiEnabled: true, startedAt: new Date() });
+        await call('int', 'PUT', '/2/shown-problem', { shown: { screen: 'dsa', problemId: 'two-sum' } });
+        await vi.waitFor(() => expect(updateRoomMetadata).toHaveBeenCalledWith('interview-2', JSON.stringify({ aiEnabled: true, round: 'dsa', problemId: 'two-sum' })));
     });
 
     const ai = (who: string, enabled: unknown, room = COMPANY) => call(who, 'PUT', `/${room}/ai`, { enabled }, toggleBase);

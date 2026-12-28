@@ -32,6 +32,8 @@ import { limitOf } from './shared.js';
 interface InterviewsRouterOptions {
     /** Called each time the AI is switched off. Remove it from the live call here. */
     onAiDisabled?: (roomId: number) => void | Promise<void>;
+    /** Called when the AI has to know something new, such as another problem. Tell the live call here. */
+    onAiChanged?: (roomId: number) => Promise<void>;
 }
 
 const PAGE_SIZE = 50;
@@ -572,7 +574,7 @@ const forgetInvitation = (id: number) => prismaClient.interview.updateMany({ whe
 const withoutBrief = (notes: string) =>
     notes.replace(/<div[^>]*contenteditable="false"[^>]*>\s*<div[^>]*>[^]*?<\/div>[^]*?<\/div>/, '');
 
-export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRouterOptions = {}): Router {
+export function createInterviewsRouter({ onAiDisabled = () => {}, onAiChanged = async () => {} }: InterviewsRouterOptions = {}): Router {
     const router = Router();
     router.use(middleware);
 
@@ -803,6 +805,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
             await tx.interview.update({ where: { id }, data: { setup: next }, select: { id: true } });
             return next;
         });
+        // Not waited for: the candidate sees the problem only after this answer, however slow the voice service is
+        onAiChanged(viewer.roomId).catch(e => console.error('Could not tell the AI about another problem:', e instanceof Error ? e.message : e));
         return { interview: publicView({ ...viewer.interview, revealedHints: 0, setup }, viewer.role) };
     }));
 

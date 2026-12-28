@@ -2,14 +2,17 @@ import { RoomServiceClient, ServerError } from 'livekit-server-sdk';
 import { prismaClient } from '@repo/db/client';
 import type { RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, interviewTimes } from '@repo/db/interview-access';
-import { problemOf, readSetup } from './problem.js';
+import { problemOf, readSetup, topicOf, type Topic } from './problem.js';
 
 export const AI_OFF_MESSAGE = 'The AI interviewer is off for this interview';
 const NOT_STARTED = 'The AI interviewer comes when the interview has started';
+const NO_PROBLEM = 'The AI interviewer comes when a problem is shown';
 const FINISHED = 'This interview is finished, so the AI interviewer has left';
 const ONLY_LOOKING = 'You can only look at this board, so you cannot talk to the AI interviewer here';
 /** LiveKit closes a call this long after the last person left, and then the AI forgets what was said. Enough for a reload. */
 const WAIT_SECONDS = 120;
+/** How often one change is written into a call, when more changes come in the meantime. Each of them does this too. */
+const MAX_WRITES = 5;
 
 /** The LiveKit room that holds the AI interviewer. Nothing else uses it. */
 export const aiRoomName = (roomId: number) => `interview-${roomId}`;
@@ -45,16 +48,38 @@ export async function takeOutOfVoice(userId: string, roomId: number | null): Pro
     }
 }
 
-/** Why the AI cannot take part in this interview now, for anybody in it. null: it can. */
-export async function whyNoAi(roomId: number): Promise<string | null> {
-    const interview = await prismaClient.interview.findUnique({
-        where: { roomId },
-        select: { aiEnabled: true, ...interviewTimes }
+function findRoom(id: number) {
+    return prismaClient.room.findUnique({
+        where: { id },
+        select: {
+            adminId: true, track: true, problemId: true, visibility: true,
+            interview: { select: { aiEnabled: true, setup: true, ...interviewTimes } }
+        }
     });
+}
+type Room = NonNullable<Awaited<ReturnType<typeof findRoom>>>;
+const topicIn = (room: Room) => topicOf({ setup: room.interview?.setup, room });
+
+/**
+ * Why the AI cannot take part in this interview now, for anybody in it. null: it can. A missing problem is not in here:
+ * when the interviewer takes the problem away, a running call goes on.
+ */
+function whyNot(room: Room | null): string | null {
+    const interview = room?.interview;
     if (!interview?.aiEnabled) return AI_OFF_MESSAGE;
     if (!interview.startedAt) return NOT_STARTED;
     // Also for interviewers: with a candidate who is gone, the AI would only use up minutes
     return interview.endedAt || candidatePhase('CANDIDATE', interview) !== 'open' ? FINISHED : null;
+}
+
+// PRIVATE is the test for a company interview, not the Interview row: solo rooms
+// get an Interview row too, with aiEnabled false, once they have a review.
+const isInterview = (room: Room) => room.visibility === 'PRIVATE';
+
+/** Why the call of this room has to end. null: it can go on. Practice has no such rules. */
+export async function whyNoAi(roomId: number): Promise<string | null> {
+    const room = await findRoom(roomId);
+    return room && isInterview(room) ? whyNot(room) : null;
 }
 
 export type AiInterviewerSetup =
@@ -74,17 +99,12 @@ export type AiInterviewerSetup =
  * so never put notes or answers in it.
  */
 export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole): Promise<AiInterviewerSetup> {
-    const room = await prismaClient.room.findUnique({
-        where: { id: roomId },
-        select: { adminId: true, track: true, problemId: true, visibility: true, interview: { select: { setup: true } } }
-    });
+    const room = await findRoom(roomId);
     if (!room || role === 'VIEWER') return { allowed: false, reason: ONLY_LOOKING };
 
-    // PRIVATE is the test for a company interview, not the Interview row: solo rooms
-    // get an Interview row too, with aiEnabled false, once they have a review.
-    const isPrivate = room.visibility === 'PRIVATE';
+    const isPrivate = isInterview(room);
     if (isPrivate) {
-        const reason = await whyNoAi(roomId);
+        const reason = whyNot(room) ?? (topicIn(room) ? null : NO_PROBLEM);
         if (reason) return { allowed: false, reason };
     }
 
@@ -93,27 +113,61 @@ export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole)
     return {
         allowed: true,
         interview: isPrivate ? { adminId: room.adminId, roundMinutes: readSetup(room.interview?.setup).roundMinutes } : null,
-        info: isPrivate || room.track === 'LLD'
-            ? { track: room.track, problemId: room.problemId, private: isPrivate, role, ...(brief && { brief }) }
-            : {}
+        info: { track: room.track, problemId: room.problemId, private: isPrivate, role, ...(brief && { brief }) }
     };
 }
 
 /**
- * Lets the AI into an interview. A token cannot be taken back, so the agent also needs a permission that can be:
- * only the server can write the metadata of a LiveKit room, and it goes away with the room.
- * Gives back the reason when the AI was turned off, or the interview finished, in the meantime.
+ * What stands in the voice call of an interview. A token cannot be taken back, so the agent also needs a permission that
+ * can be: only the server can write the metadata of a LiveKit room, and it goes away with the room.
+ */
+const callInfo = (topic: Topic) => JSON.stringify({ aiEnabled: true, ...topic });
+
+/**
+ * Writes what the database says into the call. An interviewer can change it faster than LiveKit answers, so this looks
+ * again after each write. `isAllowed`: the AI can speak there already, so the call is closed if it must not.
+ */
+async function writeCallInfo(roomId: number, isAllowed: boolean): Promise<string | null> {
+    let written: string | undefined;
+    for (let i = 0; i < MAX_WRITES; i++) {
+        const room = await findRoom(roomId);
+        const reason = whyNot(room);
+        if (reason) {
+            if (isAllowed) await stopAiInterviewer(roomId);
+            return reason;
+        }
+        const topic = topicIn(room!);
+        const info = topic && callInfo(topic);
+        // Without a problem the AI keeps the last one
+        if (!info || info === written) return null;
+        try {
+            await liveKitRooms().updateRoomMetadata(aiRoomName(roomId), info);
+        } catch (e) {
+            if (isNotFound(e)) return null; // there is no call
+            throw e;
+        }
+        written = info;
+        isAllowed = true;
+    }
+    return null;
+}
+
+/**
+ * Lets the AI into an interview. Gives back the reason when the AI was turned off, the interview finished or the
+ * problem was taken away in the meantime.
  */
 export async function openAiInterviewer(roomId: number): Promise<string | null> {
-    const rooms = liveKitRooms();
-    const name = aiRoomName(roomId);
-    const metadata = JSON.stringify({ aiEnabled: true });
-    const created = await rooms.createRoom({ name, metadata, departureTimeout: WAIT_SECONDS });
-    if (created.metadata !== metadata) await rooms.updateRoomMetadata(name, metadata);
+    const room = await findRoom(roomId);
+    const topic = room && topicIn(room);
+    if (!topic) return NO_PROBLEM;
+    await liveKitRooms().createRoom({ name: aiRoomName(roomId), metadata: callInfo(topic), departureTimeout: WAIT_SECONDS });
+    // Also when it was open already: then LiveKit may not have taken the new text
+    return writeCallInfo(roomId, true);
+}
 
-    const reason = await whyNoAi(roomId);
-    if (reason) await stopAiInterviewer(roomId);
-    return reason;
+/** Tells a running call that something changed, such as the problem. Throws when LiveKit does not answer. */
+export async function tellAiInterviewer(roomId: number): Promise<void> {
+    await writeCallInfo(roomId, false);
 }
 
 /**

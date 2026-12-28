@@ -2,11 +2,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const db = vi.hoisted(() => ({
-    user: { upsert: vi.fn() },
-    room: { findUnique: vi.fn() },
-    interview: { findUnique: vi.fn() }
-}));
+const db = vi.hoisted(() => ({ user: { upsert: vi.fn() }, room: { findUnique: vi.fn() } }));
 const livekit = vi.hoisted(() => ({ createRoom: vi.fn(), updateRoomMetadata: vi.fn(), deleteRoom: vi.fn(), getParticipant: vi.fn(), removeParticipant: vi.fn() }));
 const minutes = vi.hoisted(() => ({ startVoiceCall: vi.fn(), cancelVoiceCall: vi.fn(), noteVoiceCall: vi.fn() }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
@@ -21,9 +17,9 @@ vi.mock('livekit-server-sdk', async load => ({
 let server: Server, base: string;
 let ai: typeof import('./ai-interviewer.js');
 let notFound: Error, down: Error;
-let room: { adminId: string; track: string | null; problemId: string | null; visibility: string; interview: { setup: unknown } | null };
+let room: { adminId: string; track: string | null; problemId: string | null; visibility: string };
 /** What the database says about the interview. Each look takes the next one, and the last one stays. null: there is no row. */
-let looks: ({ aiEnabled?: boolean; startedAt?: Date | null; stageEndsAt?: Date | null; endedAt?: Date | null } | null)[];
+let looks: ({ aiEnabled?: boolean; startedAt?: Date | null; stageEndsAt?: Date | null; endedAt?: Date | null; setup?: object } | null)[];
 const ENDS = new Date(Date.now() + 90 * 60_000), AT_THE_END = ENDS.toISOString();
 /** About how long is left until then. */
 const aboutThat = (ms: unknown) => typeof ms === 'number' && ms > 80 * 60_000 && ms <= 90 * 60_000;
@@ -46,16 +42,15 @@ beforeEach(() => {
     vi.resetAllMocks();
     vi.spyOn(console, 'log').mockImplementation(() => { });
     vi.spyOn(console, 'error').mockImplementation(() => { });
-    room = { adminId: 'owner', track: 'LLD', problemId: 'parking-lot', visibility: 'LINK', interview: null };
-    looks = [{}];
+    room = { adminId: 'owner', track: 'LLD', problemId: 'parking-lot', visibility: 'LINK' };
+    looks = [null];
     db.room.findUnique.mockImplementation(async ({ select }: any) => {
-        if (!select.members) return room;
+        if (!select.members) {
+            const look = looks.length > 1 ? looks.shift()! : looks[0]!;
+            return { ...room, interview: look && { aiEnabled: true, startedAt: new Date(), stageEndsAt: null, endedAt: null, setup: { roundMinutes: 45 }, ...look } };
+        }
         const role = { cand: 'CANDIDATE', boss: 'INTERVIEWER', viewer: 'VIEWER' }[select.members.where.userId as string];
         return { id: 7, adminId: 'owner', visibility: room.visibility, shareKey: 'x', members: role ? [{ role }] : [] };
-    });
-    db.interview.findUnique.mockImplementation(async () => {
-        const look = looks.length > 1 ? looks.shift()! : looks[0]!;
-        return look && { aiEnabled: true, startedAt: new Date(), stageEndsAt: null, endedAt: null, ...look };
     });
     livekit.createRoom.mockImplementation(async (options: object) => options);
     minutes.startVoiceCall.mockResolvedValue({ id: 'call-1', endsAt: ENDS });
@@ -75,16 +70,23 @@ async function voice(user = 'owner', extra: object = {}) {
 }
 /** An interview, with what the database says about it. */
 const company = (...rows: typeof looks) => {
-    Object.assign(room, { visibility: 'PRIVATE', interview: { setup: { roundMinutes: 45 } } });
+    room.visibility = 'PRIVATE';
     looks = rows.length ? rows : [{}];
 };
+/** An interview without a chosen question, where the interviewer shows this problem. */
+const shows = (screen: string, problemId: string) => ({ setup: { roundMinutes: 45, shown: { screen, problemId } } });
+const withoutQuestion = (...rows: typeof looks) => {
+    company(...rows);
+    Object.assign(room, { track: null, problemId: null });
+};
+const about = (round: string, problemId: string) => JSON.stringify({ aiEnabled: true, round, problemId });
 
 describe('a ticket for the voice', () => {
-    it.each([null, 'HLD'])('solo room with track %s: the agent is told only when the call ends', async track => {
-        room.track = track;
+    it.each([[null, null], ['HLD', 'url-shortener']])('solo room with track %s: the agent is told what it is about, and when the call ends', async (track, problemId) => {
+        Object.assign(room, { track, problemId });
         const { status, body, claims, metadata } = await voice();
         expect(status).toBe(200);
-        expect(metadata).toEqual({ endsAt: AT_THE_END });
+        expect(metadata).toEqual({ track, problemId, private: false, role: 'OWNER', endsAt: AT_THE_END });
         expect(claims).toMatchObject({ sub: 'User-owner', video: { roomJoin: true, room: 'interview-7', canPublish: true, canSubscribe: true } });
         expect(body).toMatchObject({ roomName: 'interview-7', url: 'wss://test.invalid', call: { id: 'call-1' } });
         expect(body.call.msLeft).toSatisfy(aboutThat);
@@ -110,8 +112,9 @@ describe('a ticket for the voice', () => {
     });
 
     it('a call without a room is counted too', async () => {
-        const { body } = await voice('owner', { roomName: undefined });
+        const { body, metadata } = await voice('owner', { roomName: undefined });
         expect(body.roomName).toBe('interview-owner');
+        expect(metadata).toEqual({ endsAt: AT_THE_END });
         expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'owner', roomId: null, interview: null });
     });
 
@@ -141,15 +144,40 @@ describe('a ticket for the voice', () => {
         expect(metadata).toEqual({ track: 'HLD', problemId: 'parking-lot', private: true, role: 'CANDIDATE', endsAt: AT_THE_END });
         expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'cand', roomId: 7, interview: { adminId: 'owner', roundMinutes: 45 } });
         // LiveKit waits two minutes for somebody who reloads the page
-        expect(livekit.createRoom).toHaveBeenCalledWith({ name: 'interview-7', metadata: '{"aiEnabled":true}', departureTimeout: 120 });
-        expect(livekit.updateRoomMetadata).not.toHaveBeenCalled();
+        expect(livekit.createRoom).toHaveBeenCalledWith({ name: 'interview-7', metadata: about('hld', 'parking-lot'), departureTimeout: 120 });
+        // The call may be open already, with an older text
+        expect(livekit.updateRoomMetadata).toHaveBeenCalledExactlyOnceWith('interview-7', about('hld', 'parking-lot'));
     });
 
-    it('gives permission to a call that is already open', async () => {
-        company();
-        livekit.createRoom.mockResolvedValue({ metadata: '' });
-        await voice('cand');
-        expect(livekit.updateRoomMetadata).toHaveBeenCalledWith('interview-7', '{"aiEnabled":true}');
+    it('interview without a chosen question: nobody gets one before a problem is shown, and it costs nothing', async () => {
+        withoutQuestion();
+        for (const user of ['owner', 'boss', 'cand']) {
+            expect(await voice(user)).toMatchObject({ status: 403, body: { message: 'The AI interviewer comes when a problem is shown' } });
+        }
+        expect(livekit.createRoom).not.toHaveBeenCalled();
+        expect(minutes.startVoiceCall).not.toHaveBeenCalled();
+    });
+
+    it.each([['hld', 'url-shortener'], ['lld', 'elevator'], ['dsa', 'two-sum']])('interview with a shown problem (%s): the AI asks about that one', async (screen, problemId) => {
+        withoutQuestion(shows(screen, problemId));
+        const { status, metadata } = await voice('cand');
+        expect(status).toBe(200);
+        // It can change, so it stands in the room and not in the token
+        expect(metadata).toMatchObject({ track: null, problemId: null, private: true, role: 'CANDIDATE' });
+        expect(livekit.createRoom).toHaveBeenCalledWith(expect.objectContaining({ metadata: about(screen, problemId) }));
+    });
+
+    it('another problem while the token is being made: the call hears of the new one', async () => {
+        withoutQuestion(shows('dsa', 'two-sum'), shows('dsa', 'two-sum'), shows('dsa', 'two-sum'), shows('lld', 'elevator'));
+        expect((await voice('cand')).status).toBe(200);
+        expect(livekit.updateRoomMetadata.mock.calls.map(call => call[1])).toEqual([about('dsa', 'two-sum'), about('lld', 'elevator')]);
+    });
+
+    it('the problem is taken away while the token is being made: no token, no minutes, and a running call goes on', async () => {
+        withoutQuestion(shows('dsa', 'two-sum'), {});
+        expect(await voice('cand')).toMatchObject({ status: 403, body: { message: expect.stringContaining('a problem is shown') } });
+        expect(minutes.cancelVoiceCall).toHaveBeenCalledExactlyOnceWith('call-1');
+        expect(livekit.deleteRoom).not.toHaveBeenCalled();
     });
 
     it.each([['turned off', { aiEnabled: false }], ['finished', { endedAt: new Date() }]])('%s while the token is being made: call closed, no token, no minutes', async (_, then) => {
@@ -219,6 +247,12 @@ describe('a sign of life', () => {
         expect(await alive({ left: true })).toEqual({ status: 200, body: { msLeft: null } });
     });
 
+    it('taking the problem away does not end the call', async () => {
+        withoutQuestion();
+        expect((await alive()).body.msLeft).toSatisfy(aboutThat);
+        expect(livekit.deleteRoom).not.toHaveBeenCalled();
+    });
+
     it('practice is never closed by the rules for interviews', async () => {
         looks = [null];
         expect((await alive()).body.msLeft).not.toBeNull();
@@ -230,6 +264,64 @@ describe('a sign of life', () => {
     it('refuses anything else', async () => {
         expect((await alive({ left: 'yes' })).status).toBe(400);
         expect(minutes.noteVoiceCall).not.toHaveBeenCalled();
+    });
+});
+
+describe('telling a running call', () => {
+    it('about the problem that is shown now', async () => {
+        withoutQuestion(shows('dsa', 'two-sum'));
+        await ai.tellAiInterviewer(7);
+        expect(livekit.updateRoomMetadata).toHaveBeenCalledExactlyOnceWith('interview-7', about('dsa', 'two-sum'));
+        expect(livekit.createRoom).not.toHaveBeenCalled();
+    });
+
+    it('nothing when the problem was taken away, so the AI keeps the last one', async () => {
+        withoutQuestion();
+        await ai.tellAiInterviewer(7);
+        expect(livekit.updateRoomMetadata).not.toHaveBeenCalled();
+        expect(livekit.deleteRoom).not.toHaveBeenCalled();
+    });
+
+    it.each([['off', { aiEnabled: false }], ['not started', { startedAt: null }], ['finished', { endedAt: new Date() }]])('%s: LiveKit is not even asked', async (_, look) => {
+        company(look);
+        await ai.tellAiInterviewer(7);
+        for (const ask of Object.values(livekit)) expect(ask).not.toHaveBeenCalled();
+    });
+
+    it('accepts that there is no call, and reports other failures', async () => {
+        company();
+        livekit.updateRoomMetadata.mockRejectedValueOnce(notFound);
+        await expect(ai.tellAiInterviewer(7)).resolves.toBeUndefined();
+        livekit.updateRoomMetadata.mockRejectedValueOnce(down);
+        await expect(ai.tellAiInterviewer(7)).rejects.toThrow('down');
+    });
+
+    it('when problems change faster than LiveKit answers, the call ends with the newest one', async () => {
+        let inCall = '', answer = () => {};
+        const slow = new Promise<void>(resolve => { answer = resolve; });
+        livekit.updateRoomMetadata.mockImplementation(async (_name: string, text: string) => { inCall = text; });
+        livekit.updateRoomMetadata.mockImplementationOnce(async (_name: string, text: string) => { await slow; inCall = text; });
+        withoutQuestion(shows('dsa', 'two-sum'));
+        const first = ai.tellAiInterviewer(7);
+        await vi.waitFor(() => expect(livekit.updateRoomMetadata).toHaveBeenCalledTimes(1));
+        looks = [shows('dsa', 'three-sum')];
+        await ai.tellAiInterviewer(7);
+        answer();
+        await first;
+        expect(inCall).toBe(about('dsa', 'three-sum'));
+    });
+
+    it('gives up after five writes, because each change does the same', async () => {
+        withoutQuestion(...Array.from({ length: 20 }, (_, i) => shows('dsa', `problem-${i}`)));
+        await ai.tellAiInterviewer(7);
+        expect(livekit.updateRoomMetadata).toHaveBeenCalledTimes(5);
+    });
+
+    it('closes the call when the AI was turned off at that moment', async () => {
+        company({}, { aiEnabled: false });
+        await ai.tellAiInterviewer(7);
+        expect(livekit.updateRoomMetadata).toHaveBeenCalledTimes(1);
+        expect(livekit.deleteRoom).toHaveBeenCalledExactlyOnceWith('interview-7');
     });
 });
 

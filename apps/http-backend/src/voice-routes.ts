@@ -71,8 +71,7 @@ export function createVoiceRouter(): Router {
         if (!call) return { msLeft: null };
 
         // Finish does not reach LiveKit by itself, so the first browser that comes afterwards ends the call for everybody
-        const room = call.roomId === null ? null : await prismaClient.room.findUnique({ where: { id: call.roomId }, select: { visibility: true } });
-        if (call.roomId !== null && room?.visibility === 'PRIVATE' && await whyNoAi(call.roomId)) {
+        if (call.roomId !== null && await whyNoAi(call.roomId)) {
             await stopAiInterviewer(call.roomId).catch(e => console.error('Could not close the voice call of an interview:', e instanceof Error ? e.message : e));
             if (!left) await noteVoiceCall(id, userId, true);
             return { msLeft: null };

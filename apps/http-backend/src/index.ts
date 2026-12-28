@@ -10,7 +10,7 @@ import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
 import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
-import { stopAiInterviewer } from './ai-interviewer.js';
+import { stopAiInterviewer, tellAiInterviewer } from './ai-interviewer.js';
 import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
 import { createDsaRouter } from './dsa.js';
@@ -257,7 +257,7 @@ app.put("/document/:roomId", middleware, boardLimiter, async (req: Request, res:
 
 
 app.use("/questions", createQuestionsRouter());
-app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
+app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer, onAiChanged: tellAiInterviewer }));
 
 app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
