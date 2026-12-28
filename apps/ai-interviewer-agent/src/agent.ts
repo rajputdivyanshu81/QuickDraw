@@ -13,6 +13,9 @@ export default defineAgent({ entry: runInterview });
 cli.runApp({ 
   agent: fileURLToPath(import.meta.url),
   numIdleProcesses: 0,
+  // A small or busy computer needs longer than the usual 10 seconds, and LiveKit does not try a second time for that call.
+  // The site waits one minute for the AI, so more is no use.
+  initializeProcessTimeout: 60_000,
 });
 
 // Dummy HTTP server so Render can deploy this as a Free "Web Service"
