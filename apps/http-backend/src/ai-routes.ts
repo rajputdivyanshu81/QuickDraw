@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { MAX_BOARD_CHARS } from '@repo/common/ai';
+import { DsaHintSchema, MAX_BOARD_CHARS } from '@repo/common/ai';
 import { middleware } from './middleware.js';
 import { AiProviderError, askAi, requireAiSettings, type AiMessage } from './ai-provider.js';
+import { askForHint } from './dsa-hint.js';
 import { limitOf } from './shared.js';
 
 const CHAT_TIMEOUT_MS = 60_000;
@@ -100,6 +101,16 @@ export function createAiRouter(): Router {
             if (!content.trim()) throw new AiProviderError('AI_FAILED', 'The AI sent an empty answer. Please try again.', 502);
             return { content };
         })(req, res);
+    });
+
+    // For somebody who practises alone. Nothing of it is saved.
+    router.post('/ai/dsa-hint', middleware, perUser('dsa-hint', 10), async (req, res) => {
+        const body = DsaHintSchema.safeParse(req.body);
+        if (!body.success) {
+            res.status(400).json({ message: 'This request for a hint is not valid. Reload the page and try again.' });
+            return;
+        }
+        await handle(async () => ({ hint: await askForHint(requireAiSettings(req.body.ai), body.data) }))(req, res);
     });
 
     // A real, tiny request, because that also proves the model works and the account has credit.
