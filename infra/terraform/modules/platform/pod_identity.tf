@@ -32,6 +32,7 @@ module "pod_identity_ebs_csi" {
   name                      = "${local.name}-ebs-csi"
   use_name_prefix           = false
   attach_aws_ebs_csi_policy = true
+  aws_ebs_csi_policy_name   = "${local.name}-ebs-csi"
   tags                      = local.tags
 }
 

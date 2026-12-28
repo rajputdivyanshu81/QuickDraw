@@ -9,6 +9,9 @@ hosts:
   api: api.hackerrank.tech
   ws: ws.hackerrank.tech
 
+placement:
+  capacityType: spot
+
 config:
   http-backend:
     # Your own domain, after the move to Clerk production (docs/runbooks/clerk-production.md)
