@@ -25,6 +25,7 @@ model User {
   interviewQuestions  InterviewQuestion[]
   dsaProgress         DsaProgress[]
   emailUse            EmailUse[]
+  voiceCalls          VoiceCall[]
   dsaSubmissions      DsaSubmission[]
   dsaDays             DsaDay[]
   teams               TeamMember[]
@@ -428,6 +429,35 @@ model RoomMessage {
 
     @@index([roomId, id])
     @@index([userId])
+}
+
+enum VoiceKind {
+  PRACTICE
+  INTERVIEW
+  /// Of the people in VOICE_UNLIMITED_USERS, and of the interviews they made. Nobody else gets fewer minutes for it.
+  OWNER
+}
+
+/// One person in a call with the AI interviewer. The free minutes of the voice service are for all people together,
+/// so we count them ourselves. When an account is deleted, the minutes stay, without saying whose they were.
+model VoiceCall {
+  id        String    @id @default(uuid())
+  userId    String?
+  /// Only a number: the minutes were used, also when the room is gone. Empty for a call without a room.
+  roomId    Int?
+  kind      VoiceKind
+  startedAt DateTime  @default(now())
+  /// The person has to leave then
+  endsAt    DateTime
+  /// The last time the browser said that it is still there
+  seenAt    DateTime  @default(now())
+  endedAt   DateTime?
+  /// What counts: all the time until endsAt while the call runs, and afterwards what was used
+  minutes   Int
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([startedAt])
+  @@index([userId])
 }
 
 /// A video call in a room. The provider does not let people back into a call that was ended,

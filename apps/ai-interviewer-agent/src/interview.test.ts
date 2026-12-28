@@ -1,18 +1,18 @@
 import { EventEmitter } from 'node:events';
 import type { JobContext } from '@livekit/agents';
 import { ParticipantKind, RoomEvent } from '@livekit/rtc-node';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const session = vi.hoisted(() => ({ start: vi.fn(), say: vi.fn(), on: vi.fn() }));
+const session = vi.hoisted(() => ({ start: vi.fn(), say: vi.fn(), on: vi.fn(), interrupt: vi.fn(), input: { setAudioEnabled: vi.fn() } }));
 vi.mock('@livekit/agents', async (load) => {
   const real = await load<typeof import('@livekit/agents')>();
-  return { ...real, voice: { ...real.voice, AgentSession: class { start = session.start; say = session.say; on = session.on; } } };
+  return { ...real, voice: { ...real.voice, AgentSession: class { constructor() { return session; } } } };
 });
 vi.mock('@livekit/agents-plugin-deepgram', () => ({ STT: class {}, TTS: class {} }));
 
 import { AI_KEY_TOPIC } from './ai-key.js';
 import { runInterview } from './interview.js';
-import { HLD_GREETING, HLD_INSTRUCTIONS, LLD_GREETING } from './prompts.js';
+import { HLD_GREETING, HLD_INSTRUCTIONS, LLD_GREETING, TIME_TEXTS } from './prompts.js';
 import { LldInterviewer } from './workspace.js';
 
 const ON = '{"aiEnabled":true}';
@@ -141,4 +141,106 @@ it('says once that the AI provider failed', async () => {
   onError({ error: { type: 'llm_error' } });
   onError({ error: { type: 'llm_error' } });
   expect(session.say).toHaveBeenCalledOnce();
+});
+
+describe('the time of a call', () => {
+  const MINUTE = 60_000;
+  const endingIn = (minutes: number) => ({ endsAt: new Date(Date.now() + minutes * MINUTE).toISOString() });
+  const said = () => session.say.mock.calls.map(([text]) => text);
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('warns, says goodbye, and closes the call at the signed moment', async () => {
+    const job = fakeJob([person('u', endingIn(45))]);
+    await job.run();
+    await pass(43 * MINUTE - 1);
+    expect(said()).toEqual([HLD_GREETING]);
+    await pass(1);
+    expect(said()).toEqual([HLD_GREETING, TIME_TEXTS.practice.warning]);
+    await pass(2 * MINUTE - 12_001);
+    expect(session.interrupt).not.toHaveBeenCalled();
+    await pass(1);
+    expect(session.input.setAudioEnabled).toHaveBeenCalledExactlyOnceWith(false);
+    expect(session.say).toHaveBeenLastCalledWith(TIME_TEXTS.practice.goodbye, { allowInterruptions: false });
+    expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
+    await pass(12_000);
+    expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
+    expect(job.ctx.shutdown).toHaveBeenCalledOnce();
+  });
+
+  it('a very short call gets no warning, only the goodbye', async () => {
+    await fakeJob([person('u', endingIn(3))]).run();
+    await pass(3 * MINUTE);
+    expect(said()).toEqual([HLD_GREETING, TIME_TEXTS.practice.goodbye]);
+  });
+
+  it('a second agent does not start the time again, and an old token gets no call', async () => {
+    const { endsAt } = endingIn(1);
+    await pass(MINUTE);
+    const job = fakeJob([person('u', { endsAt })]);
+    await job.run();
+    await pass(0);
+    expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
+  });
+
+  it('follows the new token of the same person after a reload, and not somebody else', async () => {
+    const job = fakeJob([person('u', endingIn(10))]);
+    await job.run();
+    job.room.emit(RoomEvent.ParticipantConnected, person('friend', endingIn(40)));
+    job.room.emit(RoomEvent.ParticipantConnected, person('u', endingIn(20)));
+    job.room.emit(RoomEvent.ParticipantConnected, person('u'));
+    await pass(20 * MINUTE - 1);
+    expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
+    await pass(1);
+    expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
+  });
+
+  it('without a moment in the token it goes on, as with an older server', async () => {
+    const job = fakeJob([person('u', { endsAt: 'soon' })]);
+    await job.run();
+    await pass(600 * MINUTE);
+    expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
+  });
+
+  it('interview: other words, because the interviewer goes on', async () => {
+    const until = endingIn(90);
+    const job = fakeJob([
+      person('c', { track: 'HLD', private: true, role: 'CANDIDATE', ...until }), person('boss', { track: 'HLD', private: true, role: 'OWNER', ...until }),
+    ], ON, 'boss');
+    await job.run();
+    await pass(90 * MINUTE);
+    expect(said().slice(1)).toEqual([TIME_TEXTS.interview.warning, TIME_TEXTS.interview.goodbye]);
+  });
+
+  it.each([['the candidate', [company('boss', 'OWNER')], 'boss'], ['the key', [company('c', 'CANDIDATE')], null]] as const)(
+    'interview: waits 15 minutes for %s, and then closes the call', async (_, people, keyFrom) => {
+      const job = fakeJob([...people], ON, keyFrom);
+      const running = job.run();
+      await pass(15 * MINUTE - 1);
+      expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
+      await pass(1);
+      await running;
+      expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
+      expect(session.start).not.toHaveBeenCalled();
+    });
+
+  it('nobody came and the time is over: closes, and says nothing', async () => {
+    const job = fakeJob([person('boss', { track: 'LLD', private: true, role: 'OWNER', ...endingIn(5) })], ON);
+    void job.run();
+    await pass(5 * MINUTE);
+    expect(job.ctx.deleteRoom).toHaveBeenCalledOnce();
+    expect(session.say).not.toHaveBeenCalled();
+    expect(session.interrupt).not.toHaveBeenCalled();
+  });
+
+  it('a call that closed is not closed again, because a new one can have its name', async () => {
+    const job = fakeJob([company('boss', 'OWNER')], ON);
+    const running = job.run();
+    await pass(1);
+    job.room.emit(RoomEvent.Disconnected);
+    await running;
+    expect(job.ctx.deleteRoom).not.toHaveBeenCalled();
+    expect(job.ctx.shutdown).toHaveBeenCalledOnce();
+  });
 });

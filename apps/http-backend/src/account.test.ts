@@ -10,7 +10,7 @@ const table = vi.hoisted(() => () => ({
 }));
 const db = vi.hoisted(() => {
     const names = ['user', 'room', 'roomMessage', 'roomMember', 'roomInvite', 'roomCall', 'callRecording', 'interview', 'interviewQuestion', 'interviewNote',
-        'interviewReview', 'dsaProgress', 'dsaSubmission', 'dsaDay', 'emailUse', 'chat', 'payment', 'team', 'teamMember', 'teamInvite', 'candidate', 'blockedEmail'] as const;
+        'interviewReview', 'dsaProgress', 'dsaSubmission', 'dsaDay', 'emailUse', 'chat', 'payment', 'voiceCall', 'team', 'teamMember', 'teamInvite', 'candidate', 'blockedEmail'] as const;
     return { ...Object.fromEntries(names.map(n => [n, table()])) as Record<typeof names[number], ReturnType<typeof table>>, $transaction: vi.fn(), $queryRaw: vi.fn() };
 });
 const steps = vi.hoisted(() => ({

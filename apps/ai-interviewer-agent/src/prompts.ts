@@ -24,6 +24,15 @@ Before their latest words you get a message holding the current workspace, insid
 
 export const LLD_GREETING = 'Hello! I am your AI interviewer today. Let us start with the requirements. What would you like to clarify about this problem before you design it?';
 
+/** Said when the voice minutes of a call are almost over, and at its end. */
+export const TIME_TEXTS = {
+  practice: { warning: 'Just so you know, we have two minutes left.', goodbye: 'Our time is up. Thank you for practising with me. Goodbye!' },
+  interview: {
+    warning: 'Just so you know, I can stay for two more minutes.',
+    goodbye: 'My time is up, so I have to leave now. Thank you for talking with me. Please go on with your interviewer.',
+  },
+};
+
 /** Ids come from the database, but keep anything that is not a plain id out of the prompt. */
 const isPlainId = (id: string | undefined): id is string => !!id && /^[a-z0-9-]{1,64}$/.test(id);
 

@@ -15,6 +15,8 @@ export interface RoomInfo {
   /** A company interview. The AI may only speak while the room says it is enabled. */
   private: boolean;
   role?: string;
+  /** When this person has to leave, in milliseconds. A moment and not a length, or a second agent in the same call would start again. */
+  endsAt?: number;
 }
 
 function parseObject(text: string | undefined): Record<string, unknown> {
@@ -44,12 +46,14 @@ function readBrief(value: unknown): Brief | undefined {
  */
 export function readRoomInfo(participantMetadata: string | undefined): RoomInfo {
   const data = parseObject(participantMetadata);
+  const endsAt = typeof data.endsAt === 'string' ? Date.parse(data.endsAt) : NaN;
   return {
     track: data.track === 'LLD' ? 'LLD' : 'HLD',
     problemId: typeof data.problemId === 'string' ? data.problemId : undefined,
     brief: readBrief(data.brief),
     private: data.private === true,
     role: typeof data.role === 'string' ? data.role : undefined,
+    endsAt: Number.isNaN(endsAt) ? undefined : endsAt,
   };
 }
 

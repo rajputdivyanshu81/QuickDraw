@@ -1,0 +1,26 @@
+import { z } from 'zod';
+
+/** The browser says this often that it is still in the call with the AI interviewer. */
+export const VOICE_ALIVE_MS = 60_000;
+/** `left`: this is the last sign, because the person leaves. */
+export const VoiceAliveSchema = z.object({ left: z.boolean().default(false) });
+export const VoiceTokenSchema = z.object({ roomName: z.string().max(300).optional() });
+
+/** What the browser needs to join. LiveKit and the agent end the call at `endsAt`. */
+export interface VoiceTicket {
+    token: string;
+    roomName: string;
+    url: string | undefined;
+    call: { id: string; endsAt: string };
+}
+
+/** `again` is there when no voice minutes are left: new ones come then. */
+export interface VoiceRefusal {
+    message: string;
+    again?: string;
+}
+
+/** null: this call is over for the person who asks. */
+export interface VoiceAlive {
+    endsAt: string | null;
+}

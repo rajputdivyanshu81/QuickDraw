@@ -10,6 +10,8 @@ const db = vi.hoisted(() => ({
     interview: { findUnique: async () => ({ aiEnabled: true, ...db.times }) }
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
+// How the minutes are shared has tests of its own
+vi.mock('./voice-minutes.js', async load => ({ ...await load<object>(), startVoiceCall: async () => ({ id: 'call', endsAt: new Date(Date.now() + 60_000) }), cancelVoiceCall: async () => {} }));
 vi.mock('livekit-server-sdk', async load => ({
     ...await load<object>(),
     RoomServiceClient: class { createRoom = async (options: object) => options; }
