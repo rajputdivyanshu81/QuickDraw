@@ -64,7 +64,7 @@ export class KeyInbox {
   private readonly arrived: Promise<AiSettings | null>;
   private settle!: (settings: AiSettings | null) => void;
 
-  constructor(private readonly mayProvide: (identity: string) => boolean) {
+  constructor(private readonly mayProvide: (identity: string) => Promise<boolean>) {
     this.arrived = new Promise((resolve) => { this.settle = resolve; });
   }
 
@@ -74,7 +74,7 @@ export class KeyInbox {
       text += chunk;
       if (text.length > MAX_MESSAGE_CHARS) return;
     }
-    const settings = this.mayProvide(identity) ? readAiSettings(text) : null;
+    const settings = (await this.mayProvide(identity)) ? readAiSettings(text) : null;
     if (settings) this.settle(settings);
   }
 

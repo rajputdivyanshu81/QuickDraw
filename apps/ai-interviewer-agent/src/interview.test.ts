@@ -200,6 +200,28 @@ it('company interview: waits for the interviewer\'s key and ignores the candidat
   expect(session.start).toHaveBeenCalledOnce();
 });
 
+it('takes a key that is there before LiveKit says who came in, and still checks who that is', async () => {
+  const boss = company('boss', 'OWNER'), candidate = company('c', 'CANDIDATE');
+  const job = fakeJob([boss], ON, null);
+  const comeIn = (who: typeof boss) => {
+    job.room.remoteParticipants.set(who.identity, who);
+    job.room.emit(RoomEvent.ParticipantConnected, who);
+  };
+  job.room.remoteParticipants.clear();
+  void job.run();
+  job.sendKey('c');
+  await flush();
+  job.sendWork('c');
+  comeIn(candidate);
+  await flush();
+  expect(session.start).not.toHaveBeenCalled();
+  job.sendKey('boss');
+  await flush();
+  expect(session.start).not.toHaveBeenCalled();
+  comeIn(boss);
+  await vi.waitFor(() => expect(session.say).toHaveBeenCalledExactlyOnceWith(LLD_GREETING));
+});
+
 it('leaves if the room closes while it waits for a key', async () => {
   const job = fakeJob([company('c', 'CANDIDATE')], ON, null);
   const running = job.run();

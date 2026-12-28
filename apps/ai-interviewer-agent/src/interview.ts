@@ -15,6 +15,8 @@ import { describeWork, isAnswer, Workspace, WORKSPACE_TOPIC, WorkspaceInterviewe
 const SOLO_KEY_WAIT_MS = 30_000;
 /** The browser sends the work together with the key. An older site sends none in some rooms. */
 const WORK_WAIT_MS = 3_000;
+/** What somebody sends can be here before LiveKit says that they came in. */
+const SENDER_WAIT_MS = 10_000;
 /** In a company interview. Whoever waits in the call uses up voice minutes. */
 const PATIENCE_MS = 15 * 60_000;
 /** LiveKit ends the session after more failures than this in a row. A key that reached its limit works again a minute later. */
@@ -22,11 +24,9 @@ const FAILURES_IN_A_ROW = 20;
 /** LiveKit has only one limit for the AI and the voice. Without a voice nobody notices that it is there. */
 const VOICE_FAILURES_IN_A_ROW = 3;
 
-/** In a company interview the interviewer may join first, but the AI must listen to the candidate. null: nobody came. */
-function waitForCandidate(room: Room): Promise<RemoteParticipant | null> {
-  const isCandidate = (p: RemoteParticipant) =>
-    p.kind !== ParticipantKind.AGENT && readRoomInfo(p.metadata).role === 'CANDIDATE';
-  const present = [...room.remoteParticipants.values()].find(isCandidate);
+/** Somebody in the call, or the next one who comes in. null: nobody did. */
+function waitFor(room: Room, isWanted: (p: RemoteParticipant) => boolean, ms: number): Promise<RemoteParticipant | null> {
+  const present = [...room.remoteParticipants.values()].find(isWanted);
   if (present) return Promise.resolve(present);
 
   return new Promise((resolve) => {
@@ -36,13 +36,16 @@ function waitForCandidate(room: Room): Promise<RemoteParticipant | null> {
       room.off(RoomEvent.Disconnected, onEnd);
       resolve(person);
     };
-    const onJoin = (p: RemoteParticipant) => { if (isCandidate(p)) finish(p); };
+    const onJoin = (p: RemoteParticipant) => { if (isWanted(p)) finish(p); };
     const onEnd = () => finish(null);
-    const timer = setTimeout(onEnd, PATIENCE_MS);
+    const timer = setTimeout(onEnd, ms);
     room.on(RoomEvent.ParticipantConnected, onJoin);
     room.on(RoomEvent.Disconnected, onEnd);
   });
 }
+
+/** In a company interview the interviewer may join first, but the AI must listen to the candidate. */
+const isCandidate = (p: RemoteParticipant) => p.kind !== ParticipantKind.AGENT && readRoomInfo(p.metadata).role === 'CANDIDATE';
 
 export async function runInterview(ctx: JobContext): Promise<void> {
   /** Whoever the AI listens to. */
@@ -61,8 +64,8 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     if (canSee && identity === participant?.identity) boardPicture.receive(reader).catch((e) => console.error('Could not read the picture of the board:', e));
   });
 
-  const keys = new KeyInbox((identity) => {
-    const person = ctx.room.remoteParticipants.get(identity);
+  const keys = new KeyInbox(async (identity) => {
+    const person = await waitFor(ctx.room, (p) => p.identity === identity, SENDER_WAIT_MS);
     if (!person) return false;
     const sender = readRoomInfo(person.metadata);
     // A candidate must never pay for, or choose, the AI that interviews them.
@@ -147,7 +150,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
       followTopic();
       followPause();
     }));
-    const candidate = await waitForCandidate(ctx.room);
+    const candidate = await waitFor(ctx.room, isCandidate, PATIENCE_MS);
     if (!candidate) return leave('The candidate did not come');
     participant = candidate;
     if (await leaveIfOff()) return;
