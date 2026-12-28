@@ -392,6 +392,15 @@ describe("AI hints", () => {
         expect(sent[2]!.request.result).toBeNull();
     });
 
+    it("come after failed runs also when the editor tells about the last key after the result", async () => {
+        await practise();
+        await code("min");
+        for (let i = 0; i < 3; i++) await run("wrong");
+        await code("mine");
+        await wait(READ_MS);
+        expect(sent.map((s) => [s.request.reason, s.request.code])).toEqual([["failed", "mine"]]);
+    });
+
     it.each([
         ["keydown", () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }))],
         ["pointerdown", () => box.dispatchEvent(new Event("pointerdown", { bubbles: true }))],
@@ -468,6 +477,14 @@ describe("AI hints", () => {
         await run("wrong");
         await wait(QUIET_MS);
         expect(sent).toHaveLength(1);
+        await sent[0]!.answer("What do you look for?");
+
+        // Or until they start again with fresh code
+        await run("passed", "test");
+        await act(async () => given.editor.onFileChange(null));
+        await code("starter");
+        await wait(QUIET_MS);
+        expect(sent).toHaveLength(2);
     });
 
     it("say once that the AI has an error, and then wait until somebody asks", async () => {

@@ -154,8 +154,10 @@ export function useHints(problemId: string) {
         setHasCode(!!next);
         if (next?.name === last?.name && next?.text === last?.text) return;
         cancel(true);
-        if (next?.name === last?.name) watch.codeChanged();
-        else watch.openedOther();
+        if (next?.name !== last?.name) return watch.openedOther();
+        // The editor tells it a moment late, so this can be the code of a run that has already failed
+        const ran = lastRun.current;
+        if (ran?.name !== next?.name || ran?.code !== next?.text) watch.codeChanged();
     }, [watch, cancel]);
 
     /** For Run and Submit. */

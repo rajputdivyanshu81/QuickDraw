@@ -620,12 +620,15 @@ it("Start again asks first, then every language is fresh", async () => {
     localStorage.clear();
     await add("java", "two-sum.java", "old");
     await add("python", "two-sum.python", "old too");
-    await show(PRACTICE);
+    const onFileChange = vi.fn();
+    await show({ ...PRACTICE, onFileChange });
     const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     await press("Start again");
     expect(texts()).toEqual(["old", "old too"]);
     await press("Start again");
     expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
+    // The hints see from this that it is a new beginning, and not only other code
+    expect(onFileChange.mock.calls.map(([file]) => file?.text)).toEqual(["old", undefined, "starter two-sum java"]);
     expect(ask).toHaveBeenCalledTimes(2);
     ask.mockRestore();
 });
