@@ -3,6 +3,8 @@ import { timeLeft } from "./interview-stages";
 
 /** What the AI interviewer sees. Must match src/workspace.ts in ai-interviewer-agent, which enforces the limits again. */
 export const WORKSPACE_TOPIC = "quickdraw.workspace";
+/** A JPEG of the board, for an AI that can see pictures. Must match src/board-picture.ts there. */
+export const PICTURE_TOPIC = "quickdraw.board-picture";
 /** In characters. */
 export const LIMITS = { diagram: 8_000, code: 8_000, notes: 4_000, problem: 3_000, added: 1_500, together: 16_000 };
 export const SEND_INTERVAL_MS = 3_000;
@@ -35,6 +37,21 @@ export interface Signs {
     activity: number;
     /** They are in our own video call. */
     inCall: boolean;
+}
+
+/** The same for two boards that look the same, to tell a change from a board that only moved on the screen. */
+export function boardPrint(shapes: Shape[]): string {
+    return shapes.map((shape) => {
+        // A picture and a line drawn by hand can be very long
+        if (shape.type === "image") return JSON.stringify({ ...shape, data: undefined });
+        if (shape.type !== "pencil") return JSON.stringify(shape);
+        let x = 0, y = 0;
+        for (const point of shape.points) {
+            x += point.x;
+            y += point.y;
+        }
+        return JSON.stringify({ ...shape, points: [shape.points.length, x, y] });
+    }).join("\n");
 }
 
 /** Always says when something is missing, so that nobody takes a long text for a short one. */

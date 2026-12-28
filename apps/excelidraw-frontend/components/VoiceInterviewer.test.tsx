@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const lk = vi.hoisted(() => ({
     sendText: vi.fn(async () => { }),
+    sendFile: vi.fn(async (_file: File, _options: object) => { }),
     agent: undefined as { identity: string } | undefined,
     isSpeaking: false,
     /** What LiveKit calls when the connection ends. */
@@ -31,7 +32,7 @@ vi.mock('@clerk/nextjs', () => ({ useAuth: () => ({ userId: 'me', getToken: asyn
 vi.mock('@livekit/components-styles', () => ({}));
 vi.mock('@livekit/components-react', () => {
     const room = {
-        localParticipant: { sendText: lk.sendText, setMicrophoneEnabled: lk.setMicrophoneEnabled },
+        localParticipant: { sendText: lk.sendText, sendFile: lk.sendFile, setMicrophoneEnabled: lk.setMicrophoneEnabled },
         switchActiveDevice: lk.switchActiveDevice,
         on: (event: string, handler: typeof lk.deviceFailed) => { if (event === 'mediaDevicesError') lk.deviceFailed = handler; },
         off: () => { }
@@ -61,7 +62,7 @@ import { DisconnectReason } from 'livekit-client';
 import { VoiceInterviewer } from './VoiceInterviewer';
 import { RoomCallContext, type RoomCall } from './call/call-context';
 import { AI_KEY_TOPIC, removeAiSettings, saveAiSettings } from '@/lib/ai-settings';
-import { SEND_INTERVAL_MS, WORKSPACE_TOPIC, type RoomWork } from '@/lib/ai-workspace';
+import { PICTURE_TOPIC, SEND_INTERVAL_MS, WORKSPACE_TOPIC, type RoomWork } from '@/lib/ai-workspace';
 import type { Shape } from '@/draw/shapes';
 
 let root: Root, box: HTMLElement;
@@ -549,6 +550,111 @@ describe('the work in the room', () => {
         await start();
         await pass(10_000);
         expect(sent()).toEqual([]);
+    });
+});
+
+describe('a picture of the board', () => {
+    let work: RoomWork;
+    const getWork = () => work;
+    const getPicture = vi.fn(async (): Promise<Blob | null> => new Blob(['jpeg']));
+    const box1: Shape = { type: 'rect', id: 'a', x: 0, y: 0, width: 100, height: 60 };
+    /** Somebody draws. */
+    const draw = (x: number) => { work = { ...work, version: work.version + 1, shapes: [{ ...box1, x }] }; };
+    const sent = () => lk.sendFile.mock.calls.length;
+    const props = { getWork, getPicture };
+    beforeEach(() => {
+        work = { round: null, stage: null, notes: null, code: '', openFile: null, problem: null, shapes: [box1], version: 1 };
+        Object.assign(lk, { agent, attributes: { pictures: 'yes' } });
+    });
+
+    it('goes to an AI that can see: a second after the last change, and not because the view moved', async () => {
+        await show(props);
+        await start();
+        expect(sent()).toBe(0);
+        await pass(1_000);
+        expect(lk.sendFile.mock.calls).toEqual([[expect.any(File), { topic: PICTURE_TOPIC, mimeType: 'image/jpeg', destinationIdentities: ['agent-1'] }]]);
+        for (let i = 0; i < 10; i++) {
+            work = { ...work, version: work.version + 1 };
+            await pass(1_000);
+        }
+        expect(sent()).toBe(1);
+        for (let x = 1; x <= 5; x++) {
+            draw(x);
+            await pass(1_000);
+        }
+        expect(sent()).toBe(1);
+        await pass(1_000);
+        expect(sent()).toBe(2);
+        // At most every 3 seconds
+        draw(9);
+        await pass(2_000);
+        expect(sent()).toBe(2);
+        await pass(1_000);
+        expect(sent()).toBe(3);
+    });
+
+    it('is made only for an AI that can see, and only where the work counts', async () => {
+        for (const [pictures, more] of [['', props], ['no', props], ['yes', { ...as('interviewer'), getPicture }]] as const) {
+            lk.attributes = { pictures };
+            await act(async () => root.render(<i />));
+            await show(more);
+            await start();
+            await pass(10_000);
+        }
+        expect(getPicture).not.toHaveBeenCalled();
+        // Known a moment after the AI started to talk
+        lk.attributes = {};
+        await act(async () => root.render(<i />));
+        await show(props);
+        await start();
+        await pass(5_000);
+        lk.attributes = { pictures: 'yes' };
+        await show(props);
+        await pass(1_000);
+        expect(sent()).toBe(1);
+    });
+
+    it('is sent again when it did not arrive, and not at all when the board is empty', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => { });
+        lk.sendFile.mockRejectedValueOnce(new Error('offline'));
+        await show(props);
+        await start();
+        await pass(1_000);
+        expect([sent(), error.mock.calls.length]).toEqual([1, 1]);
+        await pass(SEND_INTERVAL_MS);
+        expect(sent()).toBe(2);
+        getPicture.mockResolvedValueOnce(null);
+        draw(5);
+        await pass(20_000);
+        expect([sent(), getPicture.mock.calls.length]).toEqual([2, 3]);
+        error.mockRestore();
+    });
+
+    it('is not sent after they left the call', async () => {
+        let ready = (_: Blob) => { };
+        getPicture.mockReturnValueOnce(new Promise((resolve) => { ready = resolve; }));
+        await show(props);
+        await start();
+        await pass(1_000);
+        await press('Leave');
+        await act(async () => ready(new Blob(['jpeg'])));
+        expect(sent()).toBe(0);
+    });
+
+    it.each([
+        ['yes', 'It sees your board, and reads the notes and the code.', 'It sees the board, and reads the notes and the code.'],
+        ['no', 'It cannot see handwriting and pictures.', 'It reads the board, the notes and the code. It cannot see handwriting and pictures.']
+    ])('people read what the AI can see: %s', async (pictures, mine, theirs) => {
+        lk.attributes = {};
+        await show();
+        await start();
+        expect(box.textContent).not.toMatch(/It (sees|reads)/);
+        lk.attributes = { pictures };
+        await show();
+        expect(box.textContent).toContain(mine);
+        await act(async () => root.render(<i />));
+        await show(as('interviewer', { joins: true }));
+        expect(box.textContent).toContain(theirs);
     });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, packWork, type Work } from './ai-workspace';
+import type { Shape } from '../draw/shapes';
+import { LIMITS, boardPrint, packWork, type Work } from './ai-workspace';
 
 const NOTHING: Work = { round: null, stage: null, notes: null, code: '', openFile: null, problem: null };
 const SIGNS = { activity: 0, inCall: false };
@@ -25,6 +26,29 @@ it('works out the time that is left when it is sent, and time alone is no change
     expect(same({ stage: { ...stage, stageEndsAt: '2027-01-01T10:10:00Z' } })).not.toBe(same({ stage }));
     expect(same({ stage: { ...stage, name: 'Extend' } })).not.toBe(same({ stage }));
     expect(same({}, NOW, { activity: 1, inCall: false })).not.toBe(same({}));
+});
+
+it('knows a board again that only moved on the screen, without the long parts', () => {
+    const board: Shape[] = [
+        { type: 'rect', id: 'a', x: 0, y: 0, width: 9, height: 9, label: 'API' },
+        { type: 'pencil', id: 'b', points: [{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 0, y: 9 }] },
+        { type: 'image', id: 'c', data: `data:image/png;base64,${'x'.repeat(5_000)}`, x: 0, y: 0, width: 9, height: 9 }
+    ];
+    const print = boardPrint(board);
+    expect(boardPrint(structuredClone(board))).toBe(print);
+    expect(print.length).toBeLessThan(500);
+    const [box, line, picture] = board as [Shape, Extract<Shape, { type: 'pencil' }>, Shape];
+    const others: Shape[][] = [
+        [{ ...box, color: 'red' }, line, picture],
+        [box, { ...line, points: line.points.map(({ x, y }) => ({ x: x + 1, y })) }, picture],
+        // Made wider, and both ends stay where they were
+        [box, { ...line, points: [{ x: 0, y: 0 }, { x: 7, y: 5 }, { x: 0, y: 9 }] }, picture],
+        [box, line, { ...picture, width: 10 } as Shape],
+        [line, box, picture],
+        [box, line]
+    ];
+    expect(new Set([print, ...others.map(boardPrint)]).size).toBe(others.length + 1);
+    expect(boardPrint([])).toBe('');
 });
 
 describe('limits', () => {

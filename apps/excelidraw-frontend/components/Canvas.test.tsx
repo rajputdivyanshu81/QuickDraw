@@ -10,7 +10,7 @@ import type { LiveInterview } from "@/lib/interviews-api";
 
 const mocks = vi.hoisted(() => ({
     initDraw: vi.fn(), mounts: { code: 0, notes: 0 }, codeProps: {} as Record<string, unknown>, notesProps: {} as Record<string, unknown>,
-    ai: {} as { getWork?: () => RoomWork; interview?: ComponentProps<typeof VoiceInterviewer>["interview"] },
+    ai: {} as { getWork?: () => RoomWork; getPicture?: () => Promise<Blob | null>; interview?: ComponentProps<typeof VoiceInterviewer>["interview"] },
     tools: {} as InterviewStatus,
 }));
 vi.mock("@/draw", () => ({ initDraw: mocks.initDraw }));
@@ -302,6 +302,17 @@ it("offers the AI only where it fits, and tells it instead of removing it", asyn
         seen.push($("[data-ai]")!.dataset.ai);
     }
     expect(seen).toEqual(["true", "true", "false", "true"]);
+});
+
+it("gives the AI a small picture of the board that is open", async () => {
+    await open("");
+    // The board is still loading
+    expect(await mocks.ai.getPicture!()).toBeNull();
+    const picture = new Blob(["jpeg"]);
+    mocks.initDraw.mockResolvedValue(new Proxy({}, { get: (_, key) => key === "then" ? undefined : key === "shapes" ? () => [] : key === "smallPicture" ? async () => picture : () => { } }));
+    await act(async () => root.render(<i />));
+    await show();
+    expect(await mocks.ai.getPicture!()).toBe(picture);
 });
 
 /** What the AI interviewer would get now. */

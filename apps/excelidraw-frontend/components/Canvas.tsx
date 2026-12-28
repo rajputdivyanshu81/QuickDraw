@@ -362,6 +362,7 @@ export function Canvas({
         };
     };
     const getWork = useCallback(() => work.current(), []);
+    const getPicture = useCallback(async () => await drawerRef.current?.smallPicture() ?? null, []);
 
     // The socket says that something changed. The text of a follow-up comes over HTTP.
     const outdated = !!live && !!interview
@@ -694,6 +695,7 @@ export function Canvas({
                             offered={aiFits(track, screen)}
                             // In an interview the AI looks at the work of the candidate
                             getWork={isCompany && !isCandidate ? undefined : getWork}
+                            getPicture={getPicture}
                         />
                     </div>}
                     talk={<>

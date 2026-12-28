@@ -23,7 +23,7 @@ import { DOCS_URL } from '@/config/links';
 import { useAiSettings } from '@/hooks/useAiSettings';
 import { useVoiceCall } from '@/hooks/useVoiceCall';
 import { AI_KEY_TOPIC } from '@/lib/ai-settings';
-import { SEND_INTERVAL_MS, WORKSPACE_TOPIC, packWork, type RoomWork } from '@/lib/ai-workspace';
+import { PICTURE_TOPIC, SEND_INTERVAL_MS, WORKSPACE_TOPIC, boardPrint, packWork, type RoomWork } from '@/lib/ai-workspace';
 import { boardToText } from '@/lib/diagram-to-text';
 import { useRoomCall, type RoomCall } from './call/call-context';
 import { deviceProblem, deviceText } from './call/call-logic';
@@ -36,6 +36,8 @@ const NO_AI_MS = 60_000;
 const QUIET_MS = 5 * 60_000, ANSWER_MS = 60_000;
 /** How often to look whether the work changed. */
 const LOOK_MS = 500;
+/** A picture waits until nothing changed for this long. */
+const PICTURE_LOOK_MS = 1_000;
 /** Where the panel of the call is, and before it the question whether to join. */
 const PLACE = 'rm-float absolute bottom-4 left-3 z-[62] w-80 p-4 md:left-[77px]';
 
@@ -98,6 +100,8 @@ interface VoiceInterviewerProps {
   offered?: boolean;
   /** What the AI sees: the work in this room. Read while the call is open. Leave it out where the work of somebody else counts. */
   getWork?: () => RoomWork;
+  /** The board as a small picture, null when it is empty. Only for an AI that can see. */
+  getPicture?: () => Promise<Blob | null>;
 }
 
 export function VoiceInterviewer(props: VoiceInterviewerProps) {
@@ -107,7 +111,7 @@ export function VoiceInterviewer(props: VoiceInterviewerProps) {
 }
 
 /** A button in the rail, and beside it the call in a small panel. */
-function Interviewer({ roomId, interview, offered = true, getWork }: VoiceInterviewerProps) {
+function Interviewer({ roomId, interview, offered = true, getWork, getPicture }: VoiceInterviewerProps) {
   const { call, isStarting, message, start, leave, onDisconnected } = useVoiceCall(roomId);
   const [showUI, setShowUI] = useState(true);
   const { active: ai } = useAiSettings();
@@ -191,6 +195,7 @@ function Interviewer({ roomId, interview, offered = true, getWork }: VoiceInterv
             <LeaveWithoutAi why={text.noAi} onLeave={leave} />
             {!interview && <StillThere onLeave={leave} />}
             {getWork && <WorkspaceSync getWork={getWork} />}
+            {getWork && getPicture && <PictureSync getWork={getWork} getPicture={getPicture} />}
             {who !== 'candidate' && ai && <KeySync settings={JSON.stringify(ai)} />}
             <AgentUI who={who} hasKey={ai !== null} endsAt={call.endsAt} onHide={() => setShowUI(false)}>
               {interview?.role === 'interviewer'
@@ -289,6 +294,50 @@ function WorkspaceSync({ getWork }: { getWork: () => RoomWork }) {
       for (const sign of DOES_SOMETHING) window.removeEventListener(sign, onSign, { capture: true });
     };
   }, [room, agentIdentity, getWork]);
+
+  return null;
+}
+
+/** Words cannot show handwriting, so an AI that can see also gets a picture of the board, after each change. */
+function PictureSync({ getWork, getPicture }: { getWork: () => RoomWork; getPicture: () => Promise<Blob | null> }) {
+  const room = useRoomContext();
+  const { agent, agentAttributes } = useVoiceAssistant();
+  const agentIdentity = agentAttributes?.pictures === 'yes' ? agent?.identity : undefined;
+
+  useEffect(() => {
+    if (!agentIdentity) return;
+    let version = -1, print = '', sent = '', sentAt = 0, isBusy = false, isOver = false;
+    const look = async () => {
+      if (isBusy) return;
+      const work = getWork();
+      if (work.version !== version) {
+        version = work.version;
+        const before = print;
+        print = boardPrint(work.shapes);
+        if (print !== before) return; // they may still be drawing
+      }
+      if (print === sent || Date.now() - sentAt < SEND_INTERVAL_MS) return;
+      const now = print;
+      isBusy = true;
+      sentAt = Date.now();
+      try {
+        const picture = await getPicture();
+        if (isOver) return;
+        if (picture) await room.localParticipant.sendFile(new File([picture], 'board.jpg'), { topic: PICTURE_TOPIC, mimeType: 'image/jpeg', destinationIdentities: [agentIdentity] });
+        sent = now;
+      } catch {
+        console.error('Could not send the picture of the board to the AI interviewer');
+      } finally {
+        isBusy = false;
+      }
+    };
+    void look();
+    const timer = setInterval(look, PICTURE_LOOK_MS);
+    return () => {
+      isOver = true;
+      clearInterval(timer);
+    };
+  }, [room, agentIdentity, getWork, getPicture]);
 
   return null;
 }
@@ -407,7 +456,8 @@ function AgentUI({ who, hasKey, endsAt, onHide, children }: { who: Who; hasKey: 
   const { canPlayAudio, startAudio } = useAudioPlayback();
   const microphoneProblem = useMicrophoneProblem();
   const text = TEXTS[who];
-  const trouble = agentAttributes?.trouble;
+  const trouble = agentAttributes?.trouble, pictures = agentAttributes?.pictures;
+  const theBoard = who === 'interviewer' ? 'the board' : 'your board';
   // The AI goes by the same text, so this never says that it hears nothing when it does
   const isPaused = readMetadata(useRoomInfo().metadata).paused === true;
   const isReady = state !== 'disconnected' && state !== 'initializing' && state !== 'connecting';
@@ -437,6 +487,12 @@ function AgentUI({ who, hasKey, endsAt, onHide, children }: { who: Who; hasKey: 
         {audioTrack && <BarVisualizer state={state} trackRef={audioTrack} barCount={5} options={{ minHeight: 4 }} />}
       </div>
       {children}
+      {/* Known a moment after the AI started to talk */}
+      {pictures && (
+        <p className="text-[13px] text-muted">
+          {pictures === 'yes' ? `It sees ${theBoard}, and reads the notes and the code.` : `It reads ${theBoard}, the notes and the code. It cannot see handwriting and pictures.`}
+        </p>
+      )}
       <MinutesLeft endsAt={endsAt} />
     </div>
   );
