@@ -150,6 +150,8 @@ model Interview {
   startedAt     DateTime?
   endedAt       DateTime?
   aiEnabled     Boolean         @default(false)
+  /// The AI is on, but hears and says nothing until an interviewer lets it go on.
+  aiPaused      Boolean         @default(false)
   revealedHints Int             @default(0)
   /// Seconds left when the timer was paused. Empty while it runs.
   pausedSeconds Int?
