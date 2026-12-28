@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
     roomMessage: { deleteMany: vi.fn() },
     interview: { findUnique: vi.fn(), findMany: vi.fn() },
     teamInvite: { deleteMany: vi.fn() },
+    voiceCall: { deleteMany: vi.fn() },
     $transaction: vi.fn()
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
