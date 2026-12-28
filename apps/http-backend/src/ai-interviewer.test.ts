@@ -370,6 +370,16 @@ describe('telling a running call', () => {
 });
 
 describe('LiveKit', () => {
+    it('whoever loses their place in a room also leaves the call with the AI', async () => {
+        const { removeFromCall } = await import('./calls.js');
+        await removeFromCall(7, 'cand');
+        expect(livekit.removeParticipant).toHaveBeenCalledExactlyOnceWith('interview-7', 'User-cand');
+        // They are out of the room already, so the rest goes on
+        livekit.removeParticipant.mockRejectedValueOnce(down);
+        await expect(removeFromCall(7, 'cand')).resolves.toBeUndefined();
+        expect(console.error).toHaveBeenCalled();
+    });
+
     it('stopAiInterviewer closes the call, accepts that none is open, and reports other failures', async () => {
         await ai.stopAiInterviewer(7);
         expect(livekit.deleteRoom).toHaveBeenCalledWith('interview-7');

@@ -8,6 +8,7 @@ import {
 import { prismaClient } from '@repo/db/client';
 import { getRoomAccess, parseRoomKey, type RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, canControlInterview, interviewMode, interviewTimes } from '@repo/db/interview-access';
+import { isVoiceReady, takeOutOfVoice } from './ai-interviewer.js';
 import { HttpError, handle, parse, rowId, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { boardName } from './room-name.js';
@@ -133,14 +134,17 @@ async function join(req: Request): Promise<CallTicket> {
     throw new HttpError(409, 'The call could not be opened. Try again.');
 }
 
+async function removeFromVideo(roomId: number, userId: string): Promise<void> {
+    const call = await findOpenCall(roomId);
+    if (call) await removePerson(call.id, userId);
+}
+
 /** After someone lost their place in a room. Never throws, because they are already out of the room itself. */
 export async function removeFromCall(roomId: number, userId: string): Promise<void> {
-    if (!isVideoReady()) return;
-    try {
-        const call = await findOpenCall(roomId);
-        if (call) await removePerson(call.id, userId);
-    } catch (e) {
-        console.error('Could not remove someone from a call:', e instanceof Error ? e.message : e);
+    // The AI interviewer has a call of its own
+    const removed = await Promise.allSettled([isVideoReady() && removeFromVideo(roomId, userId), isVoiceReady() && takeOutOfVoice(userId, roomId)]);
+    for (const result of removed) {
+        if (result.status === 'rejected') console.error('Could not remove someone from a call:', result.reason instanceof Error ? result.reason.message : result.reason);
     }
 }
 
