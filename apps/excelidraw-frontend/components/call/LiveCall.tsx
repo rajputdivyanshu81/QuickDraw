@@ -10,7 +10,7 @@ import { CircleDot, EyeOff, Maximize2, Mic, MicOff, MonitorUp, MonitorX, PanelBo
 import type { InterviewsApi } from "@/lib/interviews-api";
 import { errorMessage } from "@/lib/interviews-api";
 import { Popover } from "../Popover";
-import type { CallDock } from "./call-context";
+import type { CallDock, RoomCall } from "./call-context";
 import { connectionText, deviceProblem, deviceText, initials, type CloseReason, type DeviceChoice, type DeviceKind } from "./call-logic";
 import { connect, type Joined } from "./connect";
 
@@ -30,6 +30,9 @@ export interface LiveCallProps {
     onFailed: (message: string) => void;
     onClosed: (reason: CloseReason, message?: string) => void;
     onRecording: (recording: boolean) => void;
+    onMicrophone: (microphone: NonNullable<RoomCall["microphone"]>) => void;
+    /** Whether somebody else speaks now. */
+    onOthersSpeak: (speak: boolean) => void;
 }
 
 export function LiveCall({ roomId, api, devices, onJoined, onFailed, onClosed, ...dock }: LiveCallProps) {
@@ -83,20 +86,27 @@ type DockProps = Omit<LiveCallProps, "devices" | "onJoined" | "onFailed" | "onCl
     onLeave: (reason: "left" | "ended-by-me") => void;
 };
 
-function Dock({ roomId, api, host, problems, dock, setDock, onShow, waitingFor, finishInterview, onRecording, onLeave }: DockProps) {
-    const { useParticipants, useRemoteParticipants, useCallCallingState, useIsCallRecordingInProgress, useIsAutoplayBlocked } = useCallStateHooks();
+function Dock({ roomId, api, host, problems, dock, setDock, onShow, waitingFor, finishInterview, onRecording, onMicrophone, onOthersSpeak, onLeave }: DockProps) {
+    const { useParticipants, useRemoteParticipants, useCallCallingState, useIsCallRecordingInProgress, useIsAutoplayBlocked, useMicrophoneState } = useCallStateHooks();
     const call = useCall();
     const participants = useParticipants();
     const others = useRemoteParticipants();
     const connection = connectionText(useCallCallingState());
     const recording = useIsCallRecordingInProgress();
     const silent = useIsAutoplayBlocked();
+    const { selectedDevice, isMute, optimisticIsMute } = useMicrophoneState();
+    // Muted from the press on, and open only once the call really has the sound
+    const isMuted = isMute || optimisticIsMute;
+    // Who spoke when the call was interrupted would otherwise go on speaking
+    const othersSpeak = !connection && others.some((p) => p.isSpeaking);
     const [error, setError] = useState<string | null>(problems.join(" ") || null);
     const [ending, setEnding] = useState(false);
 
-    const tellRecording = useRef(onRecording);
-    tellRecording.current = onRecording;
-    useEffect(() => { tellRecording.current(recording); }, [recording]);
+    const tell = useRef({ onRecording, onMicrophone, onOthersSpeak });
+    tell.current = { onRecording, onMicrophone, onOthersSpeak };
+    useEffect(() => { tell.current.onRecording(recording); }, [recording]);
+    useEffect(() => { tell.current.onMicrophone({ deviceId: selectedDevice, isMuted }); }, [selectedDevice, isMuted]);
+    useEffect(() => { tell.current.onOthersSpeak(othersSpeak); }, [othersSpeak]);
 
     const shown = dock !== "hidden";
     // A picture of this screen inside this screen would repeat itself, so the own share is only named
