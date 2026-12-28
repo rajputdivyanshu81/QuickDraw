@@ -308,6 +308,8 @@ export function Canvas({
     // A company interview has invitations. There, and as a guest on an older board, the address is all there is to share.
     const canShare = access && (interview ? interview.mode === "solo" : status.refused) && access.role !== "GUEST";
     const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
+    // The server gives no voice before the start or after Finish, also to interviewers
+    const aiCanTalk = aiEnabled && !!live?.startedAt && !live.endedAt;
     // With our own video nobody needs to share this window
     const call = useRoomCall();
     const callView = useCallView(!!interview, isCandidate && interview.mode === "company" && (!call.available || call.external));
@@ -632,10 +634,10 @@ export function Canvas({
                     boards={status.refused}
                     onShare={canShare ? () => setSharing(true) : undefined}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
-                    ai={<div className={(callView.on && !aiEnabled) || viewOnly ? "hidden" : "contents"}>
+                    ai={<div className={(callView.on && !aiCanTalk) || viewOnly ? "hidden" : "contents"}>
                         <VoiceInterviewer
                             roomId={roomId}
-                            aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
+                            aiAvailable={isCompany ? aiCanTalk : undefined}
                             bringsKey={interview?.mode !== "company" || canControl(interview.role)}
                             offered={waiting || aiFits(track, screen)}
                             {...(isLld && { diagramText, codeText })}

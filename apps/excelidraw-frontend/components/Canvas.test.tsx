@@ -39,7 +39,9 @@ vi.mock("./RoomRail", () => ({
         </nav>
     )
 }));
-vi.mock("./VoiceInterviewer", () => ({ VoiceInterviewer: ({ offered }: { offered: boolean }) => <i data-ai={String(offered)} /> }));
+vi.mock("./VoiceInterviewer", () => ({
+    VoiceInterviewer: ({ offered, aiAvailable }: { offered: boolean; aiAvailable?: boolean }) => <i data-ai={String(offered)} data-available={String(aiAvailable)} />
+}));
 vi.mock("./call/CallButton", () => ({ CallButton: () => <button data-call /> }));
 vi.mock("./ChatSidebar", () => ({ ChatSidebar: () => null }));
 vi.mock("./AssistantPanel", () => ({ AssistantPanel: () => null }));
@@ -512,4 +514,21 @@ it("marks solved problems and saves Submit in an ordinary room, and does neither
     await act(async () => { expect(await run().onSubmitted!("three-sum", { solved: false, language: "java" })).toBe(true); });
     expect(label("three-sum")).toBe("3Sum (tried)");
     expect(sent).toEqual([["GET", "/dsa/progress", undefined], ["PUT", "/dsa/progress/three-sum", { room: "1", result: { solved: false, language: "java", day: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) } }]]);
+});
+
+it("the AI interviewer is there only while an interview runs, for everybody, and in practice always", async () => {
+    await open("");
+    const available = async (change: Partial<LiveInterview>) => {
+        // The socket has not answered yet, so the page starts from what came over HTTP
+        await act(async () => root.render(<i />));
+        await show(interview({ track: "HLD", aiEnabled: true, ...change }));
+        return $("[data-ai]")!.dataset.available;
+    };
+    for (const role of ["OWNER", "INTERVIEWER", "CANDIDATE"] as const) {
+        expect(await available({ role })).toBe("true");
+        expect(await available({ role, aiEnabled: false })).toBe("false");
+        expect(await available({ role, startedAt: null })).toBe("false");
+        expect(await available({ role, endedAt: "2026-01-01T01:00:00Z" })).toBe("false");
+    }
+    expect(await available({ mode: "solo", aiEnabled: false, startedAt: null })).toBe("undefined");
 });

@@ -1,26 +1,32 @@
 "use client";
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { useAuth } from "@clerk/nextjs";
+import { useState, useEffect, useRef } from 'react';
 import {
   LiveKitRoom,
   RoomAudioRenderer,
   BarVisualizer,
   VoiceAssistantControlBar,
+  useIsSpeaking,
+  useLocalParticipant,
   useRoomContext,
   useVoiceAssistant
 } from '@livekit/components-react';
 import '@livekit/components-styles';
 import { LoaderCircle, Mic, X } from 'lucide-react';
-import { HTTP_BACKEND } from '@/config';
 import { useAiSettings } from '@/hooks/useAiSettings';
+import { useVoiceCall } from '@/hooks/useVoiceCall';
 import { AI_KEY_TOPIC } from '@/lib/ai-settings';
 import { WORKSPACE_TOPIC, packWorkspace, waitBeforeSending } from '@/lib/ai-workspace';
 import { Notice } from './Notice';
 
+/** Without the AI in the call, a person only uses up voice minutes. */
+const NO_AI_MS = 60_000;
+/** Whoever practises and does or says nothing for this long is asked, and then has a minute to answer. */
+const QUIET_MS = 5 * 60_000, ANSWER_MS = 60_000;
+
 interface VoiceInterviewerProps {
   roomId: string;
   /**
-   * Whether the AI may be used in this room. Pass Interview.aiEnabled in company interviews.
+   * Whether the AI may be used in this room. In company interviews: it is turned on, and the interview is running.
    * false shows nothing. true also tells everyone in the room that the AI is on.
    * Leave it out in solo rooms. The server checks this too.
    */
@@ -47,60 +53,32 @@ export function VoiceInterviewer(props: VoiceInterviewerProps) {
 
 /** A button in the rail, and the call itself in a small panel beside it. */
 function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, diagramText, codeText }: VoiceInterviewerProps) {
-  const [token, setToken] = useState<string | null>(null);
-  const [url, setUrl] = useState<string | null>(null);
-  const [isConnecting, setIsConnecting] = useState(false);
+  const { call, isStarting, message, start, leave, onDisconnected } = useVoiceCall(roomId);
   const [showUI, setShowUI] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const { getToken } = useAuth();
   const { active: ai } = useAiSettings();
   const [needsKey, setNeedsKey] = useState(false);
-
-  const startInterview = useCallback(async () => {
+  const startInterview = () => {
     setNeedsKey(bringsKey && !ai);
     if (bringsKey && !ai) return;
-    setIsConnecting(true);
-    setError(null);
-    try {
-      const authToken = await getToken();
-      const res = await fetch(`${HTTP_BACKEND}/api/livekit/token`, {
-        method: 'POST',
-        headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${authToken}`
-        },
-        body: JSON.stringify({ roomName: `interview-${roomId}` })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.message || 'Could not start the AI interviewer');
-        return;
-      }
-      setToken(data.token);
-      setUrl(data.url);
-    } catch (e) {
-      console.error(e);
-      setError('Could not start the AI interviewer');
-    } finally {
-      setIsConnecting(false);
-    }
-  }, [roomId, getToken, bringsKey, ai]);
+    setShowUI(true);
+    void start();
+  };
 
   const hasWorkspace = diagramText !== undefined || codeText !== undefined;
-  const inCall = token !== null && url !== null;
-  if (!offered && !aiAvailable && !inCall && !isConnecting && !error) return null;
+  const inCall = call !== null;
+  if (!offered && !aiAvailable && !inCall && !isStarting && !message) return null;
 
   return (
     <>
       <button
         type="button"
         onClick={inCall ? () => setShowUI(!showUI) : startInterview}
-        disabled={isConnecting}
+        disabled={isStarting}
         aria-pressed={inCall ? showUI : undefined}
         title={inCall ? 'Show or hide the AI panel. Use Disconnect to stop the AI.' : 'Start AI Interview'}
         className={`rm-rail-item ${aiAvailable ? '!text-marigold' : ''}`}
       >
-        {isConnecting ? <LoaderCircle className="motion-safe:animate-spin" /> : <Mic />}
+        {isStarting ? <LoaderCircle className="motion-safe:animate-spin" /> : <Mic />}
         {aiAvailable ? 'AI is on' : 'AI voice'}
         {aiAvailable && <span role="status" className="sr-only">AI interviewer is on</span>}
       </button>
@@ -111,31 +89,30 @@ function Interviewer({ roomId, aiAvailable, offered = true, bringsKey = true, di
           <button type="button" onClick={() => setNeedsKey(false)} className="rm-btn">Dismiss</button>
         </Notice>
       )}
-      {error && (
+      {message && (
         <Notice role="alert">
-          {error}
-          <button type="button" onClick={() => setError(null)} className="rm-btn">Dismiss</button>
+          {message}
+          <button type="button" onClick={() => leave()} className="rm-btn">Dismiss</button>
         </Notice>
       )}
 
-      {inCall && (
+      {call && (
         <div hidden={!showUI} className="rm-float absolute bottom-4 left-3 z-[62] w-80 p-4 md:left-[77px]">
           <LiveKitRoom
-            serverUrl={url}
-            token={token}
+            serverUrl={call.url}
+            token={call.token}
             connect={true}
             audio={true}
             video={false}
             data-lk-theme="default"
-            onDisconnected={() => {
-              setToken(null);
-              setShowUI(true);
-            }}
+            onDisconnected={onDisconnected}
           >
             <RoomAudioRenderer />
+            <LeaveWithoutAi onLeave={leave} />
+            {aiAvailable === undefined && <StillThere onLeave={leave} />}
             {hasWorkspace && <WorkspaceSync diagram={diagramText ?? ''} code={codeText ?? ''} />}
             {bringsKey && ai && <KeySync settings={JSON.stringify(ai)} />}
-            <AgentUI onClose={() => setShowUI(false)} waitsForInterviewer={!bringsKey} />
+            <AgentUI endsAt={call.endsAt} onClose={() => setShowUI(false)} waitsForInterviewer={!bringsKey} />
           </LiveKitRoom>
         </div>
       )}
@@ -181,7 +158,64 @@ function KeySync({ settings }: { settings: string }) {
   return null;
 }
 
-function AgentUI({ onClose, waitsForInterviewer }: { onClose: () => void; waitsForInterviewer: boolean }) {
+/** The AI did not come, or it broke down. */
+function LeaveWithoutAi({ onLeave }: { onLeave: (why: string) => void }) {
+  const { agent } = useVoiceAssistant();
+  const isThere = !!agent;
+  useEffect(() => {
+    if (isThere) return;
+    // LiveKit keeps an empty call for a moment, and only calls the AI into a new one
+    const timer = setTimeout(() => onLeave('The AI interviewer did not come. Start it again in half a minute.'), NO_AI_MS);
+    return () => clearTimeout(timer);
+  }, [isThere, onLeave]);
+  return null;
+}
+
+/** Somebody who went away would use up the minutes of all people. Not in an interview, where a person watches the time. */
+function StillThere({ onLeave }: { onLeave: (why: string) => void }) {
+  const { localParticipant } = useLocalParticipant();
+  const isSpeaking = useIsSpeaking(localParticipant);
+  const speaks = useRef(isSpeaking);
+  speaks.current = isSpeaking;
+  const lastSign = useRef(0);
+  const [asks, setAsks] = useState(false);
+
+  useEffect(() => {
+    lastSign.current = Date.now();
+    const isHere = () => { lastSign.current = Date.now(); };
+    const signs = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
+    for (const sign of signs) window.addEventListener(sign, isHere, { capture: true, passive: true });
+    const timer = setInterval(() => {
+      if (speaks.current) isHere();
+      const quiet = Date.now() - lastSign.current;
+      if (quiet >= QUIET_MS + ANSWER_MS) onLeave('It was quiet for a while, so the AI interviewer has left.');
+      else setAsks(quiet >= QUIET_MS);
+    }, 1_000);
+    return () => {
+      clearInterval(timer);
+      for (const sign of signs) window.removeEventListener(sign, isHere, { capture: true });
+    };
+  }, [onLeave]);
+
+  return asks && (
+    <Notice role="alert">
+      Are you still there? Otherwise the AI interviewer leaves in a minute.
+      <button type="button" onClick={() => setAsks(false)} className="rm-btn">I am here</button>
+    </Notice>
+  );
+}
+
+function MinutesLeft({ endsAt }: { endsAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.max(1, Math.ceil((endsAt - now) / 60_000));
+  return <p className="text-[13px] text-muted">{minutes === 1 ? 'Less than a minute left' : `Up to ${minutes} minutes left`}</p>;
+}
+
+function AgentUI({ endsAt, onClose, waitsForInterviewer }: { endsAt: number; onClose: () => void; waitsForInterviewer: boolean }) {
   const { state, audioTrack } = useVoiceAssistant();
   const ready = state !== 'disconnected' && state !== 'initializing' && state !== 'connecting';
 
@@ -198,6 +232,7 @@ function AgentUI({ onClose, waitsForInterviewer }: { onClose: () => void; waitsF
         {audioTrack && <BarVisualizer state={state} trackRef={audioTrack} barCount={5} options={{ minHeight: 4 }} />}
       </div>
       <VoiceAssistantControlBar />
+      <MinutesLeft endsAt={endsAt} />
     </div>
   );
 }

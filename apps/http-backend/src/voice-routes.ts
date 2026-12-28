@@ -12,6 +12,8 @@ import { cancelVoiceCall, noteVoiceCall, perPerson, startVoiceCall, type Limit }
 /** Only for joining. A browser that is in the call gets new ones from LiveKit. */
 const TOKEN_SECONDS = 5 * 60;
 
+const msUntil = (end: Date) => Math.max(0, end.getTime() - Date.now());
+
 const NO_MINUTES: Record<Limit, () => string> = {
     person: () => `You have used your ${perPerson()} minutes with the AI interviewer for today.`,
     day: () => 'The voice minutes of today are used up. All people share them.',
@@ -37,7 +39,7 @@ export function createVoiceRouter(): Router {
     router.post('/token', limit('voice', 20, 'You have started the voice many times. Wait a minute and try again.'), handle(async (req, res): Promise<VoiceTicket | VoiceRefusal> => {
         const userId = userIdOf(req);
         const { LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret, LIVEKIT_URL: url } = process.env;
-        if (!key || !secret) throw new HttpError(500, 'LiveKit credentials missing in environment');
+        if (!key || !secret || !url) throw new HttpError(500, 'LiveKit credentials missing in environment');
 
         const { roomId, setup } = await roomFor(userId, parse(VoiceTokenSchema, req.body ?? {}).roomName);
         if (!setup.allowed) throw new HttpError(403, setup.reason);
@@ -48,15 +50,14 @@ export function createVoiceRouter(): Router {
             return { message: NO_MINUTES[call.limit](), again: call.again.toISOString() };
         }
 
-        const endsAt = call.endsAt.toISOString();
         try {
             const reason = setup.interview && roomId !== null ? await openAiInterviewer(roomId) : null;
             if (reason) throw new HttpError(403, reason);
             // The server picks the voice room. Whoever holds this token can listen in.
             const roomName = voiceRoomOf(userId, roomId), identity = voiceIdentity(userId);
-            const token = new AccessToken(key, secret, { identity, name: identity, metadata: JSON.stringify({ ...setup.info, endsAt }), ttl: TOKEN_SECONDS });
+            const token = new AccessToken(key, secret, { identity, name: identity, metadata: JSON.stringify({ ...setup.info, endsAt: call.endsAt.toISOString() }), ttl: TOKEN_SECONDS });
             token.addGrant({ roomJoin: true, room: roomName, canPublish: true, canSubscribe: true });
-            return { token: await token.toJwt(), roomName, url, call: { id: call.id, endsAt } };
+            return { token: await token.toJwt(), roomName, url, call: { id: call.id, msLeft: msUntil(call.endsAt) } };
         } catch (e) {
             await cancelVoiceCall(call.id);
             throw e;
@@ -67,16 +68,16 @@ export function createVoiceRouter(): Router {
         const { left } = parse(VoiceAliveSchema, req.body ?? {});
         const id = String(req.params.id), userId = userIdOf(req);
         const call = await noteVoiceCall(id, userId, left);
-        if (!call) return { endsAt: null };
+        if (!call) return { msLeft: null };
 
         // Finish does not reach LiveKit by itself, so the first browser that comes afterwards ends the call for everybody
         const room = call.roomId === null ? null : await prismaClient.room.findUnique({ where: { id: call.roomId }, select: { visibility: true } });
         if (call.roomId !== null && room?.visibility === 'PRIVATE' && await whyNoAi(call.roomId)) {
             await stopAiInterviewer(call.roomId).catch(e => console.error('Could not close the voice call of an interview:', e instanceof Error ? e.message : e));
             if (!left) await noteVoiceCall(id, userId, true);
-            return { endsAt: null };
+            return { msLeft: null };
         }
-        return { endsAt: left ? null : call.endsAt.toISOString() };
+        return { msLeft: left ? null : msUntil(call.endsAt) };
     }));
 
     return router;

@@ -6,12 +6,12 @@ export const VOICE_ALIVE_MS = 60_000;
 export const VoiceAliveSchema = z.object({ left: z.boolean().default(false) });
 export const VoiceTokenSchema = z.object({ roomName: z.string().max(300).optional() });
 
-/** What the browser needs to join. LiveKit and the agent end the call at `endsAt`. */
+/** What the browser needs to join. How long is left, and not until when, because the clock of a computer can be wrong. */
 export interface VoiceTicket {
     token: string;
     roomName: string;
-    url: string | undefined;
-    call: { id: string; endsAt: string };
+    url: string;
+    call: { id: string; msLeft: number };
 }
 
 /** `again` is there when no voice minutes are left: new ones come then. */
@@ -22,5 +22,5 @@ export interface VoiceRefusal {
 
 /** null: this call is over for the person who asks. */
 export interface VoiceAlive {
-    endsAt: string | null;
+    msLeft: number | null;
 }

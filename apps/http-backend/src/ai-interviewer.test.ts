@@ -24,7 +24,9 @@ let notFound: Error, down: Error;
 let room: { adminId: string; track: string | null; problemId: string | null; visibility: string; interview: { setup: unknown } | null };
 /** What the database says about the interview. Each look takes the next one, and the last one stays. null: there is no row. */
 let looks: ({ aiEnabled?: boolean; startedAt?: Date | null; stageEndsAt?: Date | null; endedAt?: Date | null } | null)[];
-const ENDS = new Date('2027-03-01T11:30:00Z');
+const ENDS = new Date(Date.now() + 90 * 60_000), AT_THE_END = ENDS.toISOString();
+/** About how long is left until then. */
+const aboutThat = (ms: unknown) => typeof ms === 'number' && ms > 80 * 60_000 && ms <= 90 * 60_000;
 
 beforeAll(async () => {
     Object.assign(process.env, {
@@ -82,9 +84,10 @@ describe('a ticket for the voice', () => {
         room.track = track;
         const { status, body, claims, metadata } = await voice();
         expect(status).toBe(200);
-        expect(metadata).toEqual({ endsAt: '2027-03-01T11:30:00.000Z' });
+        expect(metadata).toEqual({ endsAt: AT_THE_END });
         expect(claims).toMatchObject({ sub: 'User-owner', video: { roomJoin: true, room: 'interview-7', canPublish: true, canSubscribe: true } });
-        expect(body).toMatchObject({ roomName: 'interview-7', url: 'wss://test.invalid', call: { id: 'call-1', endsAt: '2027-03-01T11:30:00.000Z' } });
+        expect(body).toMatchObject({ roomName: 'interview-7', url: 'wss://test.invalid', call: { id: 'call-1' } });
+        expect(body.call.msLeft).toSatisfy(aboutThat);
         expect(minutes.startVoiceCall).toHaveBeenCalledExactlyOnceWith({ userId: 'owner', roomId: 7, interview: null });
         expect(livekit.createRoom).not.toHaveBeenCalled();
     });
@@ -97,7 +100,7 @@ describe('a ticket for the voice', () => {
 
     it('solo LLD: track and problem come from the database, whatever the browser says', async () => {
         const { metadata, claims } = await voice('owner', { track: 'HLD', problemId: 'evil', metadata: '{}', private: false, endsAt: '2099-01-01' });
-        expect(metadata).toEqual({ track: 'LLD', problemId: 'parking-lot', private: false, role: 'OWNER', endsAt: '2027-03-01T11:30:00.000Z' });
+        expect(metadata).toEqual({ track: 'LLD', problemId: 'parking-lot', private: false, role: 'OWNER', endsAt: AT_THE_END });
         expect(claims.video).not.toHaveProperty('canUpdateOwnMetadata');
     });
 
@@ -135,7 +138,7 @@ describe('a ticket for the voice', () => {
         room.track = 'HLD';
         const { status, metadata } = await voice('cand');
         expect(status).toBe(200);
-        expect(metadata).toEqual({ track: 'HLD', problemId: 'parking-lot', private: true, role: 'CANDIDATE', endsAt: '2027-03-01T11:30:00.000Z' });
+        expect(metadata).toEqual({ track: 'HLD', problemId: 'parking-lot', private: true, role: 'CANDIDATE', endsAt: AT_THE_END });
         expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'cand', roomId: 7, interview: { adminId: 'owner', roundMinutes: 45 } });
         // LiveKit waits two minutes for somebody who reloads the page
         expect(livekit.createRoom).toHaveBeenCalledWith({ name: 'interview-7', metadata: '{"aiEnabled":true}', departureTimeout: 120 });
@@ -183,19 +186,21 @@ describe('a sign of life', () => {
     const alive = (body: object = {}, user = 'cand') => post('/calls/call-1/alive', user, body);
 
     it('says until when the call goes on', async () => {
-        expect(await alive()).toEqual({ status: 200, body: { endsAt: '2027-03-01T11:30:00.000Z' } });
+        const { status, body } = await alive();
+        expect(status).toBe(200);
+        expect(body.msLeft).toSatisfy(aboutThat);
         expect(minutes.noteVoiceCall).toHaveBeenCalledExactlyOnceWith('call-1', 'cand', false);
     });
 
     it('says that a call is over, or belongs to somebody else', async () => {
         minutes.noteVoiceCall.mockResolvedValue(null);
-        expect((await alive()).body).toEqual({ endsAt: null });
+        expect((await alive()).body).toEqual({ msLeft: null });
         expect(livekit.deleteRoom).not.toHaveBeenCalled();
     });
 
     it('the last one leaves the call of the others open', async () => {
         company();
-        expect((await alive({ left: true })).body).toEqual({ endsAt: null });
+        expect((await alive({ left: true })).body).toEqual({ msLeft: null });
         expect(minutes.noteVoiceCall).toHaveBeenCalledExactlyOnceWith('call-1', 'cand', true);
         expect(livekit.deleteRoom).not.toHaveBeenCalled();
     });
@@ -203,7 +208,7 @@ describe('a sign of life', () => {
     it.each([['finished', { endedAt: new Date() }, true], ['finished', { endedAt: new Date() }, false], ['with the AI turned off', { aiEnabled: false }, false]])(
         'interview %s: the first browser that comes ends the call for everybody', async (_, look, left) => {
             company(look);
-            expect((await alive({ left })).body).toEqual({ endsAt: null });
+            expect((await alive({ left })).body).toEqual({ msLeft: null });
             expect(livekit.deleteRoom).toHaveBeenCalledExactlyOnceWith('interview-7');
             expect(minutes.noteVoiceCall).toHaveBeenLastCalledWith('call-1', 'cand', true);
         });
@@ -211,14 +216,14 @@ describe('a sign of life', () => {
     it('leaving still works while LiveKit does not answer', async () => {
         company({ endedAt: new Date() });
         livekit.deleteRoom.mockRejectedValue(down);
-        expect(await alive({ left: true })).toEqual({ status: 200, body: { endsAt: null } });
+        expect(await alive({ left: true })).toEqual({ status: 200, body: { msLeft: null } });
     });
 
     it('practice is never closed by the rules for interviews', async () => {
         looks = [null];
-        expect((await alive()).body.endsAt).not.toBeNull();
+        expect((await alive()).body.msLeft).not.toBeNull();
         minutes.noteVoiceCall.mockResolvedValue({ roomId: null, endsAt: ENDS });
-        expect((await alive()).body.endsAt).not.toBeNull();
+        expect((await alive()).body.msLeft).not.toBeNull();
         expect(livekit.deleteRoom).not.toHaveBeenCalled();
     });
 

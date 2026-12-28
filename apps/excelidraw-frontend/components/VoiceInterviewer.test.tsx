@@ -1,26 +1,36 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const lk = vi.hoisted(() => ({
     sendText: vi.fn(async () => { }),
-    agent: undefined as { identity: string } | undefined
+    agent: undefined as { identity: string } | undefined,
+    isSpeaking: false,
+    /** What LiveKit calls when the connection ends. */
+    ended: (_reason?: number) => { },
+    login: 'jwt'
 }));
-vi.mock('@clerk/nextjs', () => ({ useAuth: () => ({ userId: 'me', getToken: async () => 'jwt' }) }));
+vi.mock('@clerk/nextjs', () => ({ useAuth: () => ({ userId: 'me', getToken: async () => lk.login }) }));
 vi.mock('@livekit/components-styles', () => ({}));
 vi.mock('@livekit/components-react', () => {
     const room = { localParticipant: { sendText: lk.sendText } };
     return {
-        LiveKitRoom: ({ children }: { children: React.ReactNode }) => <div data-testid="call">{children}</div>,
+        LiveKitRoom: ({ children, onDisconnected }: { children: React.ReactNode; onDisconnected: (reason?: number) => void }) => {
+            lk.ended = onDisconnected;
+            return <div data-testid="call">{children}</div>;
+        },
         RoomAudioRenderer: () => null,
         BarVisualizer: () => null,
         VoiceAssistantControlBar: () => null,
         useRoomContext: () => room,
+        useLocalParticipant: () => room,
+        useIsSpeaking: () => lk.isSpeaking,
         useVoiceAssistant: () => ({ state: 'listening', agent: lk.agent })
     };
 });
 
+import { DisconnectReason } from 'livekit-client';
 import { VoiceInterviewer } from './VoiceInterviewer';
 import { AI_KEY_TOPIC, removeAiSettings, saveAiSettings } from '@/lib/ai-settings';
 import { MAX_CODE_CHARS, SEND_INTERVAL_MS, WORKSPACE_TOPIC } from '@/lib/ai-workspace';
@@ -32,13 +42,24 @@ type Props = React.ComponentProps<typeof VoiceInterviewer>;
 const show = (props: Partial<Props> = {}) => act(async () => root.render(<VoiceInterviewer roomId="1" {...props} />));
 const start = () => act(async () => { box.querySelector('button')!.click(); });
 const inCall = () => box.querySelector('[data-testid=call]') !== null;
+const MINUTE = 60_000;
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+/** The signs of life that were sent: whether each said that the person leaves, and with which login. */
+const signs = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/livekit/calls/c1/alive'))
+    .map(([, init]) => ({ ...JSON.parse(init.body), login: init.headers.Authorization, keepalive: init.keepalive }));
+/** What the server says to a start, and to a sign of life. */
+let ticket: { ok: boolean; body: object }, msLeft: number | null;
 
 beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('fetch', fetchMock);
-    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ token: 't', url: 'wss://x' }) });
-    lk.agent = undefined;
+    ticket = { ok: true, body: { token: 't', url: 'wss://x', call: { id: 'c1', msLeft: 45 * MINUTE } } };
+    msLeft = 45 * MINUTE;
+    fetchMock.mockImplementation(async (url: string) => url.endsWith('/token')
+        ? { ok: ticket.ok, json: async () => ticket.body }
+        : { ok: true, json: async () => ({ msLeft }) });
+    Object.assign(lk, { agent: undefined, isSpeaking: false, login: 'jwt' });
     saveAiSettings('me', ai);
     box = document.createElement('div');
     root = createRoot(box);
@@ -82,7 +103,7 @@ it('turned off midway: leaves, and does not rejoin by itself when turned on agai
 });
 
 it('shows why the server refused', async () => {
-    fetchMock.mockResolvedValue({ ok: false, json: async () => ({ message: 'The AI is off' }) });
+    ticket = { ok: false, body: { message: 'The AI is off' } };
     await show();
     await start();
     expect(inCall()).toBe(false);
@@ -179,6 +200,146 @@ it('not offered on this screen: a call that is starting still starts', async () 
     await show();
     await start();
     await show({ offered: false });
-    await act(async () => answer({ ok: true, json: async () => ({ token: 't', url: 'wss://x' }) }));
+    await act(async () => answer({ ok: true, json: async () => ticket.body }));
     expect(inCall()).toBe(true);
+});
+
+const agent = { identity: 'agent-1' };
+
+it('no minutes left: says so, and when new ones come', async () => {
+    ticket = { ok: false, body: { message: 'You have used your 45 minutes with the AI interviewer for today.', again: '2027-03-02T00:00:00.000Z' } };
+    await show();
+    await start();
+    expect(inCall()).toBe(false);
+    const when = new Date('2027-03-02T00:00:00.000Z').toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    expect(box.textContent).toContain(`for today. New ones come on ${when}.`);
+});
+
+it('tells the server every minute that the person is still there, and once that they left', async () => {
+    lk.agent = agent;
+    await show();
+    await start();
+    await pass(MINUTE - 1);
+    expect(signs()).toEqual([]);
+    await pass(1);
+    expect(signs()).toEqual([{ left: false, login: 'Bearer jwt', keepalive: false }]);
+    await pass(2 * MINUTE);
+    expect(signs()).toHaveLength(3);
+    await act(async () => lk.ended(DisconnectReason.CLIENT_INITIATED));
+    expect(inCall()).toBe(false);
+    expect(box.querySelector('[role=alert]')).toBeNull();
+    expect(signs().slice(3)).toEqual([{ left: true, login: 'Bearer jwt', keepalive: true }]);
+    await pass(5 * MINUTE);
+    expect(signs()).toHaveLength(4);
+});
+
+it('a page that closes says so with the login it has, because it cannot wait for a new one', async () => {
+    lk.agent = agent;
+    await show();
+    await start();
+    lk.login = 'newer';
+    await pass(20_000);
+    lk.login = 'too late';
+    await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+    expect(signs()).toEqual([{ left: true, login: 'Bearer newer', keepalive: true }]);
+    act(() => root.unmount());
+    await pass(MINUTE);
+    expect(signs()).toHaveLength(1);
+    root = createRoot(box);
+});
+
+it('leaves when the server says that the call is over, and stays when it does not answer', async () => {
+    lk.agent = agent;
+    await show();
+    await start();
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    await pass(MINUTE);
+    expect(inCall()).toBe(true);
+    msLeft = null;
+    await pass(MINUTE);
+    expect(inCall()).toBe(false);
+});
+
+it('ends when its time is over, and follows what the server says about it', async () => {
+    lk.agent = agent;
+    await show({ aiAvailable: true });
+    ticket.body = { token: 't', url: 'wss://x', call: { id: 'c1', msLeft: 10 * MINUTE } };
+    msLeft = 5 * MINUTE;
+    await start();
+    expect(box.textContent).toContain('Up to 10 minutes left');
+    await pass(MINUTE);
+    msLeft = 4 * MINUTE; await pass(MINUTE);
+    msLeft = 3 * MINUTE; await pass(MINUTE);
+    msLeft = 2 * MINUTE; await pass(MINUTE);
+    msLeft = MINUTE; await pass(MINUTE);
+    expect(inCall()).toBe(true);
+    await pass(MINUTE);
+    expect(inCall()).toBe(false);
+    expect(box.textContent).toContain('The time of this call is over');
+});
+
+it.each([
+    ['another window', DisconnectReason.DUPLICATE_IDENTITY, 'goes on there'],
+    ['the AI closed the call', DisconnectReason.ROOM_DELETED, 'has left the call'],
+    ['the network', DisconnectReason.SIGNAL_CLOSE, 'broke off']
+])('says why the call ended: %s', async (_, reason, text) => {
+    lk.agent = agent;
+    await show();
+    await start();
+    await act(async () => lk.ended(reason));
+    expect(inCall()).toBe(false);
+    expect(box.querySelector('[role=alert]')!.textContent).toContain(text);
+});
+
+it('no AI comes: leaves after a minute, because waiting uses up minutes too', async () => {
+    await show({ aiAvailable: true });
+    await start();
+    await pass(MINUTE - 1);
+    expect(inCall()).toBe(true);
+    await pass(1);
+    expect(inCall()).toBe(false);
+    expect(box.textContent).toContain('The AI interviewer did not come');
+});
+
+describe('five quiet minutes', () => {
+    const asks = () => !!box.textContent?.includes('Are you still there?');
+    const begin = async (props: Partial<Props> = {}) => {
+        lk.agent = agent;
+        await show(props);
+        await start();
+        await pass(5 * MINUTE - 1_000);
+        expect(asks()).toBe(false);
+        await pass(1_000);
+    };
+
+    it('practice: asks, and leaves a minute later', async () => {
+        await begin();
+        expect(asks()).toBe(true);
+        await pass(MINUTE);
+        expect(inCall()).toBe(false);
+        expect(box.textContent).toContain('It was quiet for a while');
+    });
+
+    it.each(['keydown', 'pointermove', 'wheel'])('%s is an answer', async sign => {
+        await begin();
+        await act(async () => { window.dispatchEvent(new Event(sign)); });
+        await pass(1_000);
+        expect(asks()).toBe(false);
+        await pass(4 * MINUTE);
+        expect(inCall()).toBe(true);
+        expect(asks()).toBe(false);
+    });
+
+    it('somebody who talks is there', async () => {
+        lk.isSpeaking = true;
+        await begin();
+        expect(asks()).toBe(false);
+    });
+
+    it('interview: never asks, because a person watches the time', async () => {
+        await begin({ aiAvailable: true });
+        await pass(10 * MINUTE);
+        expect(asks()).toBe(false);
+        expect(inCall()).toBe(true);
+    });
 });
