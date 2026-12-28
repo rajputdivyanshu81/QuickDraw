@@ -16,6 +16,9 @@ export type Track = "HLD" | "LLD";
 
 export type Brief = Pick<Question, "title" | "difficulty" | "description" | "requirements" | "constraints">;
 
+/** `again`: when new minutes come, if there are none now. */
+export interface VoiceMinutes { minutes: number; again: string | null }
+
 export interface Interview {
     roomId: number;
     mode: "company" | "solo";
@@ -37,6 +40,9 @@ export interface Interview {
     /** The interview is over and this candidate cannot open the room any more. */
     roomClosed?: boolean;
     aiEnabled: boolean;
+    aiPaused: boolean;
+    /** How long the AI interviewer could talk now. Only for interviewers. null when this server has no AI voice. */
+    voice?: VoiceMinutes | null;
     revealedHints: number;
     /** Seconds left while the timer is paused. */
     pausedSeconds: number | null;
@@ -372,8 +378,11 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
                 code: work.code.slice(0, MAX_CODE_CHARS),
                 ai,
             }, AI_TIMEOUT_MS),
+        /** Turning it on also lets a paused AI go on. */
         setAi: (roomId: number | string, enabled: boolean) =>
-            request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+            request<{ aiEnabled: boolean; aiPaused: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+        pauseAi: (roomId: number | string, paused: boolean) =>
+            request<{ aiPaused: boolean }>("PUT", `${room(roomId)}/ai/paused`, { paused }),
 
         /** What this person has, to show before it is deleted */
         account: () => call<AccountSummary>("GET", "/account"),

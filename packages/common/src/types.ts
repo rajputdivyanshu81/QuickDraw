@@ -48,6 +48,8 @@ export interface InterviewState {
     startedAt: string | null;
     endedAt: string | null;
     aiEnabled: boolean;
+    /** The AI interviewer is on, but hears and says nothing until an interviewer lets it go on. */
+    aiPaused: boolean;
     revealedHints: number;
     /** Seconds left while the timer is paused, otherwise null. */
     pausedSeconds: number | null;
