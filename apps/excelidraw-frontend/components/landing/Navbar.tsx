@@ -7,7 +7,7 @@ import { Menu, X } from "lucide-react";
 import { DOCS_URL } from "@/config/links";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { Logo } from "./Logo";
+import { LogoMark } from "./Logo";
 
 /** `grade` is the colour of the section behind the bar. */
 export default function Navbar({ grade = "theme" }: { grade?: string }) {
@@ -17,7 +17,13 @@ export default function Navbar({ grade = "theme" }: { grade?: string }) {
 
     return (
         <header className="qd-nav" data-grade={grade}>
-            <Link href="/" className="qd-logo"><Logo /></Link>
+            <Link href="/" className="qd-logo">
+                <LogoMark />
+                <span className="flex flex-col leading-tight">
+                    <span>Hackerrank</span>
+                    <span className="text-[11px] font-normal opacity-75">QuickDraw -&gt; Open Source Hackerrank</span>
+                </span>
+            </Link>
 
             <nav id="site-menu" className={menuOpen ? "is-open" : ""} aria-label="Main">
                 <a href="#whiteboard" onClick={closeMenu}>Whiteboard</a>
