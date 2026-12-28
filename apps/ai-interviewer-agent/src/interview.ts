@@ -1,7 +1,7 @@
 import { type JobContext, voice } from '@livekit/agents';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import { ParticipantKind, type RemoteParticipant, type Room, RoomEvent } from '@livekit/rtc-node';
-import { AI_KEY_TOPIC, createLlm, KeyInbox, type Trouble, troubleFrom } from './ai-key.js';
+import { AI_KEY_TOPIC, createLlm, KeyInbox, mayBeThePicture, type Trouble, troubleFrom } from './ai-key.js';
 import { BoardMemory } from './board-memory.js';
 import { BoardPicture, PICTURE_TOPIC } from './board-picture.js';
 import { CallClock } from './call-clock.js';
@@ -19,6 +19,8 @@ const WORK_WAIT_MS = 3_000;
 const PATIENCE_MS = 15 * 60_000;
 /** LiveKit ends the session after more failures than this in a row. A key that reached its limit works again a minute later. */
 const FAILURES_IN_A_ROW = 20;
+/** LiveKit has only one limit for the AI and the voice. Without a voice nobody notices that it is there. */
+const VOICE_FAILURES_IN_A_ROW = 3;
 
 /** In a company interview the interviewer may join first, but the AI must listen to the candidate. null: nobody came. */
 function waitForCandidate(room: Room): Promise<RemoteParticipant | null> {
@@ -209,7 +211,7 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     else greet();
   };
 
-  let trouble: Trouble = '', toldAboutTrouble = false;
+  let trouble: Trouble = '', toldAboutTrouble = false, voiceFailures = 0;
   const setTrouble = (next: Trouble) => {
     if (next === trouble) return;
     trouble = next;
@@ -219,8 +221,10 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     // Only the type: a provider's message can repeat the key.
     console.error('AI interviewer error:', error.type);
     // LiveKit tries again by itself after a recoverable one
-    if (error.type !== 'llm_error' || error.recoverable) return;
-    boardPicture.forget(); // if it was the reason, the next answer works again
+    if (error.recoverable) return;
+    if (error.type === 'tts_error' && ++voiceFailures >= VOICE_FAILURES_IN_A_ROW) void leave('The voice service failed');
+    if (error.type !== 'llm_error') return;
+    if (mayBeThePicture(error.error)) boardPicture.forget();
     setTrouble(troubleFrom(error.error));
     toldAboutTrouble ||= say(PROBLEM_TEXTS[kind]);
   });
@@ -231,13 +235,21 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     toldAboutTrouble = false;
   });
 
+  session.on(voice.AgentSessionEventTypes.AgentStateChanged, ({ newState }) => { if (newState === 'speaking') voiceFailures = 0; });
+
+  let offer: ReturnType<typeof session.generateReply> | undefined;
   speakFirst = new SpeakFirst({
     isInterview: info.private,
     work: () => workspace.of(identity)?.work,
     isNew: (board) => boardMemory.changes(board).length > 0,
     mayTalk: () => canSpeak && greeted && !agent.isSilent && !trouble && ctx.room.remoteParticipants.has(identity),
     isBusy: () => session.userState === 'speaking' || session.agentState !== 'listening',
-    speak: (reason, times) => session.generateReply({ instructions: speakFirstText(reason, kind, times) }),
+    speak: (reason) => { offer = session.generateReply({ instructions: speakFirstText(reason, kind) }); },
+    takeBack: () => {
+      if (!offer || offer.done() || session.agentState === 'speaking') return false;
+      offer.interrupt();
+      return true;
+    },
   });
   session.on(voice.AgentSessionEventTypes.UserStateChanged, ({ oldState, newState }) => {
     if (oldState === 'speaking' || newState === 'speaking') speakFirst?.personSpoke();

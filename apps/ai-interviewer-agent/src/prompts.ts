@@ -68,15 +68,12 @@ export const PROBLEM_TEXTS = {
 
 export const GO_ON = 'The interviewer paused you and talked with the candidate. You did not hear any of it. Now you go on. In one short sentence, ask the candidate where they are with their solution now.';
 
-/** `times`: how often it spoke for this reason before. */
-export function speakFirstText(reason: Reason, kind: 'interview' | 'practice', times: number): string {
+export function speakFirstText(reason: Reason, kind: 'interview' | 'practice'): string {
   // Somebody else may have drawn it, so it does not say that the candidate did
   if (reason === 'change') return 'Nobody spoke to you now. Something on the board changed, and it has been quiet since. Ask one short question about one thing under "Changed on the board since you last spoke": why it is there, or why it is done this way. Say nothing else.';
-  const quiet = 'Nobody has spoken for two minutes.';
-  const ask = 'In one short and friendly sentence, ask the candidate what they are thinking about right now.';
-  if (kind === 'interview') return `${quiet} ${ask} Do not give a hint, and do not say anything about their work.`;
-  if (times === 0) return `${quiet} ${ask}`;
-  return `${quiet} They may be stuck. If their work has moved on since you last helped, ask in one short sentence what they are thinking now. If it has not, help them one small step further than last time: first a question that leads there, then the place to look at, then the idea.`;
+  if (reason === 'stuck' && kind === 'practice') return 'Nobody has spoken for two minutes, and their work is still the same as when you last asked. They are probably stuck. In one or two short sentences, help them one small step further than last time: first a question that leads there, then the place to look at, then the idea.';
+  const ask = 'Nobody has spoken for two minutes. In one short and friendly sentence, ask the candidate what they are thinking about right now.';
+  return kind === 'interview' ? `${ask} Do not give a hint, and do not say anything about their work.` : ask;
 }
 
 /** Ids come from the database, but keep anything that is not a plain id out of the prompt. */

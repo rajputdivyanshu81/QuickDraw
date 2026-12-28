@@ -42,9 +42,14 @@ export function readAiSettings(text: string): AiSettings | null {
 /** Why the AI of a key does not answer. '' means that it does. The browsers show it. */
 export type Trouble = '' | 'key' | 'model' | 'limit' | 'failed';
 
-/** Only from the status: the message of a provider can repeat the key. */
+// Only the status counts below, because the message of a provider can repeat the key
+const statusOf = (error: Error): unknown => ('statusCode' in error ? error.statusCode : undefined);
+
+/** Whether the provider may have refused the picture, and would answer without it. */
+export const mayBeThePicture = (error: Error): boolean => [400, 413, 415, 422].some((status) => status === statusOf(error));
+
 export function troubleFrom(error: Error): Trouble {
-  const status = 'statusCode' in error ? error.statusCode : undefined;
+  const status = statusOf(error);
   if (status === 401 || status === 403) return 'key';
   if (status === 404) return 'model';
   // Groq answers 413 when one question alone is over the limit of a minute

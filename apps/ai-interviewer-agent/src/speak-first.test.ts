@@ -12,8 +12,8 @@ afterEach(() => { vi.useRealTimers(); });
 /** A call in which the AI just greeted, with an old drawing on the board. */
 function call({ isInterview = false, ...about }: Partial<Work> & { isInterview?: boolean } = {}) {
   let work: Work = { diagram: 'API', code: '', activity: 1, inCall: true, isOld: false, ...about };
-  const state = { mayTalk: true, isBusy: false, isHeard: true };
-  const spoken: [Reason, number][] = [], memory = new BoardMemory();
+  const state = { mayTalk: true, isBusy: false, isHeard: true, isThinking: false };
+  const spoken: Reason[] = [], memory = new BoardMemory();
   memory.start(work.diagram);
   const first = new SpeakFirst({
     isInterview,
@@ -21,8 +21,9 @@ function call({ isInterview = false, ...about }: Partial<Work> & { isInterview?:
     isNew: (board) => memory.changes(board).length > 0,
     mayTalk: () => state.mayTalk,
     isBusy: () => state.isBusy,
-    speak: (reason, times) => {
-      spoken.push([reason, times]);
+    takeBack: () => state.isThinking,
+    speak: (reason) => {
+      spoken.push(reason);
       memory.look(work.diagram);
       if (state.isHeard) memory.spoke(Date.now());
     },
@@ -41,7 +42,7 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     await pass(7 * SECOND);
     expect(spoken).toEqual([]);
     await pass(2 * SECOND);
-    expect(spoken).toEqual([['change', 0]]);
+    expect(spoken).toEqual(['change']);
     await pass(100 * SECOND);
     expect(spoken).toHaveLength(1);
   });
@@ -72,14 +73,48 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     await pass(2 * MINUTE - 2 * SECOND);
     expect(spoken).toEqual([]);
     await pass(3 * SECOND);
-    expect(spoken).toEqual([['quiet', 0]]);
+    expect(spoken).toEqual(['quiet']);
     await pass(2 * MINUTE + SECOND);
-    expect(spoken).toEqual([['quiet', 0], ['quiet', 1]]);
+    expect(spoken).toEqual(['quiet', 'stuck']);
     await pass(30 * MINUTE);
     expect(spoken).toHaveLength(2);
     act();
     await pass(2 * MINUTE + SECOND);
-    expect(spoken).toHaveLength(3);
+    expect(spoken).toEqual(['quiet', 'stuck', 'stuck']);
+  });
+
+  it('counts a question about a change as one of the two', async () => {
+    const { spoken, act } = call({ isInterview });
+    act({ diagram: 'API\nCache' });
+    await pass(30 * MINUTE);
+    expect(spoken).toEqual(['change', 'quiet']);
+  });
+
+  it.each<[string, Partial<Work>, Reason[]]>([
+    ['the code', { code: 'class Lot {}' }, ['quiet', 'stuck']], ['the notes', { notes: 'Many readers' }, ['quiet', 'stuck']],
+    ['the board', { diagram: 'API\nCache' }, ['change', 'quiet']],
+  ])('knows from %s that they are not stuck any more', async (_, news, then) => {
+    const { spoken, act } = call({ isInterview });
+    await pass(2 * MINUTE + SECOND);
+    act(news);
+    await pass(5 * MINUTE);
+    expect(spoken).toEqual(['quiet', ...then]);
+  });
+
+  it('takes an offer back that nobody has heard yet when somebody goes on or speaks, and makes it again later', async () => {
+    const { spoken, act, state } = call({ isInterview });
+    state.isHeard = false;
+    act({ diagram: 'API\nCache' });
+    await pass(9 * SECOND);
+    expect(spoken).toEqual(['change']);
+    state.isThinking = true;
+    act();
+    state.isThinking = false;
+    // At most one question a minute, also then
+    await pass(50 * SECOND);
+    expect(spoken).toEqual(['change']);
+    await pass(10 * SECOND);
+    expect(spoken).toEqual(['change', 'change']);
   });
 
   it('only answers while the timer of the round is paused', async () => {
@@ -91,7 +126,7 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     await pass(7 * SECOND);
     expect(spoken).toEqual([]);
     await pass(2 * SECOND);
-    expect(spoken).toEqual([['change', 0]]);
+    expect(spoken).toEqual(['change']);
   });
 
   it('says nothing before the greeting, during a pause and after an error, and counts anew after that', async () => {
@@ -103,7 +138,7 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     await pass(7 * SECOND);
     expect(spoken).toEqual([]);
     await pass(2 * SECOND);
-    expect(spoken).toEqual([['change', 0]]);
+    expect(spoken).toEqual(['change']);
   });
 
   it('does not speak into the words of somebody, and counts from their end', async () => {
@@ -115,7 +150,7 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     await pass(7 * SECOND);
     expect(spoken).toEqual([]);
     await pass(2 * SECOND);
-    expect(spoken).toEqual([['change', 0]]);
+    expect(spoken).toEqual(['change']);
   });
 
   it('asks at most one question a minute, and stops after two without an answer', async () => {
@@ -128,9 +163,9 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
       }
     };
     await draw(6);
-    expect(spoken).toEqual([['change', 0]]);
+    expect(spoken).toEqual(['change']);
     await draw(30);
-    expect(spoken).toEqual([['change', 0], ['change', 1]]);
+    expect(spoken).toEqual(['change', 'change']);
     first.personSpoke();
     await draw(1);
     expect(spoken).toHaveLength(3);
@@ -143,10 +178,10 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     await pass(10 * SECOND);
     act();
     await pass(100 * SECOND);
-    expect(spoken).toEqual([['change', 0]]);
+    expect(spoken).toEqual(['change']);
     act({ diagram: 'API\nCache\nQueue' });
     await pass(10 * SECOND);
-    expect(spoken).toEqual([['change', 0], ['change', 1]]);
+    expect(spoken).toEqual(['change', 'change']);
   });
 
   it('asks about the drawing of somebody else too, when that person is done', async () => {
@@ -157,7 +192,7 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     }
     expect(spoken).toEqual([]);
     await pass(9 * SECOND);
-    expect(spoken).toEqual([['change', 0]]);
+    expect(spoken).toEqual(['change']);
   });
 
   it('does nothing without work, with an older site, and after the end', async () => {
@@ -167,7 +202,7 @@ describe.each([['practice', false], ['interview', true]])('%s', (_, isInterview)
     expect(old.spoken).toEqual([]);
 
     const speak = vi.fn();
-    const none = new SpeakFirst({ isInterview, work: () => undefined, isNew: () => true, mayTalk: () => true, isBusy: () => false, speak });
+    const none = new SpeakFirst({ isInterview, work: () => undefined, isNew: () => true, mayTalk: () => true, isBusy: () => false, takeBack: () => false, speak });
     await pass(10 * MINUTE);
     none.stop();
     expect(speak).not.toHaveBeenCalled();
@@ -187,12 +222,12 @@ it('interview: only answers when the candidate is not in our own video call, bec
   expect(spoken).toEqual([]);
   send({ inCall: true });
   await pass(10 * SECOND);
-  expect(spoken).toEqual([['change', 0]]);
+  expect(spoken).toEqual(['change']);
 
   const alone = call({ inCall: false });
   alone.act({ diagram: 'API\nCache' });
   await pass(10 * SECOND);
-  expect(alone.spoken).toEqual([['change', 0]]);
+  expect(alone.spoken).toEqual(['change']);
 });
 
 it('interview: stays quiet while somebody else speaks in our video call', async () => {
@@ -206,14 +241,14 @@ it('interview: stays quiet while somebody else speaks in our video call', async 
   expect(spoken).toEqual([]);
 });
 
-it('gives help only in practice, and only from the second time on', () => {
-  for (const times of [0, 1, 5]) {
-    const text = speakFirstText('quiet', 'interview', times);
+it('gives help only in practice, and only when they are still at the same point', () => {
+  for (const reason of ['quiet', 'stuck'] as const) {
+    const text = speakFirstText(reason, 'interview');
     expect(text).toMatch(/what they are thinking[^]*Do not give a hint/);
     expect(text).not.toMatch(/help|stuck/);
-    expect(speakFirstText('change', 'interview', times)).toBe(speakFirstText('change', 'practice', times));
   }
-  expect(speakFirstText('quiet', 'practice', 0)).toContain('what they are thinking');
-  expect(speakFirstText('quiet', 'practice', 0)).not.toMatch(/help|stuck|hint/);
-  expect(speakFirstText('quiet', 'practice', 1)).toContain('one small step further');
+  expect(speakFirstText('change', 'interview')).toBe(speakFirstText('change', 'practice'));
+  expect(speakFirstText('quiet', 'practice')).toContain('what they are thinking');
+  expect(speakFirstText('quiet', 'practice')).not.toMatch(/help|stuck|hint/);
+  expect(speakFirstText('stuck', 'practice')).toContain('one small step further');
 });

@@ -30,7 +30,7 @@ const otherEvents = (content: string) => [{ delta: { role: 'assistant', content 
   .map((choice) => `data: ${JSON.stringify({ id: 'm', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, ...choice }] })}\n\n`).join('') + 'data: [DONE]\n\n';
 
 let server: Server, baseURL = '';
-let status: number, answer: (body: any) => string;
+let status: number, answer: (body: any) => string | Promise<string>;
 const requests: { url?: string; key?: unknown; body: any }[] = [];
 beforeAll(async () => {
   initializeLogger({ pretty: false, level: 'silent' });
@@ -44,7 +44,7 @@ beforeAll(async () => {
       return res.end(JSON.stringify({ error: { type: 'error', message: `Something is wrong with ${good.apiKey}` } }));
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.end((req.url === '/v1/messages' ? claudeEvents : otherEvents)(answer(body)));
+    res.end((req.url === '/v1/messages' ? claudeEvents : otherEvents)(await answer(body)));
   }).listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -205,6 +205,37 @@ it.each([
     }
   });
 });
+
+it('listens again after an answer that was refused, empty or taken back, or it would never speak first again', async () => {
+  const session = new voice.AgentSession(), errors = vi.fn();
+  session.on(voice.AgentSessionEventTypes.Error, errors);
+  await session.start({ agent: new WorkspaceInterviewer({ instructions: 'rules', llm: createLlm(good, baseURL) }, () => 'the work') });
+  const ask = () => session.generateReply({ instructions: 'ask' });
+  const listensAgain = () => vi.waitFor(() => expect(session.agentState).toBe('listening'));
+  try {
+    await withFailures(async () => {
+      status = 400;
+      await ask().waitForPlayout();
+      await listensAgain();
+      expect(errors).toHaveBeenCalledOnce();
+    });
+    status = 200;
+    answer = () => '';
+    await ask().waitForPlayout();
+    await listensAgain();
+    let release = (_: string) => {};
+    answer = () => new Promise((resolve) => { release = resolve; });
+    const offer = ask();
+    await vi.waitFor(() => expect(session.agentState).toBe('thinking'));
+    expect(offer.done()).toBe(false);
+    await offer.interrupt().waitForPlayout();
+    await listensAgain();
+    release('Why?');
+    expect(JSON.stringify(session.history.toJSON())).not.toContain('Why?');
+  } finally {
+    await session.close();
+  }
+}, 20_000);
 
 it.each(MODELS)('%s %s: builds a model without any key from the server', (provider, model) => {
   const settings = readAiSettings(JSON.stringify({ ...good, provider, model }));

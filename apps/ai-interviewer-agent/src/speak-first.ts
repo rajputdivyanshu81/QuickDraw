@@ -1,13 +1,14 @@
 import type { Work } from './workspace.js';
 
-/** Why the AI speaks without being spoken to: the board changed, or nothing happens. */
-export type Reason = 'change' | 'quiet';
+/** Why the AI speaks without being spoken to: the board changed, nothing happens, or still nothing changed since it asked because of that. */
+export type Reason = 'change' | 'quiet' | 'stuck';
 
 const LOOK_MS = 1_000;
-const QUIET_MS = { change: 8_000, quiet: 2 * 60_000 };
+const CHANGE_QUIET_MS = 8_000;
+const QUIET_MS = 2 * 60_000;
 /** Whoever draws a lot would hear a question about every box. */
 const CHANGE_GAP_MS = 60_000;
-/** After this many without a reaction it waits. */
+/** After this many offers without a reaction it waits. */
 const MAX_UNANSWERED = 2;
 
 export interface Call {
@@ -20,18 +21,29 @@ export interface Call {
   mayTalk(): boolean;
   /** Somebody speaks, or the AI thinks of an answer. */
   isBusy(): boolean;
-  /** `times`: how often it spoke for this reason before. */
-  speak(reason: Reason, times: number): void;
+  speak(reason: Reason): void;
+  /** Stops an offer of which nobody has heard a word yet. Returns whether there was one. */
+  takeBack(): boolean;
+}
+
+interface Offered {
+  /** Questions about a change since the person last spoke. */
+  unspoken: number;
+  /** The last question about a change was about this board. If it was cut off, it is not asked again. */
+  board?: string;
+  /** All of the work, when it last spoke because nothing happened. */
+  work?: string;
 }
 
 /** Decides when the AI speaks first. Code never causes a question, because people stop to think while they write it. */
 export class SpeakFirst {
   private quietSince = Date.now();
   private last?: Work;
-  private readonly times = { change: 0, quiet: 0 };
-  private readonly unanswered = { change: 0, quiet: 0 };
-  /** The last question about a change. If it was cut off, it is not asked again. */
-  private asked: { board?: string; at: number } = { at: -Infinity };
+  /** Offers since the person last did or said something. */
+  private unanswered = 0;
+  private askedAt = -Infinity;
+  private offered: Offered = { unspoken: 0 };
+  private before = this.offered;
   private readonly timer = setInterval(() => this.look(), LOOK_MS);
 
   constructor(private readonly call: Call) {}
@@ -43,14 +55,19 @@ export class SpeakFirst {
   received(work: Work): void {
     // The number starts again when the page is loaded again
     const didSomething = work.activity !== this.last?.activity;
-    if (didSomething) this.unanswered.quiet = 0;
+    if (didSomething) {
+      this.unanswered = 0;
+      // They go on, or somebody else speaks. An offer that nobody heard does not count.
+      if (this.call.takeBack()) this.offered = this.before;
+    }
     if (didSomething || work.diagram !== this.last?.diagram) this.quietSince = Date.now();
     this.last = work;
   }
 
-  /** Only words answer a question. Somebody who goes on drawing may not want to talk. */
   personSpoke(): void {
-    this.unanswered.change = this.unanswered.quiet = 0;
+    this.unanswered = 0;
+    // Only words answer a question. Somebody who goes on drawing without a word may not want to talk.
+    this.offered = { ...this.offered, unspoken: 0 };
     this.quietSince = Date.now();
   }
 
@@ -61,16 +78,22 @@ export class SpeakFirst {
       this.quietSince = now;
       return;
     }
-    const mayStartFor = (reason: Reason) => now - this.quietSince >= QUIET_MS[reason] && this.unanswered[reason] < MAX_UNANSWERED;
-    if (mayStartFor('change') && now - this.asked.at >= CHANGE_GAP_MS && work.diagram !== this.asked.board && this.call.isNew(work.diagram)) {
-      this.asked = { board: work.diagram, at: now };
-      this.speak('change');
-    } else if (mayStartFor('quiet')) this.speak('quiet');
+    if (this.unanswered >= MAX_UNANSWERED) return;
+    const quiet = now - this.quietSince, { unspoken, board } = this.offered;
+    if (quiet >= CHANGE_QUIET_MS && unspoken < MAX_UNANSWERED && now - this.askedAt >= CHANGE_GAP_MS && work.diagram !== board && this.call.isNew(work.diagram)) {
+      this.askedAt = now;
+      this.speak('change', { unspoken: unspoken + 1, board: work.diagram });
+    } else if (quiet >= QUIET_MS) {
+      const all = [work.diagram, work.code, work.notes].join('\n');
+      this.speak(all === this.offered.work ? 'stuck' : 'quiet', { work: all });
+    }
   }
 
-  private speak(reason: Reason): void {
+  private speak(reason: Reason, about: Partial<Offered>): void {
+    this.before = this.offered;
+    this.offered = { ...this.offered, ...about };
+    this.unanswered++;
     this.quietSince = Date.now();
-    this.unanswered[reason]++;
-    this.call.speak(reason, this.times[reason]++);
+    this.call.speak(reason);
   }
 }
