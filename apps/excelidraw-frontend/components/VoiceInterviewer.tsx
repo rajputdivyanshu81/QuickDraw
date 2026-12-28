@@ -350,9 +350,19 @@ function KeySync({ settings }: { settings: string }) {
 
   useEffect(() => {
     if (!agentIdentity) return;
-    room.localParticipant
+    let retry: ReturnType<typeof setTimeout> | undefined, isOver = false;
+    const send = () => room.localParticipant
       .sendText(settings, { topic: AI_KEY_TOPIC, destinationIdentities: [agentIdentity] })
-      .catch(() => console.error('Could not send the AI settings to the interviewer'));
+      .catch(() => {
+        console.error('Could not send the AI settings to the interviewer');
+        // Without a key the AI only waits
+        if (!isOver) retry = setTimeout(send, SEND_INTERVAL_MS);
+      });
+    void send();
+    return () => {
+      isOver = true;
+      clearTimeout(retry);
+    };
   }, [room, agentIdentity, settings]);
 
   return null;

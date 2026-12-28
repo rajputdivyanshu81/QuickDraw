@@ -668,6 +668,32 @@ it('sends the person\'s own key to the AI only', async () => {
     expect(JSON.stringify(fetchMock.mock.calls)).not.toContain(ai.apiKey);
 });
 
+it('sends the key again when it did not arrive, and not after they left', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => { });
+    lk.agent = agent;
+    lk.sendText.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+    await show();
+    await start();
+    expect(keyMessages()).toHaveLength(1);
+    await pass(SEND_INTERVAL_MS - 1);
+    expect(keyMessages()).toHaveLength(1);
+    await pass(1);
+    expect(keyMessages()).toHaveLength(2);
+    await pass(SEND_INTERVAL_MS);
+    expect(keyMessages()).toHaveLength(3);
+    await pass(10 * SEND_INTERVAL_MS);
+    expect(keyMessages()).toHaveLength(3);
+    lk.sendText.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => root.render(<i />));
+    await show();
+    await start();
+    expect(keyMessages()).toHaveLength(4);
+    await press('Leave');
+    await pass(10 * SEND_INTERVAL_MS);
+    expect(keyMessages()).toHaveLength(4);
+    error.mockRestore();
+});
+
 it('without a key: asks for one instead of starting, and starts once it is added', async () => {
     removeAiSettings('me', 'anthropic');
     await show();
