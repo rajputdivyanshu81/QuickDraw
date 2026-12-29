@@ -245,7 +245,11 @@ describe('a candidate', () => {
 
     it('can say no, and change their mind', async () => {
         await show(as('candidate'));
+        // Yellow cannot be read on a pressed button
+        const isYellow = () => box.querySelector('.rm-rail-item')!.classList.contains('!text-marigold');
+        expect(isYellow()).toBe(false);
         await press('Not now');
+        expect(isYellow()).toBe(true);
         expect([card(), buttons()]).toEqual([null, ['Join AI']]);
         await show(as('candidate'));
         expect(card()).toBeNull();

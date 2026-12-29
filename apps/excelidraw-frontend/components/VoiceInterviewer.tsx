@@ -140,6 +140,8 @@ function Interviewer({ roomId, interview, offered = true, getWork, getPicture }:
 
   if (!offered && !interview && !inCall && !isStarting && !message) return null;
 
+  /** What belongs to the button in the rail is on the screen. */
+  const isOpen = inCall ? showUI : asks;
   const leaveButton = <button type="button" onClick={() => leave()} className="rm-btn">{text.leave}</button>;
   return (
     <>
@@ -147,9 +149,10 @@ function Interviewer({ roomId, interview, offered = true, getWork, getPicture }:
         type="button"
         onClick={inCall ? () => setShowUI(!showUI) : who === 'candidate' ? () => setAsks(!asks) : startInterview}
         disabled={isStarting}
-        aria-pressed={inCall ? showUI : who === 'candidate' ? asks : undefined}
+        aria-pressed={inCall || who === 'candidate' ? isOpen : undefined}
         title={inCall ? 'Show or hide the AI panel' : text.title}
-        className={`rm-rail-item ${interview ? '!text-marigold' : ''}`}
+        // A pressed button has the colors the other way round, and there nobody can read this one
+        className={`rm-rail-item ${interview && !isOpen ? '!text-marigold' : ''}`}
       >
         {isStarting ? <LoaderCircle className="motion-safe:animate-spin" /> : <Mic />}
         {interview && inCall ? 'AI is on' : text.button}
