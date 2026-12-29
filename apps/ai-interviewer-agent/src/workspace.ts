@@ -148,7 +148,9 @@ export function describeWork(snapshot: Snapshot | undefined, { topic, info, minu
   const section = (title: string, text: string | undefined, nothing: string) => text === undefined ? [] : [`${title}:\n${text.trim() || nothing}`];
   // In an interview the server says which problem it is. The text of another one is old, or made up.
   const problem = info.private && work.problem?.id !== topic.problemId ? undefined : work.problem;
-  const stage = work.stage && describeStage(work.stage, at, now);
+  // Without a name nobody chose a question, so the stages of the room do not fit the problem that is shown. Their time
+  // would only tell the AI to hurry, for the rest of the interview.
+  const stage = work.stage?.name && describeStage(work.stage, at, now);
   const parts = [
     ...(stage ? [`Stage: ${stage}`] : []),
     // An own question of the interviewer is in the instructions already, signed by the server

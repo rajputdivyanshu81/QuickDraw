@@ -175,8 +175,12 @@ describe('how the AI reads it', () => {
     // A paused timer does not run on
     expect(stage(300, true, 301_000)).toBe('Code, 5 minutes left, the timer is paused');
     expect(stage(undefined)).toBe('Code');
-    expect(say({ stage: { secondsLeft: 120, paused: false } })).toContain('Stage: 2 minutes left\n');
     expect(say({})).not.toContain('Stage');
+  });
+
+  it('hears nothing about the stage when nobody chose a question, because the stages of the room do not fit then', () => {
+    const text = say({ stage: { name: null, secondsLeft: 0, paused: false } }, { round: 'dsa', problemId: 'two-sum', info: INTERVIEW });
+    expect(text).not.toMatch(/stage|time is over/i);
   });
 
   it('tells an empty board from one that it does not see', () => {
