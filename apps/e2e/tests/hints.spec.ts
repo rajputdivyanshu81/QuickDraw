@@ -34,7 +34,7 @@ function listen() {
     HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
         const playing = play.call(this), sound = this.getAttribute('src');
         // Not the one without a sound, which only asks the browser for the permission
-        if (sound && !this.muted) void playing.then(() => heard.push(sound));
+        if (sound && !this.muted) void playing.then(() => heard.push(sound), () => {});
         return playing;
     };
 }
@@ -119,6 +119,8 @@ test('a hint after three quiet minutes, and at most two for somebody who went aw
     await ann.clock.runFor('00:40');
     await expect(hints(ann)).toContainText(hint);
     expect(services.asked.at(-1)!.messages.at(-1)!.text).toContain('They have done nothing for some minutes');
+    // The next sound would stop this one before it begins, because these three minutes take no time
+    await expect.poll(() => heardSounds(ann)).toEqual(['/sounds/hint-added.mp3']);
     hint = 'Which number would you need for the first one?';
     await ann.clock.runFor('03:05');
     await expect(hints(ann)).toContainText(hint);
