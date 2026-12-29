@@ -7,7 +7,7 @@ Accepted. Changes ADR 012: every room gets the work and the topic now, not only 
 The AI interviewer only heard the person. In a design round (HLD) it got nothing else, and in LLD rooms it got the code and those arrows that join two shapes. So it could not ask "why did you put a cache there?". It also held a system design interview when the interviewer showed a coding problem.
 
 ## Decision
-**The browser sends the work as words, in every room.** That is the board, the code, the notes, the problem and the stage. It sends the newest state at most every 3 seconds, and only when something changed. In an interview only the candidate's browser sends it. As before, the agent adds it to each request between random marks and never keeps it in the conversation. All together it has at most 16,000 characters.
+**The browser sends the work as words, in every room.** That is the board, the code, the notes, the problem and the stage. It sends the newest state at most every 3 seconds, and only when something changed. In an interview only the candidate's browser sends it. As before, the agent adds it to each request between random marks and never keeps it in the conversation. All together it has at most 16,000 characters. Without a chosen question the agent leaves the stage out, because the stages of the room are those of a design round and do not fit a DSA problem.
 
 **The board gets a second description, `boardToText`.** It first says what words cannot show, for example "2 freehand strokes". Then come the arrows, also loose ones that almost touch a shape, and then every shape that nothing is joined to. The older `diagramToText` stays as it is, because AI feedback checks its quotes against it.
 
