@@ -56,13 +56,13 @@ In an interview with a person, the AI is **off** until an interviewer turns it o
 
 ### How long you can talk
 
-The voice service gives QuickDraw a number of minutes for each month, and all people share them. So there are [limits](/docs/limits#ai).
+As long as you want. There is no limit for a person, a day, a round or an interview.
 
-- In practice you have 45 minutes a day. A new day starts at midnight UTC.
-- All people who practise share the minutes of a day. When they are used up, the app says when new ones come.
-- In an interview, the AI stays up to 30 minutes longer than the round.
-- The panel shows how many minutes are left. Two minutes before the end, the AI says so too.
-- If you do and say nothing for 5 minutes in practice, the app asks if you are still there. Without an answer, the call ends a minute later.
+- In an interview the AI stays until an interviewer turns it off or presses **Finish**, also when the interview takes longer than planned.
+- If you do and say nothing for 5 minutes in practice, the app asks if you are still there. Move the mouse, and it stays. Without an answer, the call ends a minute later.
+- A call that everybody forgot ends after 4 hours. The AI says so 2 minutes before, and you can start it again at once.
+
+The voice service gives QuickDraw a number of minutes for each month, and [all people share them](/docs/limits#ai). When they are used up, nobody can start a new call, and the app says when new ones come. QuickDraw does not end a call that runs, and you can come back into it after a reload. The last quarter of the minutes is only for interviews.
 
 > [!NOTE]
 > AI answers can be wrong. Check them before you use them.
@@ -79,3 +79,4 @@ The voice service gives QuickDraw a number of minutes for each month, and all pe
 | AI voice ends after half a minute | It did not get a key. Add one in AI settings and start again. |
 | The AI interviewer has a problem with the key, in an interview | Correct the key in AI settings. Then turn the AI interviewer off and on again. |
 | The AI interviewer did not come | The program behind it was asleep or had a problem. Start it again in half a minute. |
+| The voice service did not let you in | Your network may block it, or the service has a problem. Try again in a minute, or in another network. If nobody gets in, the minutes of this month may be used up. |

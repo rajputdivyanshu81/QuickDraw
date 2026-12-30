@@ -84,7 +84,7 @@ The routes of the owner return the same as `GET`. They work for boards and desig
 | `POST /interviews/:roomId/again` | Interviewer, also practice | Makes a new room with the same question and settings |
 | `GET /interviews` | Everyone | Your interviews, newest first, 50 at a time. Send `?before=` with `nextBefore` to get more. |
 | `GET /interviews/upcoming` | Everyone | Up to 100 interviews that are coming. Also adds you to those that were booked for your email address. |
-| `GET /interviews/:roomId` | People who may open the room | The interview, the reviews you may see and, for interviewers, the people. For them `interview` also has `voice`: how many `minutes` the AI with voice could stay now, and `again` with a date if that is too short. It is `null` without a voice service. `?only=interview` leaves out the rest. |
+| `GET /interviews/:roomId` | People who may open the room | The interview, the reviews you may see and, for interviewers, the people. For them `interview` also has `voice` with `again`: the date when new voice minutes come, or `null` while there are some. `voice` is `null` without a voice service. `?only=interview` leaves out the rest. |
 | `PUT /interviews/:roomId/schedule` | Interviewer | Changes title, time, length, email address and notes, before the start |
 | `PUT /interviews/:roomId/question` | Interviewer | Chooses the question, before the start |
 | `PUT /interviews/:roomId/shown-problem` | Interviewer | Shows the candidate a built-in problem while no question is chosen, also after the start: `{ shown: { screen, problemId } }`, or `null` to take it away |
@@ -267,7 +267,7 @@ The key of the user is part of the body, as `ai` with `provider`, `apiKey` and `
 | `POST /api/livekit/token` | Starts a call with the AI interviewer. Body: `roomName`, the number of the room, or nothing to talk without a room. Returns `token`, `roomName` and `url` for LiveKit, and `call` with `id` and `msLeft`. The token is valid for 5 minutes, only for joining. |
 | `POST /api/livekit/calls/:id/alive` | Send it every minute while you are in the call, and once with `left` as `true` when you leave. Returns `msLeft`, or `null` when the call is over. |
 
-`msLeft` is the time until the call has to end, in milliseconds. The answer is 403 when the AI may not be in the room now: in an interview while it is off, before the start, after the finish, and as long as there is no problem. It is 429 when no voice minutes are left. Then `again` says when new ones come. If the signs stop, the server asks LiveKit whether you are still in the call, and gives the rest of the minutes back if you are not.
+`msLeft` is the time until the call has to end, in milliseconds. Every start gets 4 hours, so that only a forgotten call ends. The answer is 403 when the AI may not be in the room now: in an interview while it is off, before the start, after the finish, and as long as there is no problem. It is 429 when the voice minutes of the month are used up. Then `again` says when new ones come. You still get into a call that runs, also after a reload. If the signs stop, the server asks LiveKit whether you are still in the call, and stops counting if you are not.
 
 Errors from the AI also have a `code`: `AI_KEY_MISSING`, `AI_KEY_REJECTED`, `AI_MODEL_UNAVAILABLE`, `AI_LIMIT`, `AI_REFUSED` or `AI_FAILED`.
 
@@ -314,7 +314,7 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 | `POST /rooms/:roomId/call` | 20 in a minute |
 | `POST /rooms/:roomId/join` | 20 in a minute |
 | `POST /reminders/run` | 20 in a minute for everyone together |
-| `POST /api/livekit/token` | 20 in a minute. The minutes are on the page [Limits](/docs/limits#ai) |
+| `POST /api/livekit/token` | 20 in a minute. The minutes of a month are on the page [Limits](/docs/limits#ai) |
 | `POST /api/livekit/calls/:id/alive` | 30 in a minute |
 
 The code for a run has up to 150,000 characters and the input up to 10,000. Output and errors are cut at 50,000 characters each.

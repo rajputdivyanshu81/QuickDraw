@@ -51,7 +51,7 @@ An AI interviewer can talk with the candidate while you watch. It hears the cand
 2. Look at the list under the switch. It says what is still missing:
    - **An AI key** in this browser. Add it in [Settings](https://quick-draw-ai.vercel.app/settings).
    - **A problem.** Choose a question, or show one.
-   - **Voice minutes.** All people share them. You see until when the AI can stay.
+   - **Voice minutes**, but only when the ones of this month are used up. All people share them. You see when new ones come.
 3. Press **Start interview**. Your window joins the AI call by itself. It only listens, so nobody asks for your microphone.
 4. The candidate presses **Join with microphone**. The AI greets them and begins.
 
@@ -60,7 +60,7 @@ While it runs:
 - **Pause AI** stops it when you want to talk. It hears and says nothing until you press **Go on**.
 - **Stop listening** takes you out of the AI call when the candidate is in it. The AI goes on with them, and you save about half of the voice minutes.
 - Other interviewers can press **Listen in**. Each listener uses voice minutes too.
-- **Finish** ends the AI call for everybody.
+- **Finish** ends the AI call for everybody. Until then the AI stays, also when the interview takes longer than planned.
 
 The AI hears only the candidate, not you. In the [video call](/docs/calls) of QuickDraw it stays quiet while somebody talks, but it may react to what the candidate answers you. So press **Pause AI** before a longer talk. With Meet or Zoom it cannot know who is talking, so there it only answers.
 

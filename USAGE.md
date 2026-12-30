@@ -87,9 +87,9 @@ If you use Meet or Zoom instead, choose **Open the room without video**.
 
 ### Let an AI ask the questions
 
-Turn on **AI interviewer** when you book the interview, or at the top of the interviewer tools in the room. Only interviewers can do this. It needs three things, and the list under the switch says what is missing: your own AI key, a problem, and voice minutes.
+Turn on **AI interviewer** when you book the interview, or at the top of the interviewer tools in the room. Only interviewers can do this. It needs your own AI key and a problem, and the list under the switch says what is missing.
 
-After **Start interview** the candidate presses **Join with microphone**. The AI hears them, sees their board, notes and code, and asks about them. It gives small hints but never the answer. It does not hear you, so press **Pause AI** when you want to talk with the candidate yourself. **Finish** ends it.
+After **Start interview** the candidate presses **Join with microphone**. The AI hears them, sees their board, notes and code, and asks about them. It gives small hints but never the answer. It does not hear you, so press **Pause AI** when you want to talk with the candidate yourself. It stays until you press **Finish**, however long the interview takes.
 
 ### Interview as a team
 
@@ -144,7 +144,7 @@ The built-in LLD problems have more help: **I'm stuck** gives one small hint at 
 
 ## Use AI
 
-Open **Settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback, hints for DSA problems and the AI interviewer with voice, which sees your work. With the voice you can practise 45 minutes a day.
+Open **Settings** and add your own Claude, OpenAI, Grok or Groq key. It is saved in your browser. Then you can use the assistant in a room, written feedback, hints for DSA problems and the AI interviewer with voice, which sees your work. You can talk with it as long as you want.
 
 The assistant can read class diagrams, sequence diagrams and arrows that join two shapes. They are sent to the AI company with each question. It cannot see pictures, handwriting or loose arrows. A candidate in an interview does not have the assistant.
 

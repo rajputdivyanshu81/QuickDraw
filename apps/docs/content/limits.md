@@ -80,9 +80,9 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | AI hints for a DSA problem | 10 in a minute |
 | What an AI hint reads | The problem, 12,000 characters of your code and 1,500 of the last result |
 | What the AI interviewer reads | 8,000 characters of the board, 8,000 of the code, 4,000 of the notes and 3,000 of the problem, but not more than 16,000 together |
-| AI interviewer with voice, in practice | 45 minutes a day for each person. All people together have about 3,000 minutes a month, in equal parts for each day. |
-| AI interviewer with voice, in an interview | 30 minutes longer than the round, or 2 hours without a round. It is shorter when fewer minutes of the month are left. |
-| Minutes of the month that practice cannot use up | 1,000, so that interviews always have some |
+| AI interviewer with voice | No limit for a person, a day or an interview. A call that everybody forgot ends after 4 hours. |
+| Voice minutes of all people together | 5,000 in a month, because the voice service gives us so many. Practice can start until 3,750 of them are used, and interviews until the end. |
+| Calls with the AI interviewer at the same time | 100 connections in all. The AI is one of them in every call, so this is enough for about 50 people who practise. |
 
 Each person in a call with the AI interviewer uses minutes. An interviewer who listens for an hour uses as many as the candidate.
 
