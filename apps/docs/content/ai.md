@@ -60,7 +60,8 @@ As long as you want. There is no limit for a person, a day, a round or an interv
 
 - In an interview the AI stays until an interviewer turns it off or presses **Finish**, also when the interview takes longer than planned.
 - If you do and say nothing for 5 minutes in practice, the app asks if you are still there. Move the mouse, and it stays. Without an answer, the call ends a minute later.
-- A call that everybody forgot ends after 4 hours. The AI says so 2 minutes before, and you can start it again at once.
+- Every call ends after 4 hours, because somebody may have forgotten it. The AI says so 2 minutes before. You can start it again at once, but then it does not remember what you said.
+- Each answer needs the whole talk, so the longer you talk, the more an answer costs at your AI provider. If it is too much for the limit of your key, the AI gets only the newest part and forgets the beginning. Free keys often have a small limit. For a long interview, use a key with credit.
 
 The voice service gives QuickDraw a number of minutes for each month, and [all people share them](/docs/limits#ai). When they are used up, nobody can start a new call, and the app says when new ones come. QuickDraw does not end a call that runs, and you can come back into it after a reload. The last quarter of the minutes is only for interviews.
 

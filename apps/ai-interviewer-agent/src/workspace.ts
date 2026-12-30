@@ -208,7 +208,8 @@ export class WorkspaceInterviewer extends voice.Agent {
    * Returns false when there is nothing to leave out.
    */
   useLess(): boolean {
-    if (this.isBrief || this.chatCtx.items.length <= NEWEST + 1) return false; // one of them is the instructions
+    const said = this.chatCtx.items.filter((item) => item.type === 'message' && item.role !== 'system');
+    if (this.isBrief || said.length <= NEWEST) return false;
     this.isBrief = true;
     return true;
   }

@@ -48,9 +48,12 @@ const HINTS = {
   practice: 'They are practising, so help them when they are stuck or ask for help, one small step at a time: first a question that leads there, then the place to look at, then the idea. Explain the whole solution only when they ask for it, in words.',
 };
 
-/** Said two minutes before the end of a call, and at its end. Only a call that everybody forgot gets there. */
+/** Said two minutes before the end of a call, and at its end. */
 export const TIME_TEXTS = {
-  practice: { warning: 'Just so you know, we have two minutes left.', goodbye: 'Our time is up. Thank you for practising with me. Goodbye!' },
+  practice: {
+    warning: 'This call ends in two minutes. You can start me again right after that.',
+    goodbye: 'This call ends now. Thank you for practising with me. Goodbye!',
+  },
   interview: {
     warning: 'Just so you know, I can stay for two more minutes.',
     goodbye: 'My time is up, so I have to leave now. Thank you for talking with me. Please go on with your interviewer.',

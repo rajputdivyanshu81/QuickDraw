@@ -11,7 +11,11 @@ The first version of this decision shared the minutes out. Whoever practised had
 ## Decision
 **Nobody has a limit.** There is none for a person, a day, a round or an interview. The AI stays until it is turned off, until **Finish**, or until everybody has left.
 
-**Only a call that everybody forgot ends by itself,** after 4 hours. Every start gets the whole time, also a reload, and the AI follows the newest one. So people who are still there do not notice it.
+**Every call ends after 4 hours,** so that one that everybody forgot does not use up the month. Each start gets the whole time, also a reload, and the AI follows the newest one. Somebody who talks for that long without a reload hears a warning and a goodbye. They can start again at once, but the AI has forgotten the talk then.
+
+**A long call works as well as a short one.** Two things got worse with every minute:
+- LiveKit's loops kept each piece of sound until the call ended, about 800 MB an hour. The agent has its own `Promise.race` for that (`race.ts`).
+- Each answer needs the whole talk. After a while one request alone was over the limit of a small AI key, and the AI never answered again. From then on it gets only the newest 20 messages now, and the refused question is asked once more by itself. With a Claude key, the part that the next request repeats is marked, so that it costs much less.
 
 **In practice the app asks "Are you still there?" after 5 quiet minutes,** and leaves one minute later. Moving the mouse is an answer. In interviews it does not ask, because people think.
 
@@ -42,6 +46,7 @@ The first version of this decision shared the minutes out. Whoever practised had
 - The free plan also has only 100 connections at the same time, and our agent is one of them in every call.
 - LiveKit does not say whether our agent uses minutes too. We count only people. If a test call shows twice as many minutes at LiveKit, set `VOICE_MINUTES_PER_MONTH` to 2500.
 - Deepgram costs more than LiveKit when many people talk. We do not count that, and nothing here holds it down.
+- The longer a talk is, the more each answer costs on the key of the person. A free key with a small limit for each minute is not enough for a long interview, also when the AI gets less of the talk.
 - Months are those of UTC. In India a new one starts at 5:30 in the morning.
 - After an interview, a call with only one person left in it closes two minutes after they leave.
 - Put this live in this order: the migration, every running agent, the API, the site. An old agent does not know when a call ends. The site then leaves at the end, but without a goodbye.
