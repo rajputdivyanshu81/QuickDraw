@@ -31,6 +31,8 @@ const otherEvents = (content: string) => [{ delta: { role: 'assistant', content 
 
 let server: Server, baseURL = '';
 let status: number, answer: (body: any) => string | Promise<string>;
+/** More messages in one request are over the limit of the key. */
+let mostMessages: number;
 const requests: { url?: string; key?: unknown; body: any }[] = [];
 beforeAll(async () => {
   initializeLogger({ pretty: false, level: 'silent' });
@@ -39,8 +41,9 @@ beforeAll(async () => {
     for await (const chunk of req) text += chunk;
     const body = JSON.parse(text);
     requests.push({ url: req.url, key: req.headers['x-api-key'], body });
-    if (status !== 200) {
-      res.writeHead(status, { 'content-type': 'application/json', 'x-should-retry': 'false' });
+    const code = body.messages.length > mostMessages ? 413 : status;
+    if (code !== 200) {
+      res.writeHead(code, { 'content-type': 'application/json', 'x-should-retry': 'false' });
       return res.end(JSON.stringify({ error: { type: 'error', message: `Something is wrong with ${good.apiKey}` } }));
     }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -52,6 +55,7 @@ beforeAll(async () => {
 afterAll(() => { server.close(); });
 beforeEach(() => {
   status = 200;
+  mostMessages = Infinity;
   answer = () => 'Why is Car a class?';
   requests.length = 0;
 });
@@ -205,6 +209,50 @@ it.each([
     }
   });
 });
+
+it.each(MODELS)('%s %s: a talk that is too long for the key goes on with its newest part', async (provider, model) => {
+  const chatCtx = llm.ChatContext.empty();
+  for (let i = 1; i <= 30; i++) {
+    chatCtx.addMessage({ role: 'assistant', content: `Question ${i}.` });
+    chatCtx.addMessage({ role: 'user', content: `Reply ${i}.` });
+  }
+  const agent = new WorkspaceInterviewer(
+    { instructions: 'the rules', chatCtx, llm: createLlm({ ...good, provider, model }, baseURL) },
+    (isBrief) => (isBrief ? 'work and less talk' : 'work and all of the talk'),
+  );
+  const session = new voice.AgentSession(), changed: boolean[] = [];
+  session.on(voice.AgentSessionEventTypes.Error, () => changed.push(agent.useLess()));
+  await session.start({ agent });
+  const ask = async (userInput: string) => {
+    requests.length = 0;
+    await session.generateReply({ userInput }).waitForPlayout();
+    return requests.map(({ body }) => JSON.stringify(body));
+  };
+  try {
+    await withFailures(async () => {
+      mostMessages = 30;
+      const [refused, second, ...more] = await ask('Look here.');
+      expect(more).toEqual([]);
+      for (const part of ['the rules', 'work and all of the talk', 'Question 1.', 'Reply 30.', 'Look here.']) expect(refused).toContain(part);
+      for (const part of ['the rules', 'work and less talk', 'Reply 30.', 'Look here.']) expect(second).toContain(part);
+      for (const part of ['Question 1.', 'Reply 20.']) expect(second).not.toContain(part);
+      expect(session.history.items.at(-1)).toMatchObject({ role: 'assistant', content: ['Why is Car a class?'] });
+
+      // From then on it is short at once
+      const [next, ...others] = await ask('And here.');
+      expect(others).toEqual([]);
+      for (const part of ['the rules', 'work and less talk', 'Look here.', 'Why is Car a class?', 'And here.']) expect(next).toContain(part);
+      expect(changed).toEqual([true]);
+
+      // Still too much: it does not ask again and again
+      mostMessages = 5;
+      expect(await ask('And there.')).toHaveLength(1);
+      expect(changed).toEqual([true, false]);
+    });
+  } finally {
+    await session.close();
+  }
+}, 20_000);
 
 it('listens again after an answer that was refused, empty or taken back, or it would never speak first again', async () => {
   const session = new voice.AgentSession(), errors = vi.fn();

@@ -201,6 +201,12 @@ describe('how the AI reads it', () => {
     expect(describeWork({ work: read({}), at: 0 }, about)).not.toContain('Changed');
   });
 
+  it('knows when it sees only a part of the talk', () => {
+    const about = { topic: { round: 'lld' as const }, info: PRACTICE, minutes: 90 };
+    expect(describeWork(undefined, { ...about, isBrief: true })).toContain('been talking for 90 minutes. You see only the newest part of that talk');
+    expect(describeWork(undefined, about)).not.toContain('newest part');
+  });
+
   it('leaves out what does not belong there', () => {
     // Nobody opened the notes, and system design has no code
     expect(say({}, { round: 'hld' })).not.toMatch(/Notes|Code/);

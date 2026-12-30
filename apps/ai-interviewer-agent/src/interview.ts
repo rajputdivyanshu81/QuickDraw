@@ -181,11 +181,11 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   console.log(`Starting AI ${topic.round} interview for ${identity}`);
 
   const boardMemory = new BoardMemory();
-  const describe = () => {
+  const describe = (isBrief: boolean) => {
     const snapshot = workspace.of(identity);
     if (snapshot) boardMemory.look(snapshot.work.diagram);
     const changes = snapshot && boardMemory.changes(snapshot.work.diagram);
-    return describeWork(snapshot, { topic, info, minutes: Math.floor((Date.now() - startedAt) / 60_000), changes });
+    return describeWork(snapshot, { topic, info, minutes: Math.floor((Date.now() - startedAt) / 60_000), changes, isBrief });
   };
   // The last picture of an empty board is from before it was empty
   const picture = () => (workspace.of(identity)?.work.diagram ? boardPicture.url : undefined);
@@ -235,8 +235,11 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     if (error.recoverable) return;
     if (error.type === 'tts_error' && ++voiceFailures >= VOICE_FAILURES_IN_A_ROW) void leave('The voice service failed');
     if (error.type !== 'llm_error') return;
+    const reason = troubleFrom(error.error);
+    // The same question is asked again by itself then
+    if (reason === 'limit' && agent.useLess()) return;
     if (mayBeThePicture(error.error)) boardPicture.forget();
-    setTrouble(troubleFrom(error.error));
+    setTrouble(reason);
     toldAboutTrouble ||= say(PROBLEM_TEXTS[kind]);
   });
   session.on(voice.AgentSessionEventTypes.ConversationItemAdded, ({ item }) => {

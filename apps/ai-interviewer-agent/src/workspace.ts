@@ -13,6 +13,8 @@ export const LIMITS = { diagram: 8_000, code: 8_000, notes: 4_000, problem: 3_00
 const MAX_MESSAGE_CHARS = 40_000;
 /** The whole board is in the message too, so this is only what to look at first. */
 const MAX_CHANGES_CHARS = 1_000;
+/** So many messages stay when a long talk is too much for the AI key. */
+const NEWEST = 20;
 
 export interface Work {
   /** Practice only: the screen that is open. In an interview the server says what it is about. */
@@ -137,11 +139,13 @@ export interface About {
   minutes: number;
   /** What is new or gone on the board since the AI last spoke. */
   changes?: string[];
+  /** The AI gets only the newest part of the talk. */
+  isBrief?: boolean;
 }
 
 /** The work as a message for the AI. Everything a person wrote is inside a marked section. */
-export function describeWork(snapshot: Snapshot | undefined, { topic, info, minutes, changes = [] }: About, now = Date.now()): string {
-  const start = `Workspace now. You have been talking for ${minutes} minutes.`;
+export function describeWork(snapshot: Snapshot | undefined, { topic, info, minutes, changes = [], isBrief }: About, now = Date.now()): string {
+  const start = `Workspace now. You have been talking for ${minutes} minutes.${isBrief ? ' You see only the newest part of that talk, so never say that something was not mentioned.' : ''}`;
   if (!snapshot) return `${start} Their browser has not sent it yet, so you cannot see their work. Do not say that it is empty.`;
 
   const { work, at } = snapshot;
@@ -187,10 +191,26 @@ export const isAnswer = (item: { type: string; metrics?: { llmNodeTtft?: number 
 export class WorkspaceInterviewer extends voice.Agent {
   /** While this is true it hears nothing and answers nothing. Fixed texts with session.say still work. */
   isSilent = false;
+  private isBrief = false;
 
   /** `picture`: the board as a data URL, for a model that can see. */
-  constructor(options: voice.AgentOptions<unknown>, private readonly describe: () => string, private readonly picture: () => string | undefined = () => undefined) {
+  constructor(
+    options: voice.AgentOptions<unknown>,
+    private readonly describe: (isBrief: boolean) => string,
+    private readonly picture: () => string | undefined = () => undefined,
+  ) {
     super(options);
+  }
+
+  /**
+   * For a key that refused a request because of its limit. Each request holds the whole talk, so a long one would never
+   * be answered again. From now on the AI gets only the newest part, also for the question that was just refused.
+   * Returns false when there is nothing to leave out.
+   */
+  useLess(): boolean {
+    if (this.isBrief || this.chatCtx.items.length <= NEWEST + 1) return false; // one of them is the instructions
+    this.isBrief = true;
+    return true;
   }
 
   // session.input.setAudioEnabled(false) stops nothing in this version of LiveKit: Deepgram would still get every word
@@ -210,6 +230,26 @@ export class WorkspaceInterviewer extends voice.Agent {
   override async llmNode(...[chatCtx, toolCtx, settings]: Parameters<voice.Agent['llmNode']>) {
     // An answer without words. LiveKit does not take null here: it would close a stream twice.
     if (this.isSilent) return new ReadableStream<string>({ start: (answer) => answer.close() });
-    return voice.Agent.default.llmNode(this, withWorkspace(chatCtx, this.describe(), this.picture()), toolCtx, settings);
+
+    const ask = async () => {
+      const talk = this.isBrief ? chatCtx.copy().truncate(NEWEST) : chatCtx;
+      const answer = await voice.Agent.default.llmNode(this, withWorkspace(talk, this.describe(this.isBrief), this.picture()), toolCtx, settings);
+      return answer!.getReader();
+    };
+    let words = await ask(), mayAskAgain = !this.isBrief;
+    return new ReadableStream<llm.ChatChunk | string>({
+      pull: async (answer) => {
+        let next = await words.read();
+        // A refused request ends without a word, after useLess() was called for it
+        if (next.done && mayAskAgain && this.isBrief) next = await (words = await ask()).read();
+        mayAskAgain = false;
+        if (next.done) answer.close();
+        else answer.enqueue(next.value);
+      },
+      cancel: (why) => {
+        mayAskAgain = false;
+        return words.cancel(why);
+      },
+    });
   }
 }

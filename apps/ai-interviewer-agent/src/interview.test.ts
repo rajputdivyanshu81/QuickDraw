@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { type JobContext, voice } from '@livekit/agents';
+import { type JobContext, llm, voice } from '@livekit/agents';
 import { ParticipantKind, RoomEvent } from '@livekit/rtc-node';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -283,6 +283,21 @@ describe('when the AI of the key fails', () => {
     expect(attributes(job).at(-1)).toEqual({ trouble: 'failed' });
     // The message of a provider can repeat the key
     expect(vi.mocked(console.error).mock.calls.flat().join()).not.toContain('gsk_');
+  });
+
+  it('says nothing when a long talk was over the limit, because the same question is asked again with less', async () => {
+    const job = fakeJob([person('u')]);
+    await job.run();
+    const talk = llm.ChatContext.empty();
+    for (let i = 0; i < 40; i++) talk.addMessage({ role: 'user', content: 'hm' });
+    await agent().updateChatCtx(talk);
+    fail(429);
+    expect(said()).toEqual([HLD_GREETING]);
+    expect(attributes(job)).toEqual([]);
+    // Less was still too much
+    fail(429);
+    expect(said()).toEqual([HLD_GREETING, PROBLEM_TEXTS.practice]);
+    expect(attributes(job)).toEqual([{ trouble: 'limit' }]);
   });
 
   it('interview: the candidate hears nothing about a key', async () => {

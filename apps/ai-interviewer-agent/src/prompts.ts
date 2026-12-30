@@ -59,7 +59,7 @@ export const TIME_TEXTS = {
 
 /** Said when the AI of the person's key does not answer. */
 export const PROBLEM_TEXTS = {
-  practice: 'I could not reach your AI provider. Please check your key and credit in AI settings, then start me again.',
+  practice: 'I could not reach your AI provider. Please look at my panel, it says what to do.',
   // The candidate can do nothing about the key. The interviewer sees the reason.
   interview: 'I have a technical problem, please go on with your interviewer.',
 };
