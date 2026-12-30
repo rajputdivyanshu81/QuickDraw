@@ -289,12 +289,14 @@ describe('when the AI of the key fails', () => {
     const job = fakeJob([person('u')]);
     await job.run();
     const talk = llm.ChatContext.empty();
-    for (let i = 0; i < 40; i++) talk.addMessage({ role: 'user', content: 'hm' });
+    for (let i = 1; i <= 40; i++) talk.addMessage({ role: 'user', content: 'hm', createdAt: i });
     await agent().updateChatCtx(talk);
+    // Of 40 messages 20 stay, and then 10
     fail(429);
+    fail(413);
     expect(said()).toEqual([HLD_GREETING]);
     expect(attributes(job)).toEqual([]);
-    // Less was still too much
+    // Less does not help either
     fail(429);
     expect(said()).toEqual([HLD_GREETING, PROBLEM_TEXTS.practice]);
     expect(attributes(job)).toEqual([{ trouble: 'limit' }]);

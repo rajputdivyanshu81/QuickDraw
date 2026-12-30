@@ -244,8 +244,8 @@ it.each([
 it.each(MODELS)('%s %s: a talk that is too long for the key goes on with its newest part', async (provider, model) => {
   const chatCtx = llm.ChatContext.empty();
   for (let i = 1; i <= 30; i++) {
-    chatCtx.addMessage({ role: 'assistant', content: `Question ${i}.` });
-    chatCtx.addMessage({ role: 'user', content: `Reply ${i}.` });
+    chatCtx.addMessage({ role: 'assistant', content: `Question ${i}.`, createdAt: 2 * i });
+    chatCtx.addMessage({ role: 'user', content: `Reply ${i}.`, createdAt: 2 * i + 1 });
   }
   const agent = new WorkspaceInterviewer(
     { instructions: 'the rules', chatCtx, llm: createLlm({ ...good, provider, model }, baseURL) },
@@ -254,31 +254,37 @@ it.each(MODELS)('%s %s: a talk that is too long for the key goes on with its new
   const session = new voice.AgentSession(), changed: boolean[] = [];
   session.on(voice.AgentSessionEventTypes.Error, () => changed.push(agent.useLess()));
   await session.start({ agent });
+  /** The requests for one question. */
   const ask = async (userInput: string) => {
     requests.length = 0;
     await session.generateReply({ userInput }).waitForPlayout();
-    return requests.map(({ body }) => JSON.stringify(body));
+    const sent = requests.map(({ body }) => JSON.stringify(body));
+    for (const body of sent) for (const part of ['the rules', userInput]) expect(body).toContain(part);
+    return sent;
   };
+  /** The first reply that is still there. */
+  const startOf = (body: string) => Number(/Reply (\d+)\./.exec(body)![1]);
   try {
     await withFailures(async () => {
-      mostMessages = 30;
-      const [refused, second, ...more] = await ask('Look here.');
-      expect(more).toEqual([]);
-      for (const part of ['the rules', 'work and all of the talk', 'Question 1.', 'Reply 30.', 'Look here.']) expect(refused).toContain(part);
-      for (const part of ['the rules', 'work and less talk', 'Reply 30.', 'Look here.']) expect(second).toContain(part);
-      for (const part of ['Question 1.', 'Reply 20.']) expect(second).not.toContain(part);
+      mostMessages = 24;
+      const first = await ask('Look here.');
+      expect(first.map(startOf)).toEqual([1, 16, 23]);
+      expect(first[0]).toContain('work and all of the talk');
+      for (const body of first.slice(1)) expect(body).toContain('work and less talk');
       expect(session.history.items.at(-1)).toMatchObject({ role: 'assistant', content: ['Why is Car a class?'] });
+      expect(changed).toEqual([true, true]);
 
-      // From then on it is short at once
+      // From then on it is short at once. It starts with the same words, or the cache of the provider would not help.
       const [next, ...others] = await ask('And here.');
-      expect(others).toEqual([]);
-      for (const part of ['the rules', 'work and less talk', 'Look here.', 'Why is Car a class?', 'And here.']) expect(next).toContain(part);
-      expect(changed).toEqual([true]);
+      expect([startOf(next!), others]).toEqual([23, []]);
+      for (const part of ['Look here.', 'Why is Car a class?']) expect(next).toContain(part);
 
-      // Still too much: it does not ask again and again
-      mostMessages = 5;
-      expect(await ask('And there.')).toHaveLength(1);
-      expect(changed).toEqual([true, false]);
+      // Never answered: it does not ask forever, and keeps the newest words
+      mostMessages = 0;
+      const last = await ask('And there.');
+      expect(last.length).toBeGreaterThan(1);
+      expect(last.at(-1)).toContain('And here.');
+      expect(changed.slice(2)).toEqual([...Array(last.length - 1).fill(true), false]);
     });
   } finally {
     await session.close();

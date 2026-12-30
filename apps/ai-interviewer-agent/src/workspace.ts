@@ -13,8 +13,8 @@ export const LIMITS = { diagram: 8_000, code: 8_000, notes: 4_000, problem: 3_00
 const MAX_MESSAGE_CHARS = 40_000;
 /** The whole board is in the message too, so this is only what to look at first. */
 const MAX_CHANGES_CHARS = 1_000;
-/** So many messages stay when a long talk is too much for the AI key. */
-const NEWEST = 20;
+/** So many messages of the talk always stay, also when it is too much for the AI key. */
+const FEWEST = 8;
 
 export interface Work {
   /** Practice only: the screen that is open. In an interview the server says what it is about. */
@@ -187,11 +187,14 @@ export function withWorkspace(chatCtx: llm.ChatContext, description: string, pic
 export const isAnswer = (item: { type: string; metrics?: { llmNodeTtft?: number } }): boolean =>
   item.type === 'message' && item.metrics?.llmNodeTtft !== undefined;
 
+const isRules = (item: llm.ChatItem) => item.type === 'message' && item.role === 'system';
+
 /** Shows the model the current workspace on every reply, without saving it to the conversation. */
 export class WorkspaceInterviewer extends voice.Agent {
   /** While this is true it hears nothing and answers nothing. Fixed texts with session.say still work. */
   isSilent = false;
-  private isBrief = false;
+  /** What was said before this moment is left out. */
+  private since = 0;
 
   /** `picture`: the board as a data URL, for a model that can see. */
   constructor(
@@ -204,13 +207,14 @@ export class WorkspaceInterviewer extends voice.Agent {
 
   /**
    * For a key that refused a request because of its limit. Each request holds the whole talk, so a long one would never
-   * be answered again. From now on the AI gets only the newest part, also for the question that was just refused.
-   * Returns false when there is nothing to leave out.
+   * be answered again. This leaves the older half out, and the refused question is asked again by itself.
+   * Returns false when too little is left for that.
    */
   useLess(): boolean {
-    const said = this.chatCtx.items.filter((item) => item.type === 'message' && item.role !== 'system');
-    if (this.isBrief || said.length <= NEWEST) return false;
-    this.isBrief = true;
+    const said = this.chatCtx.items.filter((item) => item.type === 'message' && !isRules(item) && item.createdAt >= this.since);
+    const newer = said.slice(-Math.ceil(said.length / 2)), start = newer[0]?.createdAt ?? 0;
+    if (newer.length < FEWEST || start <= this.since) return false;
+    this.since = start;
     return true;
   }
 
@@ -232,17 +236,19 @@ export class WorkspaceInterviewer extends voice.Agent {
     // An answer without words. LiveKit does not take null here: it would close a stream twice.
     if (this.isSilent) return new ReadableStream<string>({ start: (answer) => answer.close() });
 
+    let since = 0, mayAskAgain = true;
     const ask = async () => {
-      const talk = this.isBrief ? chatCtx.copy().truncate(NEWEST) : chatCtx;
-      const answer = await voice.Agent.default.llmNode(this, withWorkspace(talk, this.describe(this.isBrief), this.picture()), toolCtx, settings);
+      since = this.since;
+      const talk = new llm.ChatContext(chatCtx.items.filter((item) => isRules(item) || item.createdAt >= since));
+      const answer = await voice.Agent.default.llmNode(this, withWorkspace(talk, this.describe(since > 0), this.picture()), toolCtx, settings);
       return answer!.getReader();
     };
-    let words = await ask(), mayAskAgain = !this.isBrief;
+    let words = await ask();
     return new ReadableStream<llm.ChatChunk | string>({
       pull: async (answer) => {
         let next = await words.read();
         // A refused request ends without a word, after useLess() was called for it
-        if (next.done && mayAskAgain && this.isBrief) next = await (words = await ask()).read();
+        while (next.done && mayAskAgain && this.since > since) next = await (words = await ask()).read();
         mayAskAgain = false;
         if (next.done) answer.close();
         else answer.enqueue(next.value);
