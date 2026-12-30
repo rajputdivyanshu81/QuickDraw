@@ -2,13 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@clerk/nextjs";
-import { DisconnectReason } from "livekit-client";
+import { ConnectionError, ConnectionErrorReason, DisconnectReason } from "livekit-client";
 import { VOICE_ALIVE_MS, type VoiceAlive, type VoiceRefusal, type VoiceTicket } from "@repo/common/voice";
 import { HTTP_BACKEND } from "@/config";
 import { formatDate } from "@/lib/interview-labels";
 
 const FAILED = "Could not start the AI interviewer";
-const TIME_OVER = "The time of this call is over, so the AI interviewer has left.";
+const TIME_OVER = "The time of this call is over, so the AI interviewer has left. You can start it again.";
+const NOT_LET_IN = "The voice service did not let you in. Try again in a minute. If that does not help, its minutes for this month may be used up.";
+/** The person or the server ended it, so nothing went wrong. */
+const ON_PURPOSE = [ConnectionErrorReason.Cancelled, ConnectionErrorReason.LeaveRequest];
 /** The AI ends the call at the same moment, and sometimes a little earlier. */
 const NEAR_END_MS = 15_000;
 /** Logins are valid for a minute. A page that closes cannot get a new one, so a fresh one is always at hand. */
@@ -21,8 +24,8 @@ interface VoiceCall extends Pick<VoiceTicket, "token" | "url"> {
 }
 
 /**
- * One call with the AI interviewer. All people share the voice minutes of a month, so the server is told every minute
- * that this person is still there, and once when they leave. Otherwise it would keep their minutes free for longer.
+ * One call with the AI interviewer. All people share the voice minutes of a month, so the server counts them. It is told
+ * every minute that this person is still there, and once when they leave.
  */
 export function useVoiceCall(roomId: string) {
     const { getToken } = useAuth();
@@ -122,5 +125,10 @@ export function useVoiceCall(roomId: string) {
         else leave("The connection to the AI interviewer broke off. Start it again to go on.");
     }, [endsAt, leave]);
 
-    return { call, isStarting, message, start, leave, onDisconnected };
+    /** LiveKit says this after `onDisconnected`. A microphone that does not work comes here too, and the panel tells that. */
+    const onError = useCallback((error: Error) => {
+        if (error instanceof ConnectionError && !ON_PURPOSE.includes(error.reason)) leave(NOT_LET_IN);
+    }, [leave]);
+
+    return { call, isStarting, message, start, leave, onDisconnected, onError };
 }

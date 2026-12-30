@@ -67,9 +67,9 @@ it("names interviews with and without a question", () => {
 });
 
 describe("the AI interviewer, once it is on", () => {
-    const all = { phase: phaseOf({ startedAt: "2026-01-01", endedAt: null }), paused: false, hasProblem: true, hasKey: true, voice: { minutes: 45, again: null } };
+    const all = { phase: phaseOf({ startedAt: "2026-01-01", endedAt: null }), paused: false, hasProblem: true, hasKey: true, voice: { again: null } };
     const planned = { ...all, phase: phaseOf({ startedAt: null, endedAt: null }) };
-    const noMinutes = { minutes: 0, again: "2027-01-01T00:00:00Z" };
+    const noMinutes = { again: "2027-01-01T00:00:00Z" };
 
     it.each([
         [all, "Ready. The candidate can join with one click."],

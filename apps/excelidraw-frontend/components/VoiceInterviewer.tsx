@@ -34,6 +34,8 @@ import { Notice } from './Notice';
 const NO_AI_MS = 60_000;
 /** Whoever practises and does or says nothing for this long is asked, and then has a minute to answer. */
 const QUIET_MS = 5 * 60_000, ANSWER_MS = 60_000;
+/** The end of a call is only shown when it is this near. Almost no call gets there. */
+const NEAR_END_MS = 5 * 60_000;
 /** How often to look whether the work changed. */
 const LOOK_MS = 500;
 /** A picture waits until nothing changed for this long. */
@@ -112,7 +114,7 @@ export function VoiceInterviewer(props: VoiceInterviewerProps) {
 
 /** A button in the rail, and beside it the call in a small panel. */
 function Interviewer({ roomId, interview, offered = true, getWork, getPicture }: VoiceInterviewerProps) {
-  const { call, isStarting, message, start, leave, onDisconnected } = useVoiceCall(roomId);
+  const { call, isStarting, message, start, leave, onDisconnected, onError } = useVoiceCall(roomId);
   const [showUI, setShowUI] = useState(true);
   const { active: ai } = useAiSettings();
   const [needsKey, setNeedsKey] = useState(false);
@@ -192,6 +194,7 @@ function Interviewer({ roomId, interview, offered = true, getWork, getPicture }:
             video={false}
             data-lk-theme="default"
             onDisconnected={onDisconnected}
+            onError={onError}
           >
             <Sound onlyAi={inVideoCall || videoCall.external} />
             {who !== 'interviewer' && inVideoCall && <SameMicrophone microphone={videoCall.microphone} />}
@@ -383,7 +386,7 @@ function LeaveWithoutAi({ why, onLeave }: { why: string; onLeave: (why: string) 
   return null;
 }
 
-/** Somebody who went away would use up the minutes of all people. Not in an interview, where a person watches the time. */
+/** Somebody who went away would use up the minutes of all people. Not in an interview, where people sit quiet and think. */
 function StillThere({ onLeave }: { onLeave: (why: string) => void }) {
   const { localParticipant } = useLocalParticipant();
   const isSpeaking = useIsSpeaking(localParticipant);
@@ -423,6 +426,7 @@ function MinutesLeft({ endsAt }: { endsAt: number }) {
     const timer = setInterval(() => setNow(Date.now()), 10_000);
     return () => clearInterval(timer);
   }, []);
+  if (endsAt - now > NEAR_END_MS) return null;
   const minutes = Math.max(1, Math.ceil((endsAt - now) / 60_000));
   return <p className="text-[13px] text-muted">{minutes === 1 ? 'Less than a minute left' : `Up to ${minutes} minutes left`}</p>;
 }

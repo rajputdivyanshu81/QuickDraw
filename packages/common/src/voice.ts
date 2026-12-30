@@ -14,7 +14,7 @@ export interface VoiceTicket {
     call: { id: string; msLeft: number };
 }
 
-/** `again` is there when no voice minutes are left: new ones come then. */
+/** `again` is there when the voice minutes of the month are used up: new ones come then. */
 export interface VoiceRefusal {
     message: string;
     again?: string;

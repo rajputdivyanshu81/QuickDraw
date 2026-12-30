@@ -38,9 +38,11 @@ const LISTEN_IN = "Somebody has to press Listen in in the window of the room";
 const interview = (change: Partial<LiveInterview> = {}): LiveInterview => ({
     roomId: 7, mode: "company", role: "INTERVIEWER", track: null, problemId: null, question: null, shownProblem: { screen: "dsa", problemId: "two-sum" },
     roundMinutes: 60, stage: "CLARIFY", stageEndsAt: null, startedAt: "2026-12-28T10:00:00Z", endedAt: null, workLocksAt: null,
-    aiEnabled: true, aiPaused: false, voice: { minutes: 45, again: null }, revealedHints: 0, pausedSeconds: null, createdAt: "2026-12-28T09:00:00Z",
+    aiEnabled: true, aiPaused: false, voice: { again: null }, revealedHints: 0, pausedSeconds: null, createdAt: "2026-12-28T09:00:00Z",
     title: "Backend round", startsAt: null, candidateNotes: null, cancelledAt: null, followUps: [], followUpCount: 0, ...change,
 });
+/** The voice minutes of the month are used up. */
+const usedUp = { voice: { again: "2027-01-01T00:00:00Z" } };
 const answer = (change?: Partial<LiveInterview>): InterviewDetails => ({ interview: interview(change), reviews: [], members: [] });
 /** What the server has now, as each request tells it. */
 const serverHas = (change?: Partial<LiveInterview>) => {
@@ -158,21 +160,26 @@ it("in the own window: a chosen question does not change, so the socket causes n
     expect(button("Go on")).toBeDefined();
 });
 
-it("in the own window: the quick first answer does not take the voice minutes away, even when it comes last", async () => {
+it("in the own window: the quick first answer does not hide that no voice minutes are left, even when it comes last", async () => {
     let quick!: (answer: InterviewDetails) => void;
+    serverHas(usedUp);
     mocks.api.getInterview.mockReturnValue(new Promise((resolve) => { quick = resolve; }));
     await show(<InterviewerConsole roomId="7" />);
-    expect(has("Voice minutes: until")).toBe(true);
+    expect(has("No voice minutes left.")).toBe(true);
     // As it comes over the network: without the field
     await act(async () => quick(JSON.parse(JSON.stringify({ interview: interview({ voice: undefined, title: "New title" }) }))));
-    expect([has("Voice minutes: until"), has("New title")]).toEqual([true, true]);
+    expect([has("No voice minutes left."), has("New title")]).toEqual([true, true]);
 });
 
-it("on its page: planned before the start, with the voice minutes that the report leaves out", async () => {
-    serverHas({ startedAt: null, shownProblem: null, track: "LLD", problemId: "parking-lot" });
+it("on its page: planned before the start, and says when no voice minutes are left, which the report leaves out", async () => {
+    const planned = { startedAt: null, shownProblem: null, track: "LLD", problemId: "parking-lot" } as const;
+    serverHas(planned);
     await show(<InterviewDetail roomId="7" />);
-    expect([toggle()!.checked, toggle()!.disabled, has("Voice minutes: enough for 45 minutes"), has("Starts with the interview.")]).toEqual([true, false, true, true]);
+    expect([toggle()!.checked, toggle()!.disabled, has("voice minutes"), has("Starts with the interview.")]).toEqual([true, false, false, true]);
     expect(button("Pause AI")).toBeUndefined();
+    serverHas({ ...planned, ...usedUp });
+    await show(<InterviewDetail key="later" roomId="7" />);
+    expect([has("No voice minutes left."), has("Waits for new voice minutes.")]).toEqual([true, true]);
 });
 
 it("on its page after the start: can only be turned off, and a failed off can be tried again", async () => {
@@ -194,7 +201,7 @@ it("a candidate gets no switch, no list and no pause, wherever they are", async 
         serverHas({ role: "CANDIDATE", startedAt });
         await show(<InterviewDetail key={startedAt} roomId="7" />);
         expect(has("Backend round")).toBe(true);
-        expect([toggle(), button("Pause AI"), has("AI key"), has("Voice minutes")]).toEqual([null, undefined, false, false]);
+        expect([toggle(), button("Pause AI"), has("AI key"), has("oice minutes")]).toEqual([null, undefined, false, false]);
         await show(<InterviewerConsole key={startedAt} roomId="7" />);
         expect(has("Only the interviewers can open this window.")).toBe(true);
         expect(toggle()).toBeNull();

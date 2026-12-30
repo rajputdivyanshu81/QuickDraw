@@ -13,7 +13,7 @@ import { AiSwitch } from "./AiSwitch";
 
 type Props = React.ComponentProps<typeof AiSwitch>;
 const NOW = Date.parse("2026-12-28T10:00:00Z");
-const running = { aiEnabled: true, aiPaused: false, voice: { minutes: 45, again: null }, startedAt: "2026-12-28T09:50:00Z", endedAt: null };
+const running = { aiEnabled: true, aiPaused: false, voice: { again: null }, startedAt: "2026-12-28T09:50:00Z", endedAt: null };
 const planned = { ...running, startedAt: null };
 const finished = { ...running, endedAt: "2026-12-28T09:59:00Z" };
 
@@ -28,7 +28,6 @@ const press = (target: HTMLElement) => act(async () => target.click());
 const status = () => box.querySelector("[role=status]")!.textContent;
 /** Each thing that the AI needs, with + for what is there and - for what is missing. */
 const needs = () => [...box.querySelectorAll("li")].map((li) => `${li.querySelector("[aria-label=Ready]") ? "+" : "-"} ${li.textContent}`);
-const time = (minutes: number) => new Date(NOW + minutes * 60_000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -54,7 +53,7 @@ it("off: says what it does, and turning it on takes away an old pause", async ()
 it("before the start: starts with the interview, and lists what it needs", async () => {
     await show(planned, { place: "page" });
     expect(status()).toBe("Starts with the interview.");
-    expect(needs()).toEqual(["+ Your AI key", "+ Problem: Two Sum", "+ Voice minutes: enough for 45 minutes"]);
+    expect(needs()).toEqual(["+ Your AI key", "+ Problem: Two Sum"]);
     expect(button("Pause AI")).toBeUndefined();
     await show(planned, { problem: null });
     expect(status()).toBe("Starts with the interview, once you show a problem.");
@@ -64,7 +63,7 @@ it("while the interview runs: says what is missing, and notices a key from anoth
     const saved = localStorage.getItem("quickdraw:ai:me")!;
     removeAiSettings("me", "anthropic");
     const again = "2027-01-01T00:00:00Z";
-    await show({ voice: { minutes: 0, again } }, { problem: null });
+    await show({ voice: { again } }, { problem: null });
     expect(status()).toBe("Waits for new voice minutes.");
     expect(needs()).toEqual(["- No AI key in this browser. Add your AI key", "- Show a problem first", `- No voice minutes left. New ones come on ${formatDate(again)}.`]);
     // In the same tab it would end the calls of the room
@@ -79,19 +78,12 @@ it("while the interview runs: says what is missing, and notices a key from anoth
     localStorage.setItem("quickdraw:ai:me", saved);
     await act(async () => window.dispatchEvent(new StorageEvent("storage", { key: "quickdraw:ai:me" })));
     expect(status()).toBe("Ready. The candidate can join with one click.");
-    expect(needs()).toEqual(["+ Your AI key", "+ Problem: Two Sum", `+ Voice minutes: until ${time(45)}`]);
+    expect(needs()).toEqual(["+ Your AI key", "+ Problem: Two Sum"]);
 });
 
-it("the end of the voice minutes does not jump with each answer, but follows a real change", async () => {
-    await show({ voice: { minutes: 45, again: null } });
-    vi.setSystemTime(NOW + 15_000);
-    await show({ voice: { minutes: 44, again: null } });
-    expect(needs()[2]).toBe(`+ Voice minutes: until ${time(45)}`);
-    await show({ voice: { minutes: 20, again: null } });
-    expect(needs()[2]).toBe(`+ Voice minutes: until ${time(20)}`);
-    // An older server says nothing about it
+it("the first answer of the server says nothing about the voice, and nothing is missing then", async () => {
     await show({ voice: undefined });
-    expect(needs()).toHaveLength(2);
+    expect([needs(), status()]).toEqual([["+ Your AI key", "+ Problem: Two Sum"], "Ready. The candidate can join with one click."]);
 });
 
 it("a server without AI voice: cannot be turned on, only off", async () => {

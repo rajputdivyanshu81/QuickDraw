@@ -28,7 +28,7 @@ import { FOOTER, stopReminders, syncReminders, syncRemindersLater } from './remi
 import { averageScore, pickScores } from './scores.js';
 import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
-import { interviewMinutes } from './voice-minutes.js';
+import { noMinutesUntil } from './voice-minutes.js';
 import { limitOf } from './shared.js';
 
 interface InterviewsRouterOptions {
@@ -244,10 +244,10 @@ async function loadMembers(roomId: number) {
     return rows.map(row => ({ userId: row.userId, name: row.user.name, role: row.role }));
 }
 
-/** How long the AI could talk in this interview, for the list beside its switch. null when this server has no voice for it. */
-async function loadVoice({ userId, roomId, role, mode, interview: { room, setup } }: Viewer) {
+/** `again`: when new voice minutes come, if there are none for this interview now. null when this server has no voice for the AI. */
+async function loadVoice({ userId, roomId, role, mode }: Viewer) {
     if (mode !== 'company' || !canControlInterview(role)) return undefined;
-    return isVoiceReady() ? interviewMinutes(userId, roomId, { adminId: room.adminId, roundMinutes: readSetup(setup).roundMinutes }) : null;
+    return isVoiceReady() ? { again: await noMinutesUntil({ userId, roomId, isInterview: true }) } : null;
 }
 
 async function acceptInvite(userId: string, token: string) {

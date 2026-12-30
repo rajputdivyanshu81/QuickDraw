@@ -19,14 +19,9 @@ services:
         sync: false
       - key: LIVEKIT_API_SECRET
         sync: false
-      # Optional. Limits for the AI voice. Without them: 4000 minutes a month for everybody, and 45 a day for one person who practises
+      # What the free plan of LiveKit has for all people together. Without this there is no limit, as with a LiveKit server of our own
       - key: VOICE_MINUTES_PER_MONTH
-        sync: false
-      - key: VOICE_MINUTES_PER_PERSON
-        sync: false
-      # Optional. Clerk ids of people without these limits
-      - key: VOICE_UNLIMITED_USERS
-        sync: false
+        value: "5000"
       - key: STREAM_API_KEY
         sync: false
       - key: STREAM_API_SECRET

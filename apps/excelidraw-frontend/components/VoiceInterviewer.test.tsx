@@ -8,8 +8,9 @@ const lk = vi.hoisted(() => ({
     sendFile: vi.fn(async (_file: File, _options: object) => { }),
     agent: undefined as { identity: string } | undefined,
     isSpeaking: false,
-    /** What LiveKit calls when the connection ends. */
+    /** What LiveKit calls when the connection ends, and when it could not connect. */
     ended: (_reason?: number) => { },
+    failed: (_error: Error) => { },
     login: 'jwt',
     state: 'listening',
     /** The other people in the call, and what the server wrote into it. */
@@ -38,8 +39,8 @@ vi.mock('@livekit/components-react', () => {
         off: () => { }
     };
     return {
-        LiveKitRoom: ({ children, onDisconnected, audio }: { children: React.ReactNode; onDisconnected: (reason?: number) => void; audio: unknown }) => {
-            Object.assign(lk, { ended: onDisconnected, audio });
+        LiveKitRoom: ({ children, onDisconnected, onError, audio }: { children: React.ReactNode; onDisconnected: (reason?: number) => void; onError: (error: Error) => void; audio: unknown }) => {
+            Object.assign(lk, { ended: onDisconnected, failed: onError, audio });
             return <div data-testid="call">{children}</div>;
         },
         RoomAudioRenderer: () => <i data-sound="everybody" />,
@@ -58,7 +59,7 @@ vi.mock('@livekit/components-react', () => {
     };
 });
 
-import { DisconnectReason } from 'livekit-client';
+import { ConnectionError, DisconnectReason } from 'livekit-client';
 import { VoiceInterviewer } from './VoiceInterviewer';
 import { RoomCallContext, type RoomCall } from './call/call-context';
 import { AI_KEY_TOPIC, removeAiSettings, saveAiSettings } from '@/lib/ai-settings';
@@ -96,8 +97,8 @@ beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('fetch', fetchMock);
-    ticket = { ok: true, body: { token: 't', url: 'wss://x', call: { id: 'c1', msLeft: 45 * MINUTE } } };
-    msLeft = 45 * MINUTE;
+    ticket = { ok: true, body: { token: 't', url: 'wss://x', call: { id: 'c1', msLeft: 240 * MINUTE } } };
+    msLeft = 240 * MINUTE;
     fetchMock.mockImplementation(async (url: string) => url.endsWith('/token')
         ? { ok: ticket.ok, json: async () => ticket.body }
         : { ok: true, json: async () => ({ msLeft }) });
@@ -754,12 +755,12 @@ it('not offered on this screen: a call that is starting still starts', async () 
 });
 
 it('no minutes left: says so, and when new ones come', async () => {
-    ticket = { ok: false, body: { message: 'You have used your 45 minutes with the AI interviewer for today.', again: '2027-03-02T00:00:00.000Z' } };
+    ticket = { ok: false, body: { message: 'The voice minutes for practice in this month are used up. All people share them.', again: '2027-04-01T00:00:00.000Z' } };
     await show();
     await start();
     expect(inCall()).toBe(false);
-    const when = new Date('2027-03-02T00:00:00.000Z').toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-    expect(box.textContent).toContain(`for today. New ones come on ${when}.`);
+    const when = new Date('2027-04-01T00:00:00.000Z').toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    expect(box.textContent).toContain(`All people share them. New ones come on ${when}.`);
 });
 
 it('tells the server every minute that the person is still there, and once that they left', async () => {
@@ -813,8 +814,9 @@ it('ends when its time is over, and follows what the server says about it', asyn
     ticket.body = { token: 't', url: 'wss://x', call: { id: 'c1', msLeft: 10 * MINUTE } };
     msLeft = 5 * MINUTE;
     await start();
-    expect(box.textContent).toContain('Up to 10 minutes left');
+    expect(box.textContent).not.toContain('left');
     await pass(MINUTE);
+    expect(box.textContent).toContain('Up to 5 minutes left');
     msLeft = 4 * MINUTE; await pass(MINUTE);
     msLeft = 3 * MINUTE; await pass(MINUTE);
     msLeft = 2 * MINUTE; await pass(MINUTE);
@@ -823,6 +825,38 @@ it('ends when its time is over, and follows what the server says about it', asyn
     await pass(MINUTE);
     expect(inCall()).toBe(false);
     expect(box.textContent).toContain('The time of this call is over');
+});
+
+it('no call shows an end that is hours away', async () => {
+    lk.agent = agent;
+    await show(as('interviewer'));
+    await start();
+    await pass(200 * MINUTE);
+    expect(inCall()).toBe(true);
+    expect(box.textContent).not.toContain('minutes left');
+});
+
+it('LiveKit does not let somebody in: says what it can be, and not that a connection broke off', async () => {
+    await show();
+    await start();
+    await act(async () => {
+        lk.ended(DisconnectReason.UNKNOWN_REASON);
+        lk.failed(ConnectionError.internal('no'));
+    });
+    expect(inCall()).toBe(false);
+    expect(box.querySelector('[role=alert]')!.textContent).toContain('did not let you in');
+});
+
+it.each([
+    ['they left before the call came up', () => ConnectionError.cancelled('left')],
+    ['the server ended it, and says why by itself', () => ConnectionError.leaveRequest('bye', DisconnectReason.ROOM_DELETED)],
+    ['only the microphone does not work', () => new DOMException('no', 'NotAllowedError')]
+])('an error that is none: %s', async (_, error) => {
+    await show();
+    await start();
+    await act(async () => lk.failed(error()));
+    expect(inCall()).toBe(true);
+    expect(box.querySelector('[role=alert]')).toBeNull();
 });
 
 it.each([
@@ -887,7 +921,7 @@ describe('five quiet minutes', () => {
         expect(asks()).toBe(false);
     });
 
-    it('interview: never asks, because a person watches the time', async () => {
+    it('interview: never asks, because people sit quiet and think', async () => {
         await begin(as('interviewer'));
         await pass(10 * MINUTE);
         expect(asks()).toBe(false);

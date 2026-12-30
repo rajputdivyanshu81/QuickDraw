@@ -1,12 +1,8 @@
--- CreateEnum
-CREATE TYPE "VoiceKind" AS ENUM ('PRACTICE', 'INTERVIEW', 'OWNER');
-
 -- CreateTable
 CREATE TABLE "VoiceCall" (
     "id" TEXT NOT NULL,
     "userId" TEXT,
     "roomId" INTEGER,
-    "kind" "VoiceKind" NOT NULL,
     "startedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "endsAt" TIMESTAMP(3) NOT NULL,
     "seenAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -2,7 +2,7 @@ import { RoomServiceClient, ServerError } from 'livekit-server-sdk';
 import { prismaClient } from '@repo/db/client';
 import type { RoomAccessRole } from '@repo/db/access';
 import { candidatePhase, canControlInterview, interviewTimes } from '@repo/db/interview-access';
-import { problemOf, readSetup, topicOf, type Topic } from './problem.js';
+import { problemOf, topicOf, type Topic } from './problem.js';
 
 export const AI_OFF_MESSAGE = 'The AI interviewer is off for this interview';
 const NOT_STARTED = 'The AI interviewer comes when the interview has started';
@@ -57,7 +57,7 @@ function findRoom(id: number) {
     return prismaClient.room.findUnique({
         where: { id },
         select: {
-            adminId: true, track: true, problemId: true, visibility: true,
+            track: true, problemId: true, visibility: true,
             interview: { select: { aiEnabled: true, aiPaused: true, setup: true, ...interviewTimes } }
         }
     });
@@ -91,8 +91,8 @@ export type AiInterviewerSetup =
     | { allowed: false; reason: string }
     | {
         allowed: true;
-        /** null when somebody practises. */
-        interview: { adminId: string; roundMinutes: number } | null;
+        /** false when somebody practises. */
+        isInterview: boolean;
         /** Interviewers only listen: the AI talks with the candidate. */
         canSpeak: boolean;
         /** What the agent is told. It is signed into the voice token. */
@@ -119,7 +119,7 @@ export async function prepareAiInterviewer(roomId: number, role: RoomAccessRole)
     const { brief } = problemOf({ setup: room.interview?.setup, room });
     return {
         allowed: true,
-        interview: isPrivate ? { adminId: room.adminId, roundMinutes: readSetup(room.interview?.setup).roundMinutes } : null,
+        isInterview: isPrivate,
         // Who practises alone is OWNER too
         canSpeak: !isPrivate || !canControlInterview(role),
         info: { track: room.track, problemId: room.problemId, private: isPrivate, role, ...(brief && { brief }) }

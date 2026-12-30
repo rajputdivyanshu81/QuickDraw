@@ -7,22 +7,16 @@ import { openAiInterviewer, prepareAiInterviewer, stopAiInterviewer, voiceIdenti
 import { HttpError, handle, parse, userIdOf } from './http.js';
 import { middleware } from './middleware.js';
 import { limitOf } from './shared.js';
-import { cancelVoiceCall, noteVoiceCall, perPerson, startVoiceCall, type Limit } from './voice-minutes.js';
+import { cancelVoiceCall, noteVoiceCall, startVoiceCall } from './voice-minutes.js';
 
 /** Only for joining. A browser that is in the call gets new ones from LiveKit. */
 const TOKEN_SECONDS = 5 * 60;
 
 const msUntil = (end: Date) => Math.max(0, end.getTime() - Date.now());
 
-const NO_MINUTES: Record<Limit, () => string> = {
-    person: () => `You have used your ${perPerson()} minutes with the AI interviewer for today.`,
-    day: () => 'The voice minutes of today are used up. All people share them.',
-    month: () => 'The voice minutes of this month are used up. All people share them.'
-};
-
 /** What the person may do in this room. Without a room they talk to the AI alone. */
 async function roomFor(userId: string, roomName: string | undefined): Promise<{ roomId: number | null; setup: AiInterviewerSetup }> {
-    if (roomName === undefined) return { roomId: null, setup: { allowed: true, interview: null, canSpeak: true, info: {} } };
+    if (roomName === undefined) return { roomId: null, setup: { allowed: true, isInterview: false, canSpeak: true, info: {} } };
     const access = await getRoomAccess(prismaClient, userId, roomName.replace(/^interview-/, ''));
     if (access.status === 'missing') throw new HttpError(404, 'Room not found');
     if (access.status === 'denied') throw new HttpError(403, 'You do not have access to this room');
@@ -43,15 +37,16 @@ export function createVoiceRouter(): Router {
 
         const { roomId, setup } = await roomFor(userId, parse(VoiceTokenSchema, req.body ?? {}).roomName);
         if (!setup.allowed) throw new HttpError(403, setup.reason);
+        const { isInterview } = setup;
 
-        const call = await startVoiceCall({ userId, roomId, interview: setup.interview });
-        if ('limit' in call) {
+        const call = await startVoiceCall({ userId, roomId, isInterview });
+        if ('again' in call) {
             res.status(429);
-            return { message: NO_MINUTES[call.limit](), again: call.again.toISOString() };
+            return { message: `The voice minutes ${isInterview ? 'of' : 'for practice in'} this month are used up. All people share them.`, again: call.again.toISOString() };
         }
 
         try {
-            const reason = setup.interview && roomId !== null ? await openAiInterviewer(roomId) : null;
+            const reason = isInterview && roomId !== null ? await openAiInterviewer(roomId) : null;
             if (reason) throw new HttpError(403, reason);
             // The server picks the voice room. Whoever holds this token can listen in.
             const roomName = voiceRoomOf(userId, roomId), identity = voiceIdentity(userId);

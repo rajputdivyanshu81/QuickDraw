@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import { useAiSettings } from "@/hooks/useAiSettings";
 import { useInterviewsApi } from "@/hooks/useInterviews";
 import { aiStatus, formatDate, phaseOf } from "@/lib/interview-labels";
-import type { Interview, VoiceMinutes } from "@/lib/interviews-api";
+import type { Interview } from "@/lib/interviews-api";
 import { ErrorNote } from "./ErrorNote";
 import { PauseAi } from "./PauseAi";
 
@@ -40,17 +40,6 @@ export function Switch({ checked, onChange, label, description, disabled }: {
 /** In a new tab, because leaving the room would also end the calls in it. */
 export const NoKey = () => <>No AI key in this browser. <a href="/settings" target="_blank" className="rm-link">Add your AI key</a></>;
 
-/** Until when the minutes last. The server counts whole ones, so each answer means a slightly other moment. The first one stays. */
-function useVoiceEnd(voice: VoiceMinutes | null | undefined) {
-    const [end, setEnd] = useState<number | null>(null);
-    useEffect(() => {
-        if (!voice) return;
-        const next = Date.now() + voice.minutes * 60_000;
-        setEnd((old) => (old !== null && Math.abs(next - old) <= 60_000 ? old : next));
-    }, [voice]);
-    return end;
-}
-
 function Need({ met, children }: { met: boolean; children: ReactNode }) {
     return (
         <li className="flex gap-2">
@@ -80,7 +69,6 @@ export function AiSwitch({ roomId, interview, problem, place, onChange, onFailed
     const [failure, setFailure] = useState<{ error: unknown; wanted: boolean } | null>(null);
     const [pauseUnsure, setPauseUnsure] = useState(false);
     const { aiEnabled, aiPaused, voice } = interview;
-    const voiceEnd = useVoiceEnd(voice);
 
     const change = async (wanted: boolean) => {
         setBusy(true);
@@ -137,15 +125,7 @@ export function AiSwitch({ roomId, interview, problem, place, onChange, onFailed
                     <ul aria-label="What the AI interviewer needs" className="mt-2 grid gap-1 text-sm">
                         <Need met={key !== null}>{key ? "Your AI key" : <NoKey />}</Need>
                         <Need met={problem !== null}>{problem === null ? "Show a problem first" : `Problem: ${problem}`}</Need>
-                        {voice && voiceEnd !== null && (
-                            <Need met={!voice.again}>
-                                {voice.again
-                                    ? `No voice minutes left. New ones come on ${formatDate(voice.again)}.`
-                                    : isRunning
-                                        ? `Voice minutes: until ${new Date(voiceEnd).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
-                                        : `Voice minutes: enough for ${voice.minutes} minutes`}
-                            </Need>
-                        )}
+                        {voice?.again && <Need met={false}>No voice minutes left. New ones come on {formatDate(voice.again)}.</Need>}
                     </ul>
                     {isRunning && place === "window" && problem !== null && !voice?.again && (
                         <p className="iv-hint">This window has no AI call. Somebody has to press <b>Listen in</b> in the window of the room, or the AI has no key.</p>

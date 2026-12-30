@@ -17,6 +17,8 @@ config:
     # Your own domain, after the move to Clerk production (docs/runbooks/clerk-production.md)
     SITE_URL: https://www.hackerrank.tech
     LOGIN_SITES: https://www.hackerrank.tech,https://hackerrank.tech,https://quick-draw-ai.vercel.app
+    # The free plan of LiveKit. Take this line away with a larger plan or a LiveKit server of our own
+    VOICE_MINUTES_PER_MONTH: "5000"
   ws-backend:
     LOGIN_SITES: https://www.hackerrank.tech,https://hackerrank.tech,https://quick-draw-ai.vercel.app
 

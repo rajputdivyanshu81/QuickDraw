@@ -9,7 +9,7 @@ const livekit = vi.hoisted(() => ({
 const minutes = vi.hoisted(() => ({ startVoiceCall: vi.fn(), cancelVoiceCall: vi.fn(), noteVoiceCall: vi.fn() }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
 vi.mock('@clerk/backend', () => ({ verifyToken: async (t: string) => ({ sub: t }) }));
-// How the minutes are shared is tested in voice-minutes.test.ts
+// How the minutes are counted is tested in voice-minutes.test.ts
 vi.mock('./voice-minutes.js', async load => ({ ...await load<object>(), ...minutes }));
 vi.mock('livekit-server-sdk', async load => ({
     ...await load<object>(),
@@ -93,7 +93,7 @@ describe('a ticket for the voice', () => {
         expect(claims).toMatchObject({ sub: 'User-owner', video: { roomJoin: true, room: 'interview-7', canPublish: true, canSubscribe: true } });
         expect(body).toMatchObject({ roomName: 'interview-7', url: 'wss://test.invalid', call: { id: 'call-1' } });
         expect(body.call.msLeft).toSatisfy(aboutThat);
-        expect(minutes.startVoiceCall).toHaveBeenCalledExactlyOnceWith({ userId: 'owner', roomId: 7, interview: null });
+        expect(minutes.startVoiceCall).toHaveBeenCalledExactlyOnceWith({ userId: 'owner', roomId: 7, isInterview: false });
         expect(livekit.createRoom).not.toHaveBeenCalled();
     });
 
@@ -118,7 +118,7 @@ describe('a ticket for the voice', () => {
         const { body, metadata } = await voice('owner', { roomName: undefined });
         expect(body.roomName).toBe('interview-owner');
         expect(metadata).toEqual({ endsAt: AT_THE_END });
-        expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'owner', roomId: null, interview: null });
+        expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'owner', roomId: null, isInterview: false });
     });
 
     it('somebody who may only look gets none', async () => {
@@ -146,7 +146,7 @@ describe('a ticket for the voice', () => {
         expect(status).toBe(200);
         expect(claims.video).toMatchObject({ canPublish: true, canPublishData: true, canSubscribe: true });
         expect(metadata).toEqual({ track: 'HLD', problemId: 'parking-lot', private: true, role: 'CANDIDATE', endsAt: AT_THE_END });
-        expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'cand', roomId: 7, interview: { adminId: 'owner', roundMinutes: 45 } });
+        expect(minutes.startVoiceCall).toHaveBeenCalledWith({ userId: 'cand', roomId: 7, isInterview: true });
         // LiveKit waits two minutes for somebody who reloads the page
         expect(livekit.createRoom).toHaveBeenCalledWith({ name: 'interview-7', metadata: about('hld', 'parking-lot'), departureTimeout: 120 });
         // The call may be open already, with an older text
@@ -223,10 +223,10 @@ describe('a ticket for the voice', () => {
         expect(minutes.cancelVoiceCall).toHaveBeenCalledExactlyOnceWith('call-1');
     });
 
-    it.each([['person', 'You have used your 45 minutes'], ['day', 'minutes of today are used up'], ['month', 'minutes of this month are used up']])('no minutes (%s): says so, and when new ones come', async (limit, message) => {
-        company();
-        minutes.startVoiceCall.mockResolvedValue({ limit, again: new Date('2027-03-02T00:00:00Z') });
-        expect(await voice('cand')).toMatchObject({ status: 429, body: { message: expect.stringContaining(message), again: '2027-03-02T00:00:00.000Z' } });
+    it.each([['an interview', company, 'minutes of this month are used up'], ['practice', () => {}, 'minutes for practice in this month are used up']])('no minutes for %s: says so, and when new ones come', async (_, open, message) => {
+        open();
+        minutes.startVoiceCall.mockResolvedValue({ again: new Date('2027-04-01T00:00:00Z') });
+        expect(await voice('cand')).toMatchObject({ status: 429, body: { message: expect.stringContaining(message), again: '2027-04-01T00:00:00.000Z' } });
         expect(livekit.createRoom).not.toHaveBeenCalled();
     });
 

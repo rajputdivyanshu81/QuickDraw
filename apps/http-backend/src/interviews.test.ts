@@ -15,8 +15,8 @@ const db = vi.hoisted(() => {
 });
 const { deleteRoom, updateRoomMetadata } = vi.hoisted(() => ({ deleteRoom: vi.fn(), updateRoomMetadata: vi.fn() }));
 const getUser = vi.hoisted(() => vi.fn());
-const interviewMinutes = vi.hoisted(() => vi.fn());
-vi.mock('./voice-minutes.js', async load => ({ ...await load<object>(), interviewMinutes }));
+const noMinutesUntil = vi.hoisted(() => vi.fn());
+vi.mock('./voice-minutes.js', async load => ({ ...await load<object>(), noMinutesUntil }));
 vi.mock('livekit-server-sdk', async load => ({
     ...(await load<typeof import('livekit-server-sdk')>()),
     RoomServiceClient: class { deleteRoom = deleteRoom; updateRoomMetadata = updateRoomMetadata; }
@@ -333,24 +333,25 @@ describe('what each role sees', () => {
         expect(db.interviewReview.findMany).not.toHaveBeenCalled();
     });
 
-    it('interviewers are told how long the AI could talk, and nobody else', async () => {
+    it('interviewers are told when no voice minutes are left, and nobody else', async () => {
         const voice = async (who: string, path: string) => (await call(who, 'GET', path)).body.interview;
-        interviews.find(i => i.roomId === COMPANY).setup = { roundMinutes: 45 };
         expect((await voice('int', '/2')).voice).toBeNull(); // no voice on this server
-        expect(interviewMinutes).not.toHaveBeenCalled();
+        expect(noMinutesUntil).not.toHaveBeenCalled();
         vi.stubEnv('LIVEKIT_API_KEY', 'k');
         vi.stubEnv('LIVEKIT_API_SECRET', 's');
         try {
-            interviewMinutes.mockResolvedValue({ minutes: 0, again: new Date(0) });
-            for (const who of ['owner', 'int']) {
-                expect((await voice(who, '/2')).voice).toEqual({ minutes: 0, again: new Date(0).toISOString() });
-                expect(interviewMinutes).toHaveBeenLastCalledWith(who, COMPANY, { adminId: 'owner', roundMinutes: 45 });
+            for (const again of [null, new Date(0)]) {
+                noMinutesUntil.mockResolvedValue(again);
+                for (const who of ['owner', 'int']) {
+                    expect((await voice(who, '/2')).voice).toEqual({ again: again && again.toISOString() });
+                    expect(noMinutesUntil).toHaveBeenLastCalledWith({ userId: who, roomId: COMPANY, isInterview: true });
+                }
             }
-            interviewMinutes.mockClear();
+            noMinutesUntil.mockClear();
             for (const [who, path] of [['cand', '/2'], ['owner', '/1'], ['guest', '/1'], ['int', '/2?only=interview']] as const) {
                 expect(await voice(who, path)).not.toHaveProperty('voice');
             }
-            expect(interviewMinutes).not.toHaveBeenCalled();
+            expect(noMinutesUntil).not.toHaveBeenCalled();
         } finally {
             vi.unstubAllEnvs();
         }
