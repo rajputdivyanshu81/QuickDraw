@@ -91,6 +91,37 @@ it('Claude: speaks only its answer, and accepts a conversation the interviewer o
   for (const refused of ['temperature', 'thinking', 'tool_choice']) expect(body).not.toHaveProperty(refused);
 });
 
+it('Claude: marks the part of the talk that the next request repeats word for word, so that it finds it in its cache', async () => {
+  let looks = 0;
+  const agent = new WorkspaceInterviewer({ instructions: 'rules', llm: createLlm(good, baseURL) }, () => `the work ${++looks}`, () => 'data:image/jpeg;base64,/9j/');
+  const session = new voice.AgentSession();
+  await session.start({ agent });
+  try {
+    await session.say('Welcome').waitForPlayout();
+    for (const userInput of ['One', 'Two', 'Three']) await session.run({ userInput }).wait();
+  } finally {
+    await session.close();
+  }
+  const talks = requests.map(({ body }) => {
+    const marks: string[] = [];
+    const messages = body.messages.map(({ role, content }: { role: string; content: string | any[] }) => ({
+      role,
+      content: (typeof content === 'string' ? [{ type: 'text', text: content }] : content).map(({ cache_control, ...block }) => {
+        if (cache_control) marks.push(`${cache_control.type}: ${role} ${block.text}`);
+        return block;
+      }),
+    }));
+    return { marks, system: body.system, repeated: messages.slice(0, -1), last: messages.at(-1) };
+  });
+  expect(talks.map(({ marks }) => marks)).toEqual([['ephemeral: assistant Welcome'], ...Array(2).fill(['ephemeral: assistant Why is Car a class?'])]);
+  for (const [i, { system, repeated, last }] of talks.entries()) {
+    expect(last.content.map((block: { type: string }) => block.type)).toEqual(['image', 'text', 'text']);
+    expect(last.content[1].text).toBe(`the work ${i + 1}`);
+    const next = talks[i + 1];
+    if (next) expect([next.system, next.repeated.slice(0, repeated.length)]).toEqual([system, repeated]);
+  }
+}, 20_000);
+
 describe.each(MODELS)('%s %s', (provider, model) => {
   const isClaude = provider === 'anthropic';
   const PICTURE = 'data:image/jpeg;base64,/9j/dGhlIGJvYXJk/9k=';

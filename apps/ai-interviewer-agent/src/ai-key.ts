@@ -92,7 +92,13 @@ export class KeyInbox {
   }
 }
 
-/** LiveKit's own class leaves every picture out without a word. This one puts it right before the text of its message. */
+type ClaudeMessage = ReturnType<anthropic.LLM['_buildAnthropicContext']>['messages'][number];
+const blocksOf = ({ content }: ClaudeMessage) => (typeof content === 'string' ? [{ type: 'text' as const, text: content }] : content);
+
+/**
+ * LiveKit's own class leaves every picture out without a word. This one puts it right before the text of its message.
+ * It also marks the talk up to the last answer: what the next request repeats costs only a small part of the price then.
+ */
 class Claude extends anthropic.LLM {
   protected override _buildAnthropicContext(chatCtx: llm.ChatContext) {
     const context = super._buildAnthropicContext(chatCtx);
@@ -102,12 +108,19 @@ class Claude extends anthropic.LLM {
       if (!picture || typeof picture.image !== 'string') continue;
       const [mediaType, data] = picture.image.slice('data:'.length).split(';base64,') as ['image/jpeg' | 'image/png', string];
       for (const message of context.messages) {
-        const blocks = typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : message.content;
+        const blocks = blocksOf(message);
         const at = blocks.findIndex((block) => block.type === 'text' && block.text === item.rawTextContent);
         if (at < 0) continue;
         message.content = [...blocks.slice(0, at), { type: 'image', source: { type: 'base64', media_type: mediaType, data } }, ...blocks.slice(at)];
         break;
       }
+    }
+    // The last message holds the work, and that is another one every time
+    const repeated = context.messages.at(-2);
+    if (repeated) {
+      const blocks = blocksOf(repeated), last = blocks.at(-1);
+      // Claude refuses a mark on an empty text
+      if (last?.type === 'text' && last.text) repeated.content = [...blocks.slice(0, -1), { ...last, cache_control: { type: 'ephemeral' } }];
     }
     return context;
   }
