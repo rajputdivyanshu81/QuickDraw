@@ -6,10 +6,14 @@ import { BoardMemory } from './board-memory.js';
 import { BoardPicture, PICTURE_TOPIC } from './board-picture.js';
 import { CallClock } from './call-clock.js';
 import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, speakFirstText, TIME_TEXTS } from './prompts.js';
+import { race } from './race.js';
 import { isPaused, mayTakePart, readRoomInfo, readTopic, type Topic } from './room-info.js';
 import { seesPictures } from './sees-pictures.js';
 import { SpeakFirst } from './speak-first.js';
 import { describeWork, isAnswer, Workspace, WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
+
+// Otherwise every piece of sound stays in memory until the call ends
+Promise.race = race;
 
 /** The browser sends the key as soon as it sees the agent. */
 const SOLO_KEY_WAIT_MS = 30_000;
@@ -106,8 +110,12 @@ export async function runInterview(ctx: JobContext): Promise<void> {
   };
 
   const session = new voice.AgentSession({
-    // An answer that is prepared while somebody still speaks is often thrown away, and their key pays for each one
-    turnHandling: { preemptiveGeneration: { maxRetries: 1 } },
+    turnHandling: {
+      // An answer that is prepared while somebody still speaks is often thrown away, and their key pays for each one
+      preemptiveGeneration: { maxRetries: 1 },
+      // As on a server. On a computer at home LiveKit would ask its cloud about every interruption, and keep the sound for that.
+      interruption: { mode: 'vad' },
+    },
     connOptions: { maxUnrecoverableErrors: FAILURES_IN_A_ROW },
   });
   /** The session runs, and the AI has not said goodbye. */

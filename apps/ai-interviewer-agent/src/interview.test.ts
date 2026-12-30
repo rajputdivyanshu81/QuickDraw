@@ -18,6 +18,7 @@ vi.mock('./sees-pictures.js', () => ({ seesPictures }));
 import { AI_KEY_TOPIC } from './ai-key.js';
 import { PICTURE_TOPIC } from './board-picture.js';
 import { runInterview } from './interview.js';
+import { race } from './race.js';
 import { GO_ON, greetingFor, instructionsFor, PROBLEM_TEXTS, speakFirstText, TIME_TEXTS } from './prompts.js';
 import type { Reason } from './speak-first.js';
 import { WORKSPACE_TOPIC, WorkspaceInterviewer } from './workspace.js';
@@ -67,6 +68,10 @@ const { AgentSessionEventTypes: Events, CloseReason } = voice;
 /** Something that the voice session tells. */
 const tell = (event: voice.AgentSessionEventTypes, about: object) =>
   session.on.mock.calls.forEach(([name, listener]) => { if (name === event) listener(about); });
+
+it('keeps no sound in memory: LiveKit uses our race', () => {
+  expect(Promise.race).toBe(race);
+});
 
 it('sees the work in every room, and a reload does not end it', async () => {
   await fakeJob([person('u')]).run();
