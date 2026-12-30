@@ -23,7 +23,7 @@ services:
       - "6379:6379"
 
   # Optional: LiveKit on your own computer, to test the AI interviewer without using up the minutes of a LiveKit project.
-  # `docker compose up` does not start it, `docker compose up -d livekit` does. Its address is ws://localhost:7880, with devkey and secret.
+  # `docker compose up` does not start it, `docker compose up -d livekit` does. Its address is ws://127.0.0.1:7880, with devkey and secret.
   livekit:
     profiles: ["voice"]
     image: livekit/livekit-server:v1.14

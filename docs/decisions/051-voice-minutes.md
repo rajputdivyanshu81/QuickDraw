@@ -25,7 +25,7 @@ The AI interviewer talks over LiveKit. A free LiveKit project has 5,000 minutes 
 
 **`VOICE_UNLIMITED_USERS` has people without these limits,** such as the owner of the site. Their calls also end after 2 hours. The value is set only on the server.
 
-**Tests need no minutes.** LiveKit's own server runs on a computer with `docker compose up -d livekit`.
+**Tests need no minutes.** LiveKit's own server runs on a computer: on Windows its program from GitHub, elsewhere `docker compose up -d livekit`.
 
 ## Alternatives
 - **People bring their own Deepgram or LiveKit account,** as they bring their AI key. This would remove the cost, but few people want to make three accounts to practise. It stays possible.

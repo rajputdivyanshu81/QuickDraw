@@ -107,7 +107,7 @@ Open http://localhost:3000. In PowerShell, set `$env:DATABASE_URL` first instead
 | For | Settings | Where |
 | --- | --- | --- |
 | Video calls and recording | `STREAM_API_KEY`, `STREAM_API_SECRET` from [Stream](https://getstream.io) | `apps/http-backend/.env` |
-| AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io). To test without using up its free minutes, run `docker compose up -d livekit` and use `ws://localhost:7880`, `devkey` and `secret` | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
+| AI voice interviewer | `LIVEKIT_*` from [LiveKit](https://livekit.io). To test without using up its free minutes, [run LiveKit on your computer](apps/docs/content/local-setup.md#optional-parts) | `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env` |
 | Other limits for the AI voice | `VOICE_*`. Without them, everybody together has 4,000 minutes a month, and one person who practises 45 a day | `apps/http-backend/.env` |
 | AI voice interviewer | `DEEPGRAM_API_KEY` from [Deepgram](https://deepgram.com) | `apps/ai-interviewer-agent/.env` |
 | Running Java and C++ | `CODE_RUNNER_URL`. Leave it empty to use Compiler Explorer with Wandbox as the backup. `off` turns Java and C++ off | `apps/http-backend/.env` |
