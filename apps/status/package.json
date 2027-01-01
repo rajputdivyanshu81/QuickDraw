@@ -1,0 +1,21 @@
+{
+  "name": "status",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start:dev": "pnpm dlx wrangler@4 dev --test-scheduled",
+    "migrate:dev": "pnpm dlx wrangler@4 d1 migrations apply quickdraw-status --local",
+    "lint": "tsc --noEmit",
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "typescript": "5.7.3",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

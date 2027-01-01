@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { DOCS_URL, GITHUB_URL, X_URL } from "@/config/links";
+import { DOCS_URL, GITHUB_URL, STATUS_URL, X_URL } from "@/config/links";
 import { useCreateRoom } from "@/hooks/useCreateRoom";
 import { Logo } from "./Logo";
 
@@ -26,6 +26,7 @@ export default function Footer() {
                 <nav aria-label="Footer">
                     <a href={GITHUB_URL} {...external}>Open source on GitHub</a>
                     <a href={DOCS_URL}>Docs</a>
+                    {STATUS_URL && <a href={STATUS_URL}>Status</a>}
                     <a href={X_URL} {...external}>X</a>
                 </nav>
                 <small>© 2026 QuickDraw</small>

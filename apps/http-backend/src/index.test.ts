@@ -3,6 +3,7 @@ import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
+    $queryRaw: vi.fn(),
     user: { upsert: vi.fn() },
     room: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     chat: { findMany: vi.fn() },
@@ -58,6 +59,12 @@ it('counts voice tokens for each person, not for each address', async () => {
     expect(asked.filter(r => r.status === 429)).toHaveLength(1);
     expect(asked.filter(r => r.status === 200)).toHaveLength(20);
     expect((await voice('owner', 'interview-1')).status).toBe(200);
+});
+
+it('says without a login that the server is awake, and apart from that if the database answers', async () => {
+    db.$queryRaw.mockRejectedValue(new Error('away'));
+    expect(await call('', '/health')).toEqual({ status: 200, body: { status: 'ok' } });
+    expect(await call('', '/health/database')).toEqual({ status: 503, body: { status: 'down' } });
 });
 
 it('strangers are refused everything in a private room', async () => {
