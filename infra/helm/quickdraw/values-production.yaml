@@ -3,7 +3,7 @@ environment: production
 
 image:
   # A release is a change of this line: the commit that the images were built from
-  tag: dc2bab010f6652c46de7dfbc21a4c9a2566bbcd8
+  tag: bb227574107dcd67c5326912b5f5937b6ea297bc
 
 hosts:
   api: api.hackerrank.tech
