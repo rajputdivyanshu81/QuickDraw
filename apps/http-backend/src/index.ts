@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import express, { Request, Response } from 'express';
 import { middleware } from './middleware.js';
 import { createInterviewsRouter } from './interviews.js';
@@ -37,9 +38,18 @@ startMonitoring({ service: 'quickdraw-api', redisUp });
 
 export const app: express.Express = express();
 watchRequests(app);
+app.use(cors());
+// Before the login is checked and the request is read (ADR 055). Not by address: behind a proxy everyone can have the same one.
+app.use(limitOf('login', {
+    windowMs: 60_000,
+    limit: 1_000,
+    skip: req => !req.headers.authorization,
+    keyGenerator: req => createHash('sha256').update(req.headers.authorization!).digest('base64url'),
+    standardHeaders: false,
+    message: { message: 'Too many requests. Wait a minute and try again.' }
+}));
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
-app.use(cors());
 
 // Open to everyone: the site and the daytime bot call it to wake the server. No database, no details.
 app.get("/health", (_req: Request, res: Response) => {
@@ -162,7 +172,8 @@ app.get("/chats/:roomId", middleware, boardLimiter, async (req: Request, res: Re
 })
 
 // Public, so it returns only what is needed to open a room, and only one that opens without a secret link.
-app.get("/room/:slug", async (req: Request, res: Response) => {
+const findRoomLimiter = limitOf('find-room', { windowMs: 60_000, limit: 600, keyGenerator: () => 'all', message: { message: 'Too many requests. Wait a minute and try again.' } });
+app.get("/room/:slug", findRoomLimiter, async (req: Request, res: Response) => {
     try {
         const room = await prismaClient.room.findFirst({
             where: { slug: req.params.slug as string, visibility: "LINK", shareKey: null },

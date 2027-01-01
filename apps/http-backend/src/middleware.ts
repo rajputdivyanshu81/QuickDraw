@@ -3,12 +3,33 @@ import { createClerkClient, verifyToken } from '@clerk/backend';
 import { prismaClient } from '@repo/db/client';
 import { loginLeewayMs, loginSites } from '@repo/db/login';
 import { AccountDeletedError, syncUser } from '@repo/db/user-sync';
+import { userIdOf } from './http.js';
+import { limitOf } from './shared.js';
 
 interface CustomRequest extends Request {
     userId?: string;
 }
 
 const nameOf = (id: string) => createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY }).users.getUser(id);
+
+let perPerson: ReturnType<typeof limitOf> | undefined;
+/**
+ * Counts every request of a person, whatever the route (ADR 055). Routes that cost more have a smaller limit of their own.
+ * Made with the first request, because the address of Redis is not read yet while the files load.
+ */
+async function isTooMuch(req: Request, res: Response): Promise<boolean> {
+    perPerson ??= limitOf('person', {
+        windowMs: 60_000,
+        limit: 1_000,
+        keyGenerator: userIdOf,
+        standardHeaders: false,
+        validate: { creationStack: false },
+        message: { message: 'Too many requests. Wait a minute and try again.' }
+    });
+    let goesOn = false;
+    await perPerson(req, res, () => { goesOn = true; });
+    return !goesOn;
+}
 
 async function checkLogin(req: CustomRequest, res: Response, next: NextFunction, deletedToo: boolean) {
     const token = req.headers["authorization"] ?? "";
@@ -53,6 +74,10 @@ async function checkLogin(req: CustomRequest, res: Response, next: NextFunction,
         return;
     }
 
+    // After the check, so that nobody can use up the requests of somebody else, and before the database
+    req.userId = user.id;
+    if (await isTooMuch(req, res)) return;
+
     // Kept apart from the login check: a database that is slow to wake is not a bad login.
     try {
         await syncUser(prismaClient, user, nameOf);
@@ -62,7 +87,6 @@ async function checkLogin(req: CustomRequest, res: Response, next: NextFunction,
                 res.status(410).json({ message: "This account was deleted. If you can still sign in, open Settings to finish the deletion." });
                 return;
             }
-            req.userId = user.id;
             next();
             return;
         }
@@ -70,7 +94,6 @@ async function checkLogin(req: CustomRequest, res: Response, next: NextFunction,
         res.status(503).json({ message: "QuickDraw is starting up. Try again in a moment." });
         return;
     }
-    req.userId = user.id;
     next();
 }
 

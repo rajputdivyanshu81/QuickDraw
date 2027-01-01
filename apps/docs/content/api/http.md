@@ -294,6 +294,7 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 
 | Route | Limit for each person |
 | --- | --- |
+| All routes that need a login, together | 1,000 in a minute |
 | `GET /account` | 20 in a minute |
 | `GET /account/data` | 200 in 10 minutes |
 | `POST /account/delete` | 10 in a minute |
@@ -314,6 +315,7 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 | `POST /rooms/:roomId/call` | 20 in a minute |
 | `POST /rooms/:roomId/join` | 20 in a minute |
 | `POST /reminders/run` | 20 in a minute for everyone together |
+| `GET /room/:slug` | 600 in a minute for everyone together |
 | `POST /api/livekit/token` | 20 in a minute. The minutes of a month are on the page [Limits](/docs/limits#ai) |
 | `POST /api/livekit/calls/:id/alive` | 30 in a minute |
 
