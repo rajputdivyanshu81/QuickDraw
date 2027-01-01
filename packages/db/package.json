@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
-    "@types/node": "^26.1.1",
+    "@types/node": "^20.19.43",
     "fast-check": "^4.11.1",
     "vitest": "^4.1.12"
   },
@@ -30,8 +30,8 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "@prisma/client": "6.3.0",
-    "prisma": "6.3.0"
+    "@prisma/client": "6.19.3",
+    "prisma": "6.19.3"
   },
   "engines": {
     "node": "22.x"
