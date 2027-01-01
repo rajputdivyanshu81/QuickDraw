@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/draw", () => ({ initDraw: mocks.initDraw }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
+// It asks again every 3 seconds, and then a request of one test would be counted in another
+vi.mock("@/lib/wake-backends", async (original) => ({ ...await original<object>(), wakeBackends: () => ({ at: 0, http: Promise.resolve(true), ws: Promise.resolve(true) }) }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ userId: "me", getToken: async () => "jwt" }), useUser: () => ({ user: null }) }));
 vi.mock("next/dynamic", async () => {
