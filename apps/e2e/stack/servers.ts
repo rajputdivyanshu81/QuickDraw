@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { openSync, closeSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, openSync, closeSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -55,7 +55,10 @@ export interface Running {
 /** Starts one program and waits until it answers. `args` gets the port. */
 export async function start(name: string, health: string, cwd: string, env: Record<string, string>, args: (port: number) => string[], port?: number): Promise<Running> {
     port ??= (await freePorts(1))[0]!;
-    const file = path.join(LOGS, `${name}.log`), log = openSync(file, 'w'), url = `http://localhost:${port}`;
+    const file = path.join(LOGS, `${name}.log`), url = `http://localhost:${port}`;
+    // The next test may start the same program, and the log of a test that failed is needed later
+    if (existsSync(file)) renameSync(file, path.join(LOGS, `${name}-until-${Date.now()}.log`));
+    const log = openSync(file, 'w');
     const child = spawn(process.execPath, ['--import', module('stack/stop-with-parent.mjs'), ...args(port)], {
         cwd, env: { ...plainEnv(), NODE_ENV: 'production', PORT: String(port), ...env }, stdio: ['ignore', log, log, 'ipc']
     });
