@@ -4,16 +4,16 @@
 #
 # See docs/decisions/040-own-code-runner.md, also for why a plain container alone is not enough for code of strangers.
 
-FROM node:22.24.0-bookworm-slim AS node
+FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
 
-FROM eclipse-temurin:21.0.13.1_2-jdk-noble AS java
+FROM eclipse-temurin:21.0.13.1_2-jdk-noble@sha256:94b1944cddd1829ecf6adec6f7b0dd9eb8727320d91309cf053ee9429baf5630 AS java
 COPY java/Compile.java /build/
 RUN cd /build \
  && javac -d classes Compile.java \
  && jar --create --file compile.jar -C classes . \
  && rm -rf /opt/java/openjdk/jmods /opt/java/openjdk/lib/src.zip /opt/java/openjdk/man /opt/java/openjdk/demo
 
-FROM ubuntu:24.04
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 # GCC 13.2, which run-code.ts promises. Ubuntu has moved on to 13.3, but keeps the version of its first day.
 RUN printf 'Package: src:gcc-13\nPin: version 13.2.0-23ubuntu4\nPin-Priority: 1001\n' > /etc/apt/preferences.d/gcc \
  && apt-get update \

@@ -32,6 +32,7 @@
     "@repo/backend-common": "workspace:*",
     "@repo/db": "workspace:*",
     "@repo/typescript-config": "workspace:*",
+    "fast-check": "^4.11.1",
     "typescript": "5.8.3",
     "vitest": "^4.1.12",
     "y-protocols": "^1.0.7"

@@ -114,12 +114,15 @@ function field(from: object, key: string): unknown {
     }
 }
 
+/** An object can fail to become a text, and has nothing we want. */
+const plain = (value: unknown) => typeof value === 'object' || typeof value === 'function' ? '' : String(value ?? '');
+
 const isErrorLike = (value: unknown): value is object => value instanceof Error || (typeof value === 'object' && value !== null && typeof field(value, 'message') === 'string');
 
 /** Everything else an error carries, such as the body of the request it came from, is left behind. */
 export function cleanError(error: object): CleanError {
-    const message = String(field(error, 'message') ?? '');
-    const stack = String(field(error, 'stack') ?? '');
+    const message = plain(field(error, 'message'));
+    const stack = plain(field(error, 'stack'));
     return {
         name: word(field(error, 'name'), null) ?? 'Error',
         code: word(field(error, 'code') ?? field(error, 'reason') ?? field(error, 'status'), null),

@@ -1,6 +1,7 @@
 # QuickDraw
 
 [![CI](https://github.com/rajputdivyanshu81/QuickDraw/actions/workflows/ci.yml/badge.svg)](https://github.com/rajputdivyanshu81/QuickDraw/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rajputdivyanshu81/Hackerrank/badge)](https://scorecard.dev/viewer/?uri=github.com/rajputdivyanshu81/Hackerrank)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![Discussions](https://img.shields.io/github/discussions/rajputdivyanshu81/QuickDraw)](https://github.com/rajputdivyanshu81/QuickDraw/discussions)
