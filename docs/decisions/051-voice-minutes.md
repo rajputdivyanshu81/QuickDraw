@@ -15,7 +15,7 @@ The first version of this decision shared the minutes out. Whoever practised had
 
 **A long call works as well as a short one.** Two things got worse with every minute:
 - LiveKit's loops kept each piece of sound until the call ended, about 800 MB an hour. The agent has its own `Promise.race` for that (`race.ts`).
-- Each answer needs the whole talk. After a while one request alone was over the limit of a small AI key, and the AI never answered again. Now it leaves out the older half of the talk then, as often as the key needs it, and the refused question is asked again by itself. With a Claude key, the part that the next request repeats is marked, so that it costs much less.
+- Each answer needs the whole talk. After a while one request alone was over the limit of a small AI key, and the AI never answered again. Now it leaves out the older half of the talk then, as often as the key needs it, and the refused question is asked again by itself. If no answer comes even then, the length was not the reason, and nothing is left out. With a Claude key, the part that the next request repeats is marked, so that it costs much less.
 
 **In practice the app asks "Are you still there?" after 5 quiet minutes,** and leaves one minute later. Moving the mouse is an answer. In interviews it does not ask, because people think.
 

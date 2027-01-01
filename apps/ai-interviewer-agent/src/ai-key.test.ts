@@ -31,8 +31,8 @@ const otherEvents = (content: string) => [{ delta: { role: 'assistant', content 
 
 let server: Server, baseURL = '';
 let status: number, answer: (body: any) => string | Promise<string>;
-/** More messages in one request are over the limit of the key. */
-let mostMessages: number;
+/** More messages in one request are over the limit of the key. Then it answers with this number. */
+let mostMessages: number, overLimit: number;
 const requests: { url?: string; key?: unknown; body: any }[] = [];
 beforeAll(async () => {
   initializeLogger({ pretty: false, level: 'silent' });
@@ -41,7 +41,7 @@ beforeAll(async () => {
     for await (const chunk of req) text += chunk;
     const body = JSON.parse(text);
     requests.push({ url: req.url, key: req.headers['x-api-key'], body });
-    const code = body.messages.length > mostMessages ? 413 : status;
+    const code = body.messages.length > mostMessages ? overLimit : status;
     if (code !== 200) {
       res.writeHead(code, { 'content-type': 'application/json', 'x-should-retry': 'false' });
       return res.end(JSON.stringify({ error: { type: 'error', message: `Something is wrong with ${good.apiKey}` } }));
@@ -56,6 +56,7 @@ afterAll(() => { server.close(); });
 beforeEach(() => {
   status = 200;
   mostMessages = Infinity;
+  overLimit = 413;
   answer = () => 'Why is Car a class?';
   requests.length = 0;
 });
@@ -241,7 +242,8 @@ it.each([
   });
 });
 
-it.each(MODELS)('%s %s: a talk that is too long for the key goes on with its newest part', async (provider, model) => {
+it.each(MODELS.flatMap((model) => [413, 429].map((code) => [...model, code] as const)))('%s %s: a talk that is too long for the key (%i) goes on with its newest part', async (provider, model, code) => {
+  overLimit = code;
   const chatCtx = llm.ChatContext.empty();
   for (let i = 1; i <= 30; i++) {
     chatCtx.addMessage({ role: 'assistant', content: `Question ${i}.`, createdAt: 2 * i });
@@ -251,7 +253,8 @@ it.each(MODELS)('%s %s: a talk that is too long for the key goes on with its new
     { instructions: 'the rules', chatCtx, llm: createLlm({ ...good, provider, model }, baseURL) },
     (isBrief) => (isBrief ? 'work and less talk' : 'work and all of the talk'),
   );
-  const session = new voice.AgentSession(), changed: boolean[] = [];
+  // LiveKit itself asks three times more after 429, which takes 4 seconds
+  const session = new voice.AgentSession({ connOptions: { llmConnOptions: { maxRetry: 0 }, maxUnrecoverableErrors: 100 } }), changed: boolean[] = [];
   session.on(voice.AgentSessionEventTypes.Error, () => changed.push(agent.useLess()));
   await session.start({ agent });
   /** The requests for one question. */
@@ -266,9 +269,17 @@ it.each(MODELS)('%s %s: a talk that is too long for the key goes on with its new
   const startOf = (body: string) => Number(/Reply (\d+)\./.exec(body)![1]);
   try {
     await withFailures(async () => {
+      // Never answered: it does not ask forever, and then it was not the length, so nothing is forgotten
+      mostMessages = 0;
+      const refused = await ask('Hello?');
+      expect(refused.map(startOf)).toEqual([1, 16, 23, 27]);
+      expect(changed.splice(0)).toEqual([true, true, true, false]);
+      mostMessages = Infinity;
+      expect((await ask('Are you there?')).map(startOf)).toEqual([1]);
+
       mostMessages = 24;
       const first = await ask('Look here.');
-      expect(first.map(startOf)).toEqual([1, 16, 23]);
+      expect(first.map(startOf)).toEqual([1, 17, 25]);
       expect(first[0]).toContain('work and all of the talk');
       for (const body of first.slice(1)) expect(body).toContain('work and less talk');
       expect(session.history.items.at(-1)).toMatchObject({ role: 'assistant', content: ['Why is Car a class?'] });
@@ -276,15 +287,8 @@ it.each(MODELS)('%s %s: a talk that is too long for the key goes on with its new
 
       // From then on it is short at once. It starts with the same words, or the cache of the provider would not help.
       const [next, ...others] = await ask('And here.');
-      expect([startOf(next!), others]).toEqual([23, []]);
+      expect([startOf(next!), others]).toEqual([25, []]);
       for (const part of ['Look here.', 'Why is Car a class?']) expect(next).toContain(part);
-
-      // Never answered: it does not ask forever, and keeps the newest words
-      mostMessages = 0;
-      const last = await ask('And there.');
-      expect(last.length).toBeGreaterThan(1);
-      expect(last.at(-1)).toContain('And here.');
-      expect(changed.slice(2)).toEqual([...Array(last.length - 1).fill(true), false]);
     });
   } finally {
     await session.close();

@@ -207,8 +207,8 @@ export class WorkspaceInterviewer extends voice.Agent {
 
   /**
    * For a key that refused a request because of its limit. Each request holds the whole talk, so a long one would never
-   * be answered again. This leaves the older half out, and the refused question is asked again by itself.
-   * Returns false when too little is left for that.
+   * be answered again. This leaves the older half out, and the refused question is asked again by itself. If that did
+   * not help, the next question has all of it again. Returns false when too little is left for that.
    */
   useLess(): boolean {
     const said = this.chatCtx.items.filter((item) => item.type === 'message' && !isRules(item) && item.createdAt >= this.since);
@@ -236,7 +236,13 @@ export class WorkspaceInterviewer extends voice.Agent {
     // An answer without words. LiveKit does not take null here: it would close a stream twice.
     if (this.isSilent) return new ReadableStream<string>({ start: (answer) => answer.close() });
 
-    let since = 0, mayAskAgain = true;
+    const before = this.since;
+    let since = before, mayAskAgain = true;
+    /** It was not the length, so the AI must not forget anything for it. */
+    const giveBack = () => {
+      if (mayAskAgain) this.since = before;
+      mayAskAgain = false;
+    };
     const ask = async () => {
       since = this.since;
       const talk = new llm.ChatContext(chatCtx.items.filter((item) => isRules(item) || item.createdAt >= since));
@@ -249,12 +255,13 @@ export class WorkspaceInterviewer extends voice.Agent {
         let next = await words.read();
         // A refused request ends without a word, after useLess() was called for it
         while (next.done && mayAskAgain && this.since > since) next = await (words = await ask()).read();
+        if (next.done) giveBack();
         mayAskAgain = false;
         if (next.done) answer.close();
         else answer.enqueue(next.value);
       },
       cancel: (why) => {
-        mayAskAgain = false;
+        giveBack();
         return words.cancel(why);
       },
     });

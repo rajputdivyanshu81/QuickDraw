@@ -1,7 +1,7 @@
 import { type JobContext, voice } from '@livekit/agents';
 import * as deepgram from '@livekit/agents-plugin-deepgram';
 import { ParticipantKind, type RemoteParticipant, type Room, RoomEvent } from '@livekit/rtc-node';
-import { AI_KEY_TOPIC, createLlm, KeyInbox, mayBeThePicture, type Trouble, troubleFrom } from './ai-key.js';
+import { AI_KEY_TOPIC, createLlm, KeyInbox, mayBeTheLength, mayBeThePicture, type Trouble, troubleFrom } from './ai-key.js';
 import { BoardMemory } from './board-memory.js';
 import { BoardPicture, PICTURE_TOPIC } from './board-picture.js';
 import { CallClock } from './call-clock.js';
@@ -23,8 +23,11 @@ const WORK_WAIT_MS = 3_000;
 const SENDER_WAIT_MS = 10_000;
 /** In a company interview. Whoever waits in the call uses up voice minutes. */
 const PATIENCE_MS = 15 * 60_000;
-/** LiveKit ends the session after more failures than this in a row. A key that reached its limit works again a minute later. */
-const FAILURES_IN_A_ROW = 20;
+/**
+ * LiveKit ends the session after more failures than this in a row. A key that reached its limit works again a minute
+ * later, and one question can fail several times until the talk is short enough.
+ */
+const FAILURES_IN_A_ROW = 100;
 /** LiveKit has only one limit for the AI and the voice. Without a voice nobody notices that it is there. */
 const VOICE_FAILURES_IN_A_ROW = 3;
 
@@ -235,11 +238,10 @@ export async function runInterview(ctx: JobContext): Promise<void> {
     if (error.recoverable) return;
     if (error.type === 'tts_error' && ++voiceFailures >= VOICE_FAILURES_IN_A_ROW) void leave('The voice service failed');
     if (error.type !== 'llm_error') return;
-    const reason = troubleFrom(error.error);
     // The same question is asked again by itself then
-    if (reason === 'limit' && agent.useLess()) return;
+    if (mayBeTheLength(error.error) && agent.useLess()) return;
     if (mayBeThePicture(error.error)) boardPicture.forget();
-    setTrouble(reason);
+    setTrouble(troubleFrom(error.error));
     toldAboutTrouble ||= say(PROBLEM_TEXTS[kind]);
   });
   session.on(voice.AgentSessionEventTypes.ConversationItemAdded, ({ item }) => {

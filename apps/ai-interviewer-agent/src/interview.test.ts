@@ -291,6 +291,7 @@ describe('when the AI of the key fails', () => {
     const talk = llm.ChatContext.empty();
     for (let i = 1; i <= 40; i++) talk.addMessage({ role: 'user', content: 'hm', createdAt: i });
     await agent().updateChatCtx(talk);
+    const useLess = vi.spyOn(agent(), 'useLess');
     // Of 40 messages 20 stay, and then 10
     fail(429);
     fail(413);
@@ -300,6 +301,10 @@ describe('when the AI of the key fails', () => {
     fail(429);
     expect(said()).toEqual([HLD_GREETING, PROBLEM_TEXTS.practice]);
     expect(attributes(job)).toEqual([{ trouble: 'limit' }]);
+    // Without credit, or after any other error, a shorter talk helps nothing
+    useLess.mockClear();
+    for (const code of [402, 401, 500, undefined]) fail(code);
+    expect(useLess).not.toHaveBeenCalled();
   });
 
   it('interview: the candidate hears nothing about a key', async () => {

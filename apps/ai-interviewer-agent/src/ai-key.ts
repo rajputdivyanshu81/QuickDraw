@@ -48,6 +48,9 @@ const statusOf = (error: Error): unknown => ('statusCode' in error ? error.statu
 /** Whether the provider may have refused the picture, and would answer without it. */
 export const mayBeThePicture = (error: Error): boolean => [400, 413, 415, 422].some((status) => status === statusOf(error));
 
+/** Whether the provider may answer when the talk is shorter. Not without credit (402). */
+export const mayBeTheLength = (error: Error): boolean => [413, 429].some((status) => status === statusOf(error));
+
 export function troubleFrom(error: Error): Trouble {
   const status = statusOf(error);
   if (status === 401 || status === 403) return 'key';
