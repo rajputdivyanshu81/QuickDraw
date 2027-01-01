@@ -28,7 +28,7 @@ export default function Footer() {
                     <a href={DOCS_URL}>Docs</a>
                     <a href={X_URL} {...external}>X</a>
                 </nav>
-                <small>© 2026 QuickDraw</small>
+                <small>© 2027 QuickDraw</small>
             </div>
         </footer>
     );
