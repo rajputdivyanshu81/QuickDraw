@@ -120,7 +120,7 @@ export const noMinutesUntil = (start: VoiceStart) => whenAgain(prismaClient, sta
 async function begin(start: VoiceStart): Promise<StartedCall | NoMinutes | null> {
     const { userId, roomId } = start;
     return prismaClient.$transaction(async tx => {
-        await holdAccount(tx, userId);
+        await holdAccount(tx, userId, true);
         const now = new Date();
         if (await tx.voiceCall.count({ where: { userId, ...running(now) } })) return null;
 

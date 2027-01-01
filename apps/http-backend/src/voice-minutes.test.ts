@@ -125,8 +125,11 @@ describe.skipIf(!DATABASE)('voice calls in the database', () => {
     });
 
     it('two starts of the same person at once leave one call', async () => {
-        expect((await Promise.all([practise('me'), practise('me')])).map(got)).toEqual([WHOLE, WHOLE]);
-        expect(await db.voiceCall.count({ where: { userId: 'me', endedAt: null } })).toBe(1);
+        // Many times, because it depends on the moment
+        for (let i = 0; i < 20; i++) {
+            expect((await Promise.all([practise('me'), practise('me')])).map(got)).toEqual([WHOLE, WHOLE]);
+            expect(await db.voiceCall.count({ where: { userId: 'me', endedAt: null } })).toBe(1);
+        }
     });
 
     it('a start in another room ends the first call there, and only then', async () => {
