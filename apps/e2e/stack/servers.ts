@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { openSync, closeSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, openSync, closeSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +15,7 @@ export interface Stack {
 
 const COPIES = 2;
 const START_MS = 60_000;
-const module = (file: string) => pathToFileURL(path.join(E2E, file)).href;
+export const module = (file: string) => pathToFileURL(path.join(E2E, file)).href;
 
 /** Empty and not left out: then an .env file cannot fill them in. Nothing outside this computer is used. */
 const OUTSIDE = Object.fromEntries([
@@ -53,9 +53,12 @@ export interface Running {
 }
 
 /** Starts one program and waits until it answers. `args` gets the port. */
-async function start(name: string, health: string, cwd: string, env: Record<string, string>, args: (port: number) => string[], port?: number): Promise<Running> {
+export async function start(name: string, health: string, cwd: string, env: Record<string, string>, args: (port: number) => string[], port?: number): Promise<Running> {
     port ??= (await freePorts(1))[0]!;
-    const file = path.join(LOGS, `${name}.log`), log = openSync(file, 'w'), url = `http://localhost:${port}`;
+    const file = path.join(LOGS, `${name}.log`), url = `http://localhost:${port}`;
+    // The next test may start the same program, and the log of a test that failed is needed later
+    if (existsSync(file)) renameSync(file, path.join(LOGS, `${name}-until-${Date.now()}.log`));
+    const log = openSync(file, 'w');
     const child = spawn(process.execPath, ['--import', module('stack/stop-with-parent.mjs'), ...args(port)], {
         cwd, env: { ...plainEnv(), NODE_ENV: 'production', PORT: String(port), ...env }, stdio: ['ignore', log, log, 'ipc']
     });
@@ -77,11 +80,11 @@ async function start(name: string, health: string, cwd: string, env: Record<stri
     throw new Error(`${name} did not start:\n${readFileSync(file, 'utf8')}`);
 }
 
-/** One copy of a server. `login`: with the pretended Clerk, or with the real one that checks tokens with a key of the test. */
-export function startCopy(app: 'http-backend' | 'ws-backend', name: string, { database, redis }: { database: string; redis: string }, { login = 'pretend-clerk/hook.mjs', env = {}, port }: { login?: string; env?: Record<string, string>; port?: number } = {}) {
+/** One copy of a server. `login`: with the pretended Clerk, or with the real one that checks tokens with a key of the test. `hook`: one more. */
+export function startCopy(app: 'http-backend' | 'ws-backend', name: string, { database, redis }: { database: string; redis: string }, { login = 'pretend-clerk/hook.mjs', hook, env = {}, port }: { login?: string; hook?: string; env?: Record<string, string>; port?: number } = {}) {
     const settings = { ...OUTSIDE, CODE_RUNNER_URL: 'off', CLERK_SECRET_KEY: 'pretended', DATABASE_URL: checkLocalDatabase(database), REDIS_URL: checkLocalRedis(redis), ...env };
     // The logs are the working folder too: the servers read an .env file from there, and there is none
-    return start(name, '/health', LOGS, settings, () => ['--import', module(login), path.join(ROOT, 'apps', app, 'dist/index.js')], port);
+    return start(name, '/health', LOGS, settings, () => [...[login, hook].flatMap(file => file ? ['--import', module(file)] : []), path.join(ROOT, 'apps', app, 'dist/index.js')], port);
 }
 
 export async function startServers(addresses: { database: string; redis: string }): Promise<{ stack: Stack; stop: () => Promise<void> }> {

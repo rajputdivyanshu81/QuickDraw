@@ -3,7 +3,7 @@ import type { Box, Point, Shape } from "./shapes";
 import { iconLabelBox } from "./icon";
 import { pen, textSizeOf, type Style } from "./style";
 import { textWidth } from "./text";
-import { boxContains, classBox, edgeToEdge, sideBySide, type Outline } from "./uml";
+import { classBox, edgeToEdge, sideBySide, type Outline } from "./uml";
 import type { SlideElement } from "./uml-slides";
 
 export type ArrowShape = {
@@ -62,25 +62,76 @@ export function outlineOf(shape: Shape): Outline | null {
     }
 }
 
+const nearBox = (box: Box, p: Point, reach: number) =>
+    p.x >= box.x - reach && p.x <= box.x + box.width + reach && p.y >= box.y - reach && p.y <= box.y + box.height + reach;
 const holds = (outline: Outline, p: Point, reach: number) => outline.round
-    ? Math.hypot(p.x - middleOf(outline).x, p.y - middleOf(outline).y) <= outline.width / 2 + reach
-    : boxContains(around(outline, reach), p) || (!!outline.label && boxContains(around(outline.label, reach), p));
+    ? nearBox(outline, p, reach) && Math.hypot(p.x - middleOf(outline).x, p.y - middleOf(outline).y) <= outline.width / 2 + reach
+    : nearBox(outline, p, reach) || (!!outline.label && nearBox(outline.label, p, reach));
+
+/** A shape that arrows can be joined to. */
+type Target = { id: string; isText: boolean; outline: Outline; area: number };
+const targetsOf = (shapes: Shape[]): Target[] => shapes.flatMap((shape) => {
+    const outline = outlineOf(shape);
+    return outline ? [{ id: shape.id, isText: shape.type === "text", outline, area: outline.width * outline.height }] : [];
+});
+
+function targetAt(targets: Target[], here: Point, other: Point, reach: number): string | undefined {
+    let best: Target | undefined;
+    for (const target of targets) {
+        // Something around both ends is a frame, and the arrow is a drawing inside it
+        if (!holds(target.outline, here, reach) || holds(target.outline, other, reach)) continue;
+        // Words in a box are its name, so they only count when there is nothing else. Otherwise the smallest one
+        // is meant, because it is inside or on top of the others.
+        if (!best || (target.isText === best.isText ? target.area <= best.area : best.isText)) best = target;
+    }
+    return best?.id;
+}
 
 /** The shape that an end of the arrow belongs to at the place where it is. `reach` is how far outside still counts. */
 export function shapeAtEnd(shapes: Shape[], arrow: ArrowShape, end: ArrowEnd, reach: number): string | undefined {
     const ends = [{ x: arrow.startX, y: arrow.startY }, { x: arrow.endX, y: arrow.endY }] as const;
     const [here, other] = end === "start" ? ends : [ends[1], ends[0]];
-    let best: { id: string; isText: boolean; area: number } | undefined;
-    for (const shape of shapes) {
-        const outline = outlineOf(shape);
-        // Something around both ends is a frame, and the arrow is a drawing inside it
-        if (!outline || !holds(outline, here, reach) || holds(outline, other, reach)) continue;
-        const isText = shape.type === "text", area = outline.width * outline.height;
-        // Words in a box are its name, so they only count when there is nothing else. Otherwise the smallest one
-        // is meant, because it is inside or on top of the others.
-        if (!best || (isText === best.isText ? area <= best.area : best.isText)) best = { id: shape.id, isText, area };
-    }
-    return best?.id;
+    return targetAt(targetsOf(shapes), here, other, reach);
+}
+
+const COLUMN = 256, MOST_COLUMNS = 64;
+
+/**
+ * Tells which of many boxes are around a point, in their order. A board can have thousands of both, so the boxes are kept
+ * by columns of the board, and a point is compared only with those in its own.
+ */
+export function boxesAround(boxes: Box[]): (p: Point) => number[] {
+    const columns = new Map<number, number[]>(), wide: number[] = [];
+    boxes.forEach(({ x, width }, i) => {
+        const first = Math.floor(x / COLUMN), more = Math.floor((x + width) / COLUMN) - first;
+        if (!(more <= MOST_COLUMNS)) return void wide.push(i);
+        for (let n = 0; n <= more; n++) {
+            const column = columns.get(first + n);
+            if (column) column.push(i);
+            else columns.set(first + n, [i]);
+        }
+    });
+    return (p) => [...(columns.get(Math.floor(p.x / COLUMN)) ?? []), ...wide].filter((i) => nearBox(boxes[i]!, p, 0)).sort((a, b) => a - b);
+}
+
+/**
+ * Like shapeAtEnd, for all loose ends of a board: every shape is measured only once. The first of `reaches`, from small to
+ * large, that finds a shape counts.
+ */
+export function shapeFinder(shapes: Shape[], reaches: readonly number[]): (here: Point, other: Point) => string | undefined {
+    const targets = targetsOf(shapes), furthest = Math.max(...reaches);
+    const near = boxesAround(targets.map(({ outline: { x, y, width, height, label } }) => {
+        const left = Math.min(x, label?.x ?? x), right = Math.max(x + width, label ? label.x + label.width : x);
+        const bottom = Math.max(y + height, label ? label.y + label.height : y);
+        return around({ x: left, y, width: right - left, height: bottom - y }, furthest);
+    }));
+    return (here, other) => {
+        const some = near(here).map((i) => targets[i]!);
+        for (const reach of reaches) {
+            const id = targetAt(some, here, other, reach);
+            if (id !== undefined) return id;
+        }
+    };
 }
 
 /**

@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 const db = vi.hoisted(() => {
     const model = () => Object.fromEntries(['findUnique', 'findFirst', 'findMany', 'create', 'update', 'updateMany', 'deleteMany', 'upsert'].map(m => [m, vi.fn()])) as Record<string, any>;
-    return { user: model(), room: model(), interview: model(), roomInvite: model(), roomMember: model(), emailUse: model(), teamInvite: model(), $transaction: vi.fn() };
+    return { user: model(), room: model(), interview: model(), roomInvite: model(), roomMember: model(), emailUse: model(), teamInvite: model(), voiceCall: model(), $transaction: vi.fn() };
 });
 const getUser = vi.hoisted(() => vi.fn());
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));

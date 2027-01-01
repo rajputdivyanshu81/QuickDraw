@@ -17,7 +17,7 @@ const errors = new WeakMap<Page, string[]>();
 /** What the page wrote in the console as an error. A refused request is one too, so only some tests want none. */
 export const consoleErrors = (page: Page) => errors.get(page)!;
 
-interface Fixtures {
+export interface Fixtures {
     /**
      * Opens a browser for somebody who is logged in. The first person gets the first copy of the servers, the second
      * the second, and so on. `ws` is another drawing server for them.
@@ -40,14 +40,16 @@ export const test = base.extend<Fixtures>({
         let opened = 0;
         await use(async drawing => {
             const copy = opened++;
-            const context = await browser.newContext({ baseURL: site });
+            const context = await browser.newContext({ baseURL: site }), drawingServer = drawing ?? ws[copy % ws.length]!;
             contexts.push(context);
-            await context.addInitScript(servers => Object.assign(globalThis, { E2E_SERVERS: servers }), { http: http[copy % http.length], ws: drawing ?? ws[copy % ws.length] });
+            await context.addInitScript(servers => Object.assign(globalThis, { E2E_SERVERS: servers }), { http: http[copy % http.length], ws: drawingServer });
             const page = await context.newPage();
             const own: Socket[] = [], written: string[] = [];
             sockets.set(page, own);
             errors.set(page, written);
             page.on('websocket', socket => {
+                // A call with the AI interviewer has one too
+                if (!socket.url().startsWith(drawingServer)) return;
                 const known: Socket = { url: socket.url(), got: [] };
                 own.push(known);
                 socket.on('framereceived', ({ payload }) => known.got.push(JSON.parse(String(payload))));

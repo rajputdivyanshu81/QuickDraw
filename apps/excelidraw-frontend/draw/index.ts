@@ -1290,6 +1290,25 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         return { address: copy.toDataURL("image/png"), missing: pictures.missing(existingShapes) };
     };
 
+    /** The whole board as a small JPEG, for the AI interviewer. null when there is nothing to see. A picture that could not be loaded is left out. */
+    const smallPicture = async (): Promise<Blob | null> => {
+        await pictures.ready(existingShapes.filter(isOurs));
+        // Copies, because drawing aims the arrows again, and some can be joined to a picture that is left out
+        const shapes = existingShapes.filter(s => isOurs(s) && (s.type !== "image" || pictures.of(s).state === "ready")).map(s => ({ ...s }));
+        const copy = document.createElement("canvas");
+        try {
+            if (!drawPicture(copy, shapes, pictures, SMALL_PICTURE.side)) return null;
+            for (const quality of SMALL_PICTURE.qualities) {
+                const blob = await new Promise<Blob | null>(resolve => copy.toBlob(resolve, "image/jpeg", quality));
+                if (blob && blob.size <= SMALL_PICTURE.bytes) return blob;
+            }
+            return null;
+        } finally {
+            // Safari keeps the memory of canvases for a while, and there is a new one every few seconds
+            copy.width = copy.height = 0;
+        }
+    };
+
     const resetView = () => {
         camera.x = 0;
         camera.y = 0;
@@ -1427,6 +1446,7 @@ export async function initDraw(canvas: HTMLCanvasElement, roomId: string, socket
         updateBackgroundColor,
         hidePointers: (hidden: boolean) => pointers?.setHidden(hidden),
         picture,
+        smallPicture,
         resetView,
         fitToBoard,
         /** Call after the canvas changes size, which clears it. */
@@ -1658,6 +1678,11 @@ const PICTURE_MARGIN = 24;
 /** Browsers refuse much larger canvases. */
 const MAX_PICTURE_SIDE = 4000;
 const MAX_PICTURE_AREA = 32_000_000;
+/** The AI interviewer takes no picture with more bytes. The second quality is for a board full of photos. */
+const SMALL_PICTURE = { side: 1200, bytes: 1_000_000, qualities: [0.9, 0.5] };
+
+/** A picture from another website would stop us from saving the canvas. */
+const isOurs = (shape: Shape) => shape.type !== "image" || !shape.data || shape.data.startsWith("data:image/");
 
 /** Draws the whole board as one picture, for the report. Returns false when there is nothing on it. */
 export function drawPicture(canvas: HTMLCanvasElement, shapes: Shape[], pictures: Pictures, maxSide = MAX_PICTURE_SIDE): boolean {
@@ -1685,8 +1710,7 @@ export async function boardPicture(shapes: Shape[]): Promise<{ picture: string |
         if (!address) throw new Error("The server gave no address for this picture");
         return loadPictureFrom(address);
     });
-    // A picture from another website would stop us from saving the canvas
-    const ours = shapes.filter((s) => s.type !== "image" || !s.data || s.data.startsWith("data:image/"));
+    const ours = shapes.filter(isOurs);
     await pictures.ready(ours);
     // A broken picture is left out
     const ready = ours.filter((s) => s.type !== "image" || pictures.of(s).state === "ready");

@@ -6,7 +6,7 @@ import { InterviewApiError, type InterviewsApi } from '@/lib/interviews-api';
 
 const sdk = vi.hoisted(() => ({
     people: [] as object[], recording: false, state: 'joined',
-    mic: { toggle: vi.fn(async () => {}) }, camera: { toggle: vi.fn(async () => {}) }, share: { toggle: vi.fn(async () => {}) },
+    mic: { toggle: vi.fn(async () => {}) }, micState: {}, camera: { toggle: vi.fn(async () => {}) }, share: { toggle: vi.fn(async () => {}) },
     leave: vi.fn(), get: vi.fn(async () => {}), host: true, problems: [] as string[],
 }));
 vi.mock('@stream-io/video-react-sdk', () => {
@@ -23,7 +23,7 @@ vi.mock('@stream-io/video-react-sdk', () => {
         useCallStateHooks: () => ({
             useParticipants: () => sdk.people, useRemoteParticipants: remote, useCallCallingState: () => sdk.state,
             useIsCallRecordingInProgress: () => sdk.recording, useIsAutoplayBlocked: () => false,
-            useMicrophoneState: () => ({ microphone: sdk.mic, optimisticIsMute: false }),
+            useMicrophoneState: () => ({ microphone: sdk.mic, ...sdk.micState }),
             useCameraState: () => ({ camera: sdk.camera, optimisticIsMute: true }),
             useScreenShareState: () => ({ screenShare: sdk.share, optimisticIsMute: true }),
         }),
@@ -40,7 +40,7 @@ import { LiveCall, type LiveCallProps } from './LiveCall';
 
 let root: Root, box: HTMLElement;
 const api = { recordCall: vi.fn(async () => ({ recording: true })), endCall: vi.fn(async () => ({ success: true })) };
-const on = { onJoined: vi.fn(), onFailed: vi.fn(), onClosed: vi.fn(), onRecording: vi.fn(), setDock: vi.fn(), onShow: vi.fn() };
+const on = { onJoined: vi.fn(), onFailed: vi.fn(), onClosed: vi.fn(), onRecording: vi.fn(), onMicrophone: vi.fn(), onOthersSpeak: vi.fn(), setDock: vi.fn(), onShow: vi.fn() };
 const show = (props: Partial<LiveCallProps> = {}) => act(async () => root.render(
     <LiveCall roomId="7" api={api as unknown as InterviewsApi} devices={{ camera: true, mic: true }} dock="right" waitingFor="the candidate" {...on} {...props} />
 ));
@@ -51,12 +51,13 @@ const press = (name: string) => act(async () => {
 });
 const me = { sessionId: 'a', name: 'Ada Lovelace', isLocalParticipant: true, audio: true };
 const grace = { sessionId: 'b', name: 'Grace Hopper', isSpeaking: true };
+const micOn = { selectedDevice: 'headset', isMute: false, optimisticIsMute: false };
 
 beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     HTMLDialogElement.prototype.showModal = function () { this.open = true; };
     HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new Event('close')); };
-    Object.assign(sdk, { people: [me], recording: false, state: 'joined', host: true, problems: [] });
+    Object.assign(sdk, { people: [me], recording: false, state: 'joined', host: true, problems: [], micState: micOn });
     box = document.createElement('div');
     document.body.append(box);
     root = createRoot(box);
@@ -181,6 +182,31 @@ it('says that it reconnects, and keeps keys away from the board', async () => {
     button('Leave')!.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
     window.removeEventListener('keydown', board);
     expect(board).not.toHaveBeenCalled();
+});
+
+it('tells the room which microphone is in use and whether it is muted, only when that changes', async () => {
+    await show();
+    sdk.people = [me, grace];
+    sdk.micState = { ...micOn, isSpeakingWhileMuted: true };
+    await show();
+    expect(on.onMicrophone.mock.calls).toEqual([[{ deviceId: 'headset', isMuted: false }]]);
+    // Muted at once, and open only when the video call has the sound too
+    for (const change of [{ optimisticIsMute: true }, { isMute: true, optimisticIsMute: true }, { isMute: true }, {}, { selectedDevice: 'webcam' }]) {
+        sdk.micState = { ...micOn, ...change };
+        await show();
+    }
+    expect(on.onMicrophone.mock.calls.slice(1)).toEqual([[{ deviceId: 'headset', isMuted: true }], [{ deviceId: 'headset', isMuted: false }], [{ deviceId: 'webcam', isMuted: false }]]);
+});
+
+it('tells whether somebody else speaks, but not this person, and nobody does while the call is interrupted', async () => {
+    sdk.people = [{ ...me, isSpeaking: true }, { ...grace, isSpeaking: false }];
+    await show();
+    expect(on.onOthersSpeak.mock.calls).toEqual([[false]]);
+    sdk.people = [me, grace];
+    await show();
+    sdk.state = 'reconnecting';
+    await show();
+    expect(on.onOthersSpeak.mock.calls).toEqual([[false], [true], [false]]);
 });
 
 it('leaves when the page closes', async () => {

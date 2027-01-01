@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import express, { Request, Response } from 'express';
 import { middleware } from './middleware.js';
 import { createInterviewsRouter } from './interviews.js';
@@ -10,8 +11,7 @@ import { loadCandidatePhase } from '@repo/db/interview-access';
 import cors from "cors";
 import PptxGenJS from "pptxgenjs";
 import dotenv from "dotenv";
-import { AccessToken } from 'livekit-server-sdk';
-import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
+import { stopAiInterviewer, tellAiInterviewer } from './ai-interviewer.js';
 import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
 import { databaseHealth } from './database-health.js';
@@ -26,6 +26,8 @@ import { createQuestionsRouter } from './questions.js';
 import { createAiRouter } from './ai-routes.js';
 import { createReviewRouter } from './review-routes.js';
 import { createRunCodeRouter } from './run-code.js';
+import { forgetOldVoiceCalls } from './voice-minutes.js';
+import { createVoiceRouter } from './voice-routes.js';
 import { userIdOf } from './http.js';
 import { limitOf, redisUp } from './shared.js';
 import { startMonitoring } from '@repo/monitoring';
@@ -37,9 +39,18 @@ startMonitoring({ service: 'quickdraw-api', redisUp });
 
 export const app: express.Express = express();
 watchRequests(app);
+app.use(cors());
+// Before the login is checked and the request is read (ADR 055). Not by address: behind a proxy everyone can have the same one.
+app.use(limitOf('login', {
+    windowMs: 60_000,
+    limit: 1_000,
+    skip: req => !req.headers.authorization,
+    keyGenerator: req => createHash('sha256').update(req.headers.authorization!).digest('base64url'),
+    standardHeaders: false,
+    message: { message: 'Too many requests. Wait a minute and try again.' }
+}));
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
-app.use(cors());
 
 // Open to everyone: the site and the daytime bot call it to wake the server. No database, no details.
 app.get("/health", (_req: Request, res: Response) => {
@@ -163,7 +174,8 @@ app.get("/chats/:roomId", middleware, boardLimiter, async (req: Request, res: Re
 })
 
 // Public, so it returns only what is needed to open a room, and only one that opens without a secret link.
-app.get("/room/:slug", async (req: Request, res: Response) => {
+const findRoomLimiter = limitOf('find-room', { windowMs: 60_000, limit: 600, keyGenerator: () => 'all', message: { message: 'Too many requests. Wait a minute and try again.' } });
+app.get("/room/:slug", findRoomLimiter, async (req: Request, res: Response) => {
     try {
         const room = await prismaClient.room.findFirst({
             where: { slug: req.params.slug as string, visibility: "LINK", shareKey: null },
@@ -258,18 +270,19 @@ app.put("/document/:roomId", middleware, boardLimiter, async (req: Request, res:
 
 
 app.use("/questions", createQuestionsRouter());
-app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer }));
+app.use("/interviews", createInterviewsRouter({ onAiDisabled: stopAiInterviewer, onAiChanged: tellAiInterviewer }));
 
 app.use("/account", createAccountRouter());
 app.use("/rooms", createRoomsRouter());
 app.use("/pictures", createPicturesRouter());
 app.use("/reminders", createRemindersRouter(async () => {
-    const [accounts, pictures, emails] = await Promise.all([finishDeletions(), deleteStrayPictures(), sweepEmails(), forgetOldTeamInvites()]);
+    const [accounts, pictures, emails] = await Promise.all([finishDeletions(), deleteStrayPictures(), sweepEmails(), forgetOldTeamInvites(), forgetOldVoiceCalls()]);
     return accounts + pictures + emails;
 }));
 app.use("/email-events", createEmailEventsRouter());
 app.use("/teams", createTeamsRouter());
 app.use("/dsa", createDsaRouter());
+app.use("/api/livekit", createVoiceRouter());
 app.use(createCallsRouter());
 app.use(createAiRouter());
 app.use(createRunCodeRouter());
@@ -477,74 +490,6 @@ app.post("/generate-ppt", middleware, slidesLimiter, async (req: Request, res: R
     } catch (e: any) {
         console.error("PPT Generation Error:", e);
         res.status(500).json({ message: "Failed to generate PPT" });
-    }
-});
-
-const tokenRateLimiter = limitOf('voice', {
-    windowMs: 60 * 1000,
-    limit: 20,
-    // Not by address: behind the proxy of our host, many people share one
-    keyGenerator: userIdOf,
-    message: { message: 'You have started the voice many times. Wait a minute and try again.' }
-});
-
-app.post("/api/livekit/token", middleware, tokenRateLimiter, async (req: Request, res: Response) => {
-    // @ts-ignore
-    const userId = req.userId;
-    const requested = req.body.roomName;
-    const participantName = `User-${userId}`;
-
-    if (!process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET) {
-        res.status(500).json({ message: "LiveKit credentials missing in environment" });
-        return;
-    }
-
-    try {
-        // The server picks the voice room. Whoever holds this token can listen in.
-        let roomName = `interview-${userId}`;
-        let metadata: string | undefined;
-        if (requested !== undefined) {
-            const access = await roomAccess(req, String(requested).replace(/^interview-/, ""));
-            if (access.status === "missing") {
-                res.status(404).json({ message: "Room not found" });
-                return;
-            }
-            if (access.status === "denied") {
-                res.status(403).json({ message: "You do not have access to this room" });
-                return;
-            }
-            const ai = await prepareAiInterviewer(access.roomId, access.role);
-            if (!ai.allowed) {
-                res.status(403).json({ message: AI_OFF_MESSAGE });
-                return;
-            }
-            roomName = aiRoomName(access.roomId);
-            metadata = ai.metadata;
-        }
-
-        const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
-            identity: participantName,
-            name: participantName,
-            metadata,
-        });
-
-        at.addGrant({ 
-            roomJoin: true, 
-            room: roomName, 
-            canPublish: true, 
-            canSubscribe: true 
-        });
-
-        const token = await at.toJwt();
-
-        res.json({ 
-            token, 
-            roomName, 
-            url: process.env.LIVEKIT_URL 
-        });
-    } catch (e) {
-        console.error("LiveKit token generation error:", e);
-        res.status(500).json({ message: "Failed to generate LiveKit token" });
     }
 });
 

@@ -84,7 +84,7 @@ The routes of the owner return the same as `GET`. They work for boards and desig
 | `POST /interviews/:roomId/again` | Interviewer, also practice | Makes a new room with the same question and settings |
 | `GET /interviews` | Everyone | Your interviews, newest first, 50 at a time. Send `?before=` with `nextBefore` to get more. |
 | `GET /interviews/upcoming` | Everyone | Up to 100 interviews that are coming. Also adds you to those that were booked for your email address. |
-| `GET /interviews/:roomId` | People who may open the room | The interview, the reviews you may see and, for interviewers, the people. `?only=interview` leaves out the rest. |
+| `GET /interviews/:roomId` | People who may open the room | The interview, the reviews you may see and, for interviewers, the people. For them `interview` also has `voice` with `again`: the date when new voice minutes come, or `null` while there are some. `voice` is `null` without a voice service. `?only=interview` leaves out the rest. |
 | `PUT /interviews/:roomId/schedule` | Interviewer | Changes title, time, length, email address and notes, before the start |
 | `PUT /interviews/:roomId/question` | Interviewer | Chooses the question, before the start |
 | `PUT /interviews/:roomId/shown-problem` | Interviewer | Shows the candidate a built-in problem while no question is chosen, also after the start: `{ shown: { screen, problemId } }`, or `null` to take it away |
@@ -141,7 +141,8 @@ When the candidate was invited by email, `PUT /interviews/:roomId/schedule` and 
 | `PUT /interviews/:roomId/notes` | Interviewer | Saves your private notes. Body: `body`, up to 50,000 characters |
 | `PUT /interviews/:roomId/scorecard` | Interviewer, also practice | Body: `scores` with seven numbers from 1 to 4, and `summary` |
 | `PUT /interviews/:roomId/reviews/:reviewId/share` | Interviewer | Body: `shared`. Shows a review to the candidate, or hides it |
-| `PUT /interviews/:roomId/ai` | Interviewer, also practice | Body: `enabled`. Turns the AI with voice on or off |
+| `PUT /interviews/:roomId/ai` | Interviewer, also practice | Body: `enabled`. Turns the AI with voice on or off, and ends a pause. Returns `aiEnabled` and `aiPaused` |
+| `PUT /interviews/:roomId/ai/paused` | Interviewer | Body: `paused`. The AI hears and says nothing until it is `false` again. 409 while the AI is off, and 502 when it may not have heard it. Then send the same again. |
 | `POST /interviews/:roomId/review` | Interviewer, also practice | AI feedback on an LLD design. Body: `diagram`, `code` and `ai` |
 | `GET /interviews/:roomId/report` | Interviewer, also practice | Everything for the printed report |
 
@@ -262,7 +263,11 @@ The key of the user is part of the body, as `ai` with `provider`, `apiKey` and `
 | --- | --- |
 | `POST /ai-chat` | Body: `messages`, 1 to 20, `ai`, and optionally `board`, the diagram as text with up to 12,000 characters. Returns `content`. |
 | `POST /ai/check` | Body: `ai`. Sends one short message to see if the key works |
-| `POST /api/livekit/token` | A token for a call with the AI interviewer |
+| `POST /ai/dsa-hint` | A hint in words for somebody who practises a DSA problem. Body: `reason` (`asked`, `quiet` or `failed`), `problem` and `code` as text, `language`, `result` with what the last run said or `null`, `changed` for whether the code is another one since the last hint, `messages` with up to 10 hints and answers so far, and `ai`. Returns `hint`. Nothing is saved. |
+| `POST /api/livekit/token` | Starts a call with the AI interviewer. Body: `roomName`, the number of the room, or nothing to talk without a room. Returns `token`, `roomName` and `url` for LiveKit, and `call` with `id` and `msLeft`. The token is valid for 5 minutes, only for joining. |
+| `POST /api/livekit/calls/:id/alive` | Send it every minute while you are in the call, and once with `left` as `true` when you leave. Returns `msLeft`, or `null` when the call is over. |
+
+`msLeft` is the time until the call has to end, in milliseconds. Every start gets 4 hours. The answer is 403 when the AI may not be in the room now: in an interview while it is off, before the start, after the finish, and as long as there is no problem. It is 429 when the voice minutes of the month are used up. Then `again` says when new ones come. You still get into a call that runs, also after a reload. If the signs stop, the server asks LiveKit whether you are still in the call, and stops counting if you are not.
 
 Errors from the AI also have a `code`: `AI_KEY_MISSING`, `AI_KEY_REJECTED`, `AI_MODEL_UNAVAILABLE`, `AI_LIMIT`, `AI_REFUSED` or `AI_FAILED`.
 
@@ -284,12 +289,13 @@ The `outcome` is `finished`, `compile_error`, `crashed`, `stopped` or `too_much_
 | `POST /reminders/run` | Hands the reminders of the next three days to the email service. Send `Authorization: Bearer` with the value of `REMINDER_SECRET`. Returns `checked`, `failed` and `more`. |
 | `POST /email-events` | Only for Amazon SNS, which reports emails that came back. 404 without `EMAIL_EVENTS_TOPIC_ARN`, and 403 when the message is not signed for that topic. |
 
-The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. It also deletes the login of accounts where only that was left, and stored pictures of rooms that are gone. Those that failed are counted in `failed` too. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
+The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. It also deletes the login of accounts where only that was left, stored pictures of rooms that are gone, and voice calls of earlier months. Those that failed are counted in `failed` too. Calling it twice is safe. With a wrong secret, or without one on the server, the answer is 403. If something failed, it is 502, so that the job tries again.
 
 ## Limits
 
 | Route | Limit for each person |
 | --- | --- |
+| All routes that need a login, together | 1,000 in a minute |
 | `GET /account` | 20 in a minute |
 | `GET /account/data` | 200 in 10 minutes |
 | `POST /account/delete` | 10 in a minute |
@@ -297,6 +303,7 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 | `POST /generate-ppt` | 10 in a minute |
 | `POST /ai-chat` | 20 in a minute |
 | `POST /ai/check` | 10 in a minute |
+| `POST /ai/dsa-hint` | 10 in a minute |
 | `POST /interviews/:roomId/review` | 5 in 10 minutes |
 | `POST /interviews/invites/accept` | 10 in a minute |
 | `POST /teams` | 10 in a minute |
@@ -309,6 +316,8 @@ The [daily job](/docs/deployment#emails-and-reminders) calls `/reminders/run`. I
 | `POST /rooms/:roomId/call` | 20 in a minute |
 | `POST /rooms/:roomId/join` | 20 in a minute |
 | `POST /reminders/run` | 20 in a minute for everyone together |
-| `POST /api/livekit/token` | 20 in a minute |
+| `GET /room/:slug` | 600 in a minute for everyone together |
+| `POST /api/livekit/token` | 20 in a minute. The minutes of a month are on the page [Limits](/docs/limits#ai) |
+| `POST /api/livekit/calls/:id/alive` | 30 in a minute |
 
 The code for a run has up to 150,000 characters and the input up to 10,000. Output and errors are cut at 50,000 characters each.

@@ -85,6 +85,9 @@ export function CallRoom({ roomId, api, socket, status, closed: closedRoom, load
     const [lobbyError, setLobbyError] = useState<string | null>(null);
     const [notice, setNotice] = useState<{ text: string; alert?: boolean; join?: boolean } | null>(null);
     const [recording, setRecording] = useState(false);
+    const [microphone, setMicrophone] = useState<RoomCall["microphone"]>(null);
+    /** Not a state, because each change of it would draw the whole room again. */
+    const othersSpeak = useRef(false);
 
     const lobbyShown = screen === "lobby" || phase === "lobby" || phase === "joining";
     useEffect(() => {
@@ -123,6 +126,8 @@ export function CallRoom({ roomId, api, socket, status, closed: closedRoom, load
         attempt.current++;
         setPhase("off");
         setRecording(false);
+        setMicrophone(null);
+        othersSpeak.current = false;
         const text = message ?? CLOSE_TEXT[reason];
         setNotice(text ? { text, join: reason === "lost" } : null);
         void askAgain();
@@ -187,10 +192,12 @@ export function CallRoom({ roomId, api, socket, status, closed: closedRoom, load
         people: Math.max(people.length, phase === "in" ? 1 : 0),
         recording,
         external: company && phase !== "in" && (!available || cameWithout),
+        microphone,
+        othersSpeak,
         dock,
         setDock,
         open,
-    }), [available, phase, people.length, recording, company, cameWithout, dock, setDock, open]);
+    }), [available, phase, people.length, recording, company, cameWithout, microphone, dock, setDock, open]);
 
     const finishInterview = () => {
         if (socket.readyState !== WebSocket.OPEN) return "The room is reconnecting, so the interview cannot be finished yet. Try again in a moment.";
@@ -242,6 +249,8 @@ export function CallRoom({ roomId, api, socket, status, closed: closedRoom, load
                         onFailed={fail}
                         onClosed={closed}
                         onRecording={onRecording}
+                        onMicrophone={setMicrophone}
+                        onOthersSpeak={(speak) => { othersSpeak.current = speak; }}
                     />
                 )}
             </div>

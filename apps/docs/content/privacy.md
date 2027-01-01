@@ -15,6 +15,7 @@ This page describes what the software does. It is not a legal document.
 | DSA problems: what you tried and solved, your code, your last answers, and the days on which you pressed **Submit** | You |
 | Chat messages | People who are in the room when a message is sent. The app does not show them again, but the server keeps them. |
 | Interviews: title, time, email address of the candidate | The people in the interview. Only interviewers see the email address. |
+| Calls with the AI interviewer: when and how long, but not what was said | You, in the copy of your data. They are deleted after the end of the month. |
 | Emails from QuickDraw: when an invitation was sent, your time zone, and how many emails you sent that day | Interviewers see when it was sent. The daily counts are deleted later. |
 | Private notes, scorecards and AI feedback | Interviewers. The candidate sees only scorecards and AI feedback that were shared. |
 | Your own questions | You, and your team if you share one with it. Interviewers see a question when it is used in their interview. |
@@ -62,7 +63,7 @@ Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download 
 
 - Your AI keys
 - The theme, your choices for calls and for the call view, and whether you hide pointers
-- The timer for DSA problems, and your last language there
+- The timer for DSA problems, your last language there, and whether AI hints and their sound are on
 - Drafts of private notes, scorecards and questions, until they are saved
 
 ## What goes to outside services
@@ -76,7 +77,9 @@ Open [Settings](https://quick-draw-ai.vercel.app/settings) and press **Download 
 | [Compiler Explorer](https://godbolt.org) or [Wandbox](https://wandbox.org) | Your Java or C++ code and its input, without your name | When you press Run or Submit |
 | [jsDelivr](https://www.jsdelivr.com) | A request for the Python files, but not your code | When you first run Python |
 | The AI provider you chose | Your key, and the text of your question or work. The assistant also sends the diagrams and joined arrows on the board. | When you use an AI feature |
-| [LiveKit](https://livekit.io) and [Deepgram](https://deepgram.com) | Your voice, and what the AI says. Your key also passes through LiveKit. | When you use AI voice |
+| The same, with **AI hints** | The problem, your code, your last result and the hints so far | With each hint, also when it comes by itself. Only after you turn the hints on. |
+| The same, with **AI voice** | What you say, the board, your notes, your code and the problem. If the model reads pictures, also a picture of the board. In an interview this is the candidate's work, and the provider is the one that the interviewer chose. | While you talk with the AI interviewer |
+| [LiveKit](https://livekit.io) and [Deepgram](https://deepgram.com) | Your voice, and what the AI says. Your key and your work, as text and as a picture, also pass through LiveKit. | When you use AI voice |
 | [Cloudflare](https://www.cloudflare.com) | The pictures you add to a board (PNG, JPEG, WebP and GIF), without your name | When you add or open a picture, if this copy of QuickDraw has a store for pictures |
 | [Vercel](https://vercel.com) | Page views, without the parts of the address that can hold secrets | When you open a page of the app |
 

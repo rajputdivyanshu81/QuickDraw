@@ -449,6 +449,36 @@ it("a failed save leaves the result alone and says so", async () => {
     expect(button("Submit")!.disabled).toBe(false);
 });
 
+it("tells about every run that came to its end, but not about one that was stopped or could not run", async () => {
+    await add("python", "a.py", "code");
+    const onResult = vi.fn();
+    await show({ run: { problemId: "two-sum", onResult } });
+    const cases = pending<TestReport>(mocks.test);
+    const wrong: TestReport = { run: result(), cases: [{ state: "wrong", case: { args: [[1, 2], 3], expected: [0, 1] }, value: [1, 1] }] };
+    for (const [name, kind] of [["Run", "run"], ["Submit", "test"]] as const) {
+        await press(name);
+        // The code that ran, not the one in the editor when the result comes
+        const code = listFiles(mocks.doc).find((f) => f.name === "two-sum.python")!.text;
+        const ran = code.toString();
+        await act(async () => code.insert(0, "x"));
+        await cases.at(-1)!.answer(wrong);
+        expect(onResult).toHaveBeenLastCalledWith({ kind, problemId: "two-sum", name: "two-sum.python", code: ran, end: { type: "report", report: wrong } });
+    }
+
+    await press("Run");
+    await cases.at(-1)!.fail(new InterviewApiError(502, "The service did not answer."));
+    await press("Run");
+    await press("Stop");
+    await cases.at(-1)!.answer(wrong);
+    expect(onResult).toHaveBeenCalledTimes(2);
+
+    // A program of its own, without tests
+    await show({ run: { problemId: null, onResult } });
+    mocks.run.mockResolvedValue(result({ outcome: "crashed" }));
+    await press("Run");
+    expect(onResult.mock.lastCall![0]).toMatchObject({ kind: "run", problemId: null, end: { type: "result", result: { outcome: "crashed" } } });
+});
+
 /** Files made in the same millisecond have no fixed order. */
 const texts = () => files().map((f) => f[2]!).sort();
 const PRACTICE = { run: { problemId: "two-sum", isPractice: true } };
@@ -590,12 +620,15 @@ it("Start again asks first, then every language is fresh", async () => {
     localStorage.clear();
     await add("java", "two-sum.java", "old");
     await add("python", "two-sum.python", "old too");
-    await show(PRACTICE);
+    const onFileChange = vi.fn();
+    await show({ ...PRACTICE, onFileChange });
     const ask = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     await press("Start again");
     expect(texts()).toEqual(["old", "old too"]);
     await press("Start again");
     expect(files()).toEqual([["two-sum.java", "java", "starter two-sum java"]]);
+    // The hints see from this that it is a new beginning, and not only other code. The other file can be open for a moment before.
+    expect(onFileChange.mock.calls.map(([file]) => file?.text).slice(-3)).toEqual(["old", undefined, "starter two-sum java"]);
     expect(ask).toHaveBeenCalledTimes(2);
     ask.mockRestore();
 });

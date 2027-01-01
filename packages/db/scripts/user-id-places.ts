@@ -108,5 +108,8 @@ export const PLACES: Record<string, Holds> = {
     'RoomCall.id': 'other',
     'CallRecording.callId': 'other',
     'CallRecording.sessionId': 'other',
-    'CallRecording.filename': 'other'
+    'CallRecording.filename': 'other',
+
+    'VoiceCall.id': 'other',
+    'VoiceCall.userId': 'person'
 };

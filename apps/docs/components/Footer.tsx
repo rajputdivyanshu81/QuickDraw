@@ -23,7 +23,7 @@ export function Footer({ closing = false }: { closing?: boolean }) {
                     <a href={GITHUB_URL} {...external}>Open source on GitHub</a>
                     <a href={X_URL} {...external}>X</a>
                 </nav>
-                <small>© 2026 QuickDraw</small>
+                <small>© 2027 QuickDraw</small>
             </div>
         </footer>
     );

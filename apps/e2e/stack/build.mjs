@@ -1,4 +1,5 @@
 // Builds what the tests run: the two servers as they go to production, and the site with the pretended login.
+// With E2E_LIVEKIT_URL also the AI interviewer.
 //
 // The site is built in a copy (.site), for three reasons. The pretended login is never near the real site, the build
 // of the real site is not overwritten, and Next does not read an .env file that points at the live servers.
@@ -78,6 +79,10 @@ const servers = ['http-backend', 'ws-backend'].map(name => path.join(ROOT, 'apps
 unlessBuilt('servers', servers.map(server => path.join(server, 'dist/index.js')), hashOf(...servers, packages), () => {
     // pnpm is a script on Windows, which only starts in a shell
     run('pnpm', ['--filter', 'http-backend', '--filter', 'ws-backend', 'run', 'build'], { cwd: ROOT, shell: process.platform === 'win32' });
+});
+const agent = path.join(ROOT, 'apps/ai-interviewer-agent');
+if (process.env.E2E_LIVEKIT_URL) unlessBuilt('AI interviewer', [path.join(agent, 'dist/agent.js')], hashOf(agent), () => {
+    run('pnpm', ['--filter', 'ai-interviewer-agent', 'run', 'build'], { cwd: ROOT, shell: process.platform === 'win32' });
 });
 const usedBySite = [path.join(packages, 'common'), path.join(packages, 'monitoring')];
 unlessBuilt('site', [path.join(SITE_COPY, '.next/BUILD_ID')], hashOf(SITE, path.join(E2E, 'pretend-clerk'), ...usedBySite), () => {

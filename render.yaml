@@ -19,6 +19,9 @@ services:
         sync: false
       - key: LIVEKIT_API_SECRET
         sync: false
+      # What the free plan of LiveKit has for all people together. Without this there is no limit, as with a LiveKit server of our own
+      - key: VOICE_MINUTES_PER_MONTH
+        value: "5000"
       - key: STREAM_API_KEY
         sync: false
       - key: STREAM_API_SECRET

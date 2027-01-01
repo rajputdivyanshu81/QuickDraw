@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import type { Request } from 'express';
 import {
-    AcceptInviteSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
+    AcceptInviteSchema, AiPauseSchema, AiToggleSchema, CancelInterviewSchema, ChooseQuestionSchema, ClueSchema,
     CreateInterviewSchema, CreateInviteSchema, EditScheduleSchema, InterviewNoteSchema, ListInterviewsSchema, OWN_QUESTION_ID,
     RevealHintSchema, ScorecardSchema, SendInvitationSchema, ShareReviewSchema, ShowProblemSchema, type Schedule, type Setup
 } from '@repo/common/interview';
@@ -15,6 +15,7 @@ import { newShareKey } from '@repo/db/share-key';
 import { lockTeam, teamRole } from '@repo/db/team-access';
 import { holdAccount } from '@repo/db/user-sync';
 import { candidatePhase, canControlInterview, interviewMode, workLocksAt } from '@repo/db/interview-access';
+import { AI_OFF_MESSAGE, isVoiceReady } from './ai-interviewer.js';
 import { endRoomCall, removeFromCall } from './calls.js';
 import { DAILY_EMAILS, EmailError, countDailyEmail, isEmailReady, returnDailyEmail, sendEmail, siteUrl } from './email.js';
 import { invitationEmail, queueEmail } from './email-tasks.js';
@@ -27,11 +28,14 @@ import { FOOTER, stopReminders, syncReminders, syncRemindersLater } from './remi
 import { averageScore, pickScores } from './scores.js';
 import { isVideoReady } from './video.js';
 import { verifiedEmails } from './verified-emails.js';
+import { noMinutesUntil } from './voice-minutes.js';
 import { limitOf } from './shared.js';
 
 interface InterviewsRouterOptions {
     /** Called each time the AI is switched off. Remove it from the live call here. */
     onAiDisabled?: (roomId: number) => void | Promise<void>;
+    /** Called when the problem or the pause changed. Tell the live call here. */
+    onAiChanged?: (roomId: number) => Promise<void>;
 }
 
 const PAGE_SIZE = 50;
@@ -47,10 +51,10 @@ const errorCode = (e: unknown) => (e as { code?: unknown } | null)?.code;
 
 const interviewFields = {
     id: true, roomId: true, stage: true, stageEndsAt: true, startedAt: true, endedAt: true,
-    aiEnabled: true, revealedHints: true, createdAt: true, pausedSeconds: true, setup: true, cluesUsed: true,
+    aiEnabled: true, aiPaused: true, revealedHints: true, createdAt: true, pausedSeconds: true, setup: true, cluesUsed: true,
     title: true, startsAt: true, candidateEmail: true, candidateNotes: true, cancelledAt: true,
     invitedAt: true, timeZone: true, reminderBatch: true, teamId: true, candidateId: true,
-    room: { select: { track: true, problemId: true, visibility: true } }
+    room: { select: { track: true, problemId: true, visibility: true, adminId: true } }
 } as const;
 
 function findInterview(roomId: number) {
@@ -131,6 +135,7 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
         workLocksAt: workLocksAt(interview),
         roomClosed: phase === 'closed',
         aiEnabled: interview.aiEnabled,
+        aiPaused: interview.aiPaused,
         revealedHints: interview.revealedHints,
         ...(secret ? { followUps: [], followUpCount: 0 } : followUpsOf(interview, interview.revealedHints)),
         // Only for the person practising. In a company interview they would be answers.
@@ -161,7 +166,7 @@ function publicView(interview: InterviewRow, role: RoomAccessRole) {
 const listFields = {
     ...interviewFields,
     room: {
-        select: { ...interviewFields.room.select, adminId: true, members: { select: { userId: true, role: true, user: { select: { name: true } } } } }
+        select: { ...interviewFields.room.select, members: { select: { userId: true, role: true, user: { select: { name: true } } } } }
     }
 } as const;
 
@@ -237,6 +242,12 @@ async function loadMembers(roomId: number) {
         select: { userId: true, role: true, user: { select: { name: true } } }
     });
     return rows.map(row => ({ userId: row.userId, name: row.user.name, role: row.role }));
+}
+
+/** `again`: when new voice minutes come, if there are none for this interview now. null when this server has no voice for the AI. */
+async function loadVoice({ userId, roomId, role, mode }: Viewer) {
+    if (mode !== 'company' || !canControlInterview(role)) return undefined;
+    return isVoiceReady() ? { again: await noMinutesUntil({ userId, roomId, isInterview: true }) } : null;
 }
 
 async function acceptInvite(userId: string, token: string) {
@@ -572,9 +583,14 @@ const forgetInvitation = (id: number) => prismaClient.interview.updateMany({ whe
 const withoutBrief = (notes: string) =>
     notes.replace(/<div[^>]*contenteditable="false"[^>]*>\s*<div[^>]*>[^]*?<\/div>[^]*?<\/div>/, '');
 
-export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRouterOptions = {}): Router {
+export function createInterviewsRouter({ onAiDisabled = () => {}, onAiChanged = async () => {} }: InterviewsRouterOptions = {}): Router {
     const router = Router();
     router.use(middleware);
+
+    /** Not waited for: the change is saved, however slow the voice service is. */
+    const tellAi = (roomId: number) => {
+        onAiChanged(roomId).catch(e => console.error('Could not tell the AI interviewer about a change:', e instanceof Error ? e.message : e));
+    };
 
     // Per account, because behind a proxy every user can share one IP address.
     const acceptLimiter = limitOf('accept-interview', {
@@ -672,11 +688,12 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         // A room opens with just this, and loads the rest afterwards.
         if (req.query.only === 'interview') return { interview };
         const scoreFirst = await mustScoreFirst(viewer);
-        const [reviews, members] = await Promise.all([
+        const [reviews, members, voice] = await Promise.all([
             loadReviews(viewer, scoreFirst),
-            canControlInterview(viewer.role) ? loadMembers(viewer.roomId) : undefined
+            canControlInterview(viewer.role) ? loadMembers(viewer.roomId) : undefined,
+            loadVoice(viewer)
         ]);
-        return { interview, reviews, ...(members && { members, scoreFirst }) };
+        return { interview: { ...interview, voice }, reviews, ...(members && { members, scoreFirst }) };
     }));
 
     router.get('/:roomId/report', handle(async req => {
@@ -803,6 +820,8 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
             await tx.interview.update({ where: { id }, data: { setup: next }, select: { id: true } });
             return next;
         });
+        // When it is taken away, the AI keeps the last one
+        if (shown) tellAi(viewer.roomId);
         return { interview: publicView({ ...viewer.interview, revealedHints: 0, setup }, viewer.role) };
     }));
 
@@ -938,9 +957,11 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
         const { enabled } = parse(AiToggleSchema, req.body);
         await prismaClient.interview.update({
             where: { id: viewer.interview.id },
-            data: { aiEnabled: enabled },
+            data: { aiEnabled: enabled, aiPaused: false },
             select: { id: true }
         });
+        // Its call may be open already, and paused
+        if (enabled && viewer.mode === 'company') tellAi(viewer.roomId);
         if (!enabled) {
             // Runs even if it was already off, so a failed removal can be retried.
             try {
@@ -950,7 +971,27 @@ export function createInterviewsRouter({ onAiDisabled = () => {} }: InterviewsRo
                 throw new HttpError(502, 'The AI is off but may still be in the call. Turn it off again.');
             }
         }
-        return { aiEnabled: enabled };
+        return { aiEnabled: enabled, aiPaused: false };
+    }));
+
+    router.put('/:roomId/ai/paused', handle(async req => {
+        const viewer = await enterAsCompanyInterviewer(req);
+        const { paused } = parse(AiPauseSchema, req.body);
+        const { count } = await prismaClient.interview.updateMany({
+            // Checked by the update itself, so turning it off at the same moment wins
+            where: { id: viewer.interview.id, aiEnabled: true }, data: { aiPaused: paused }
+        });
+        if (count === 0) throw new HttpError(409, AI_OFF_MESSAGE);
+        try {
+            // Runs even if nothing changed, so a pause that did not arrive can be retried.
+            await onAiChanged(viewer.roomId);
+        } catch (e) {
+            console.error('Could not tell the AI interviewer about a pause:', e instanceof Error ? e.message : e);
+            throw new HttpError(502, paused
+                ? 'The AI interviewer may not have heard that it has to pause. Try again, or turn it off.'
+                : 'The AI interviewer may not have heard that it can go on. Try again.');
+        }
+        return { aiPaused: paused };
     }));
 
     return router;

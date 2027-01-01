@@ -132,7 +132,7 @@ async function basics(userId: string): Promise<Record<string, unknown[]>> {
     // The address in our database is made up when the login token has none
     const emails = await verifiedEmails(userId);
     if (!emails) throw new HttpError(502, 'The login service did not answer, so your email address is missing. Try again in a moment.');
-    const [teams, profile, questions, practice, submissions, days, candidate, scorecards, payments] = await Promise.all([
+    const [teams, profile, questions, practice, submissions, days, candidate, scorecards, payments, voiceCalls] = await Promise.all([
         prismaClient.teamMember.findMany({ where: { userId }, select: { role: true, createdAt: true, team: { select: { name: true } } } }),
         prismaClient.user.findUnique({ where: { id: userId }, select: { name: true } }),
         prismaClient.interviewQuestion.findMany({ where: { ownerId: userId }, select: { content: true, createdAt: true, updatedAt: true } }),
@@ -154,7 +154,8 @@ async function basics(userId: string): Promise<Record<string, unknown[]>> {
             where: { authorId: userId, author: 'HUMAN', interview: { room: { adminId: { not: userId } } } },
             select: { scores: true, summary: true, createdAt: true, interview: { select: { title: true } } }
         }),
-        prismaClient.payment.findMany({ where: { userId }, select: { txnId: true, amount: true, status: true, createdAt: true } })
+        prismaClient.payment.findMany({ where: { userId }, select: { txnId: true, amount: true, status: true, createdAt: true } }),
+        prismaClient.voiceCall.findMany({ where: { userId }, orderBy: { startedAt: 'asc' }, select: { roomId: true, startedAt: true, endedAt: true, minutes: true } })
     ]);
     const notes = await prismaClient.interviewNote.findMany({
         where: { authorId: userId, interview: { room: { adminId: { not: userId } } } },
@@ -173,7 +174,9 @@ async function basics(userId: string): Promise<Record<string, unknown[]>> {
         interviewsAsCandidate: candidate,
         scorecardsForOthers: scorecards,
         notesForOthers: notes,
-        payments
+        payments,
+        // With the AI interviewer, this month
+        voiceCalls: voiceCalls.map(({ roomId, ...call }) => ({ room: roomId, ...call }))
     };
 }
 

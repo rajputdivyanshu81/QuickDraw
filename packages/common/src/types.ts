@@ -48,6 +48,8 @@ export interface InterviewState {
     startedAt: string | null;
     endedAt: string | null;
     aiEnabled: boolean;
+    /** The AI interviewer is on, but hears and says nothing until an interviewer lets it go on. */
+    aiPaused: boolean;
     revealedHints: number;
     /** Seconds left while the timer is paused, otherwise null. */
     pausedSeconds: number | null;
@@ -132,7 +134,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     // Sent after the owner of a board changed who may do what. The server looks up everyone in it again.
     z.object({ type: z.literal("sharing_changed"), roomId: roomKey }),
     // Asks for the current interview state. From an interviewer it also tells everyone else,
-    // for changes made over HTTP: the AI switch and revealed follow-ups.
+    // for changes made over HTTP: the AI switch, its pause and revealed follow-ups.
     z.object({ type: z.literal("interview_refresh"), roomId: roomKey }),
     // Shared code editor. The payloads are Yjs binary formats; the server decodes and checks them.
     z.object({ type: z.literal("code_sync"), roomId: roomKey, stateVector: base64(MAX_STATE_VECTOR_BYTES) }),

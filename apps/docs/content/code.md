@@ -15,7 +15,7 @@ The LLD and DSA screens of a room have a code editor. Everyone in the room types
 
 ## Solve a DSA problem
 
-You can run code on the **DSA** screen of an ordinary room, and on the [practice page](/docs/practice#dsa-problems) of a problem. It is not available on the LLD screen or in interviews. These are the steps in a room, for example with a friend:
+You can run code on the **DSA** screen of a room, and on the [practice page](/docs/practice#dsa-problems) of a problem. In an interview, the candidate gets this screen when the interviewer shows a DSA problem. Code cannot be run on the LLD screen. These are the steps in a room, for example with a friend:
 
 1. Open a room, press **DSA** and choose one of the 150 problems.
 2. Open **Code** and press **Starter code**. This adds a file with the function or class to write.

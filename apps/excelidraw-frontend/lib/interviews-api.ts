@@ -1,6 +1,6 @@
 /** Typed client for the /interviews and AI routes in apps/http-backend. */
 
-import { MAX_BOARD_CHARS, type AiSettings } from "@repo/common/ai";
+import { MAX_BOARD_CHARS, type AiSettings, type DsaHintRequest } from "@repo/common/ai";
 import { DELETE_WORD, type AccountDataPart, type AccountSummary, type DeleteAccountResult } from "@repo/common/account";
 import type { Board, BoardList } from "@repo/common/board";
 import type { DsaProgress, DsaProgressList, DsaSubmission, SaveDsaProgress } from "@repo/common/dsa";
@@ -15,6 +15,9 @@ export type InviteRole = "INTERVIEWER" | "CANDIDATE";
 export type Track = "HLD" | "LLD";
 
 export type Brief = Pick<Question, "title" | "difficulty" | "description" | "requirements" | "constraints">;
+
+/** `again`: when new voice minutes come, if there are none now. */
+export interface VoiceMinutes { again: string | null }
 
 export interface Interview {
     roomId: number;
@@ -37,6 +40,9 @@ export interface Interview {
     /** The interview is over and this candidate cannot open the room any more. */
     roomClosed?: boolean;
     aiEnabled: boolean;
+    aiPaused: boolean;
+    /** Only for interviewers. null when this server has no AI voice. */
+    voice?: VoiceMinutes | null;
     revealedHints: number;
     /** Seconds left while the timer is paused. */
     pausedSeconds: number | null;
@@ -372,8 +378,11 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
                 code: work.code.slice(0, MAX_CODE_CHARS),
                 ai,
             }, AI_TIMEOUT_MS),
+        /** Turning it on also lets a paused AI go on. */
         setAi: (roomId: number | string, enabled: boolean) =>
-            request<{ aiEnabled: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+            request<{ aiEnabled: boolean; aiPaused: boolean }>("PUT", `${room(roomId)}/ai`, { enabled }),
+        pauseAi: (roomId: number | string, paused: boolean) =>
+            request<{ aiPaused: boolean }>("PUT", `${room(roomId)}/ai/paused`, { paused }),
 
         /** What this person has, to show before it is deleted */
         account: () => call<AccountSummary>("GET", "/account"),
@@ -466,6 +475,9 @@ export function createInterviewsApi({ baseUrl, getToken, fetch: send, timeoutMs 
         /** `board` is what is on the board, as text. */
         askAssistant: (messages: { role: "user" | "assistant"; content: string }[], ai: AiSettings, board = "") =>
             call<{ content: string }>("POST", "/ai-chat", { messages, ai, ...(board && { board: board.slice(0, MAX_BOARD_CHARS) }) }, AI_CHAT_TIMEOUT_MS),
+        /** A written hint in DSA practice. Aborting the signal rejects with an AbortError. */
+        dsaHint: (request: DsaHintRequest, ai: AiSettings, signal?: AbortSignal) =>
+            call<{ hint: string }>("POST", "/ai/dsa-hint", { ...request, ai }, AI_TIMEOUT_MS, signal),
 
         /** Java and C++ only. Aborting the signal rejects with an AbortError. */
         runCode: (body: RunCode, signal?: AbortSignal) => call<RunResult>("POST", "/code/run", body, RUN_TIMEOUT_MS, signal),

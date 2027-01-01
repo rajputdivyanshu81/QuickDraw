@@ -79,10 +79,39 @@ Drawing, notes, chat and interviews work without any other key. So does running 
 
 - **Video calls** need `STREAM_API_KEY` and `STREAM_API_SECRET` in `apps/http-backend/.env`. Without them, the app says that calls are not set up.
 - **Emails** need `BREVO_API_KEY` and `EMAIL_FROM` in `apps/http-backend/.env`. Set `SITE_URL` to `http://localhost:3000`, so that the links in emails lead to your computer. Without a key, nothing about email is shown.
-- **The AI interviewer with voice** is an app of its own. It needs LiveKit and Deepgram keys. Put the same LiveKit keys in `apps/http-backend/.env`, then:
+- **The AI interviewer with voice** is an app of its own. LiveKit carries the sound. It can run on your computer, so that your tests use no minutes of a LiveKit project.
+
+  On Windows, download the file for Windows from the [releases of LiveKit](https://github.com/livekit/livekit/releases) and unpack it. Start it in a window of its own, and leave that window open:
+
+  ```powershell Windows PowerShell
+  .\livekit-server.exe --dev --bind 127.0.0.1 --node-ip 127.0.0.1
+  ```
+
+  On macOS and Linux, Docker can start it. So far we have tested the sound only with the program for Windows:
+
+  ```bash macOS and Linux
+  docker compose up -d livekit
+  ```
+
+  Then make the settings of the app:
 
   ```bash
   cp apps/ai-interviewer-agent/.env.example apps/ai-interviewer-agent/.env
+  ```
+
+  Put these three into `apps/http-backend/.env` and `apps/ai-interviewer-agent/.env`:
+
+  ```bash
+  LIVEKIT_URL="ws://127.0.0.1:7880"
+  LIVEKIT_API_KEY="devkey"
+  LIVEKIT_API_SECRET="secret"
+  ```
+
+  Then allow the microphone for `http://localhost:3000` in the browser, with the button to the left of the address. Do this in every window of your test, also for an interviewer who only listens. Without it, Chrome on Windows cannot reach LiveKit on your own computer.
+
+  Deepgram turns speech into text and back. It has no version for your computer, so `DEEPGRAM_API_KEY` needs a real key. A call needs about 2 GB of free memory. Then start the app:
+
+  ```bash
   pnpm --filter ai-interviewer-agent dev
   ```
 

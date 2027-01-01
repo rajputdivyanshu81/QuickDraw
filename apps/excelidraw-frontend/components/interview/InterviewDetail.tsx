@@ -30,7 +30,8 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
         // Only ask for the report when this role may have it. The server checks as well.
         if (!canControl(details.interview.role)) return details;
         const report = await api.report(roomId);
-        return { ...report, report };
+        // Only the first answer has the voice minutes
+        return { ...report, interview: { ...report.interview, voice: details.interview.voice }, report };
     }, [api, roomId]);
     const { data, setData, error, reload } = useLoad(load);
     const [open, setOpen] = useState<"edit" | "cancel" | null>(null);
@@ -184,8 +185,10 @@ export function InterviewDetail({ roomId }: { roomId: string }) {
                             <h2 id="iv-ai-title">AI</h2>
                             <AiSwitch
                                 roomId={roomId}
-                                enabled={interview.aiEnabled}
-                                onChange={(aiEnabled) => setData((d) => d && { ...d, interview: { ...d.interview, aiEnabled } })}
+                                interview={interview}
+                                problem={hasQuestion(interview) ? problemTitle(interview) : interview.shownProblem ? "the one that you show in the room" : null}
+                                place="page"
+                                onChange={(change) => setData((d) => d && { ...d, interview: { ...d.interview, ...change } })}
                                 onFailed={reload}
                             />
                         </section>}

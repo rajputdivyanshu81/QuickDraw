@@ -56,8 +56,19 @@ function Live({ roomId, userId, details, status: { refresh, patch }, socket, off
     const { live, setStage, setPaused, announce } = useInterviewStage(roomId, socket, interview);
 
     // Someone may reveal a requirement or change the AI from inside the room
-    const outdated = !!live && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled);
+    const outdated = !!live && (live.revealedHints !== interview.revealedHints
+        || live.aiEnabled !== interview.aiEnabled || !live.aiPaused !== !interview.aiPaused);
     useEffect(() => { if (outdated) void refresh(); }, [outdated, refresh]);
+    // They may also show another problem there. The socket says that something changed, and the problem itself comes over HTTP.
+    const followsProblem = !interview.track;
+    useEffect(() => {
+        if (!followsProblem) return;
+        const onMessage = (event: MessageEvent) => {
+            if (JSON.parse(event.data).type === "interview_state") void refresh();
+        };
+        socket.addEventListener("message", onMessage);
+        return () => socket.removeEventListener("message", onMessage);
+    }, [followsProblem, refresh, socket]);
 
     return (
         <>
@@ -90,6 +101,7 @@ function Live({ roomId, userId, details, status: { refresh, patch }, socket, off
                         details={details}
                         refresh={refresh}
                         patch={(change) => { patch(change); announce(); }}
+                        ownWindow
                     />
                 </div>
             </main>

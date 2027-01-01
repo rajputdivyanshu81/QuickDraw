@@ -88,6 +88,7 @@ const SIMPLE: Record<string, { title: string; row?: (row: any) => string; all?: 
     },
     submissions: { title: "Answers you submitted", row: submission },
     practiceDays: { title: "Days you practised", all: (rows) => `<p>${rows.map((d) => esc(day(d))).join(" · ")}</p>` },
+    voiceCalls: { title: "Calls with the AI interviewer this month", all: (rows) => list(rows.map((c) => `${when(c.startedAt)}: ${c.minutes} minutes`)) },
     payments: { title: "Old payments", all: (rows) => list(rows.map((p) => `${when(p.createdAt)}: ${p.amount}, ${p.status}, number ${p.txnId}`)) },
 };
 const ROOMS: Record<string, string> = {

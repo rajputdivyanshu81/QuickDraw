@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasQuestion, interviewTitle, parseRoomLink, problemTitle } from "./interview-labels";
+import { aiStatus, hasQuestion, interviewTitle, parseRoomLink, phaseOf, problemTitle } from "./interview-labels";
 
 const HOME = "https://quickdraw.test";
 const token = "a".repeat(42) + "_";
@@ -64,4 +64,27 @@ it("names interviews with and without a question", () => {
     const parking = { track: "LLD" as const, problemId: "parking-lot", question: null };
     expect(hasQuestion(parking)).toBe(true);
     expect(interviewTitle({ ...parking, title: null })).toBe(problemTitle(parking));
+});
+
+describe("the AI interviewer, once it is on", () => {
+    const all = { phase: phaseOf({ startedAt: "2026-01-01", endedAt: null }), paused: false, hasProblem: true, hasKey: true, voice: { again: null } };
+    const planned = { ...all, phase: phaseOf({ startedAt: null, endedAt: null }) };
+    const noMinutes = { again: "2027-01-01T00:00:00Z" };
+
+    it.each([
+        [all, "Ready. The candidate can join with one click."],
+        [{ ...all, voice: undefined }, "Ready. The candidate can join with one click."],
+        [{ ...all, paused: true }, "Paused. It hears and says nothing until you press Go on."],
+        [{ ...all, hasProblem: false }, "Starts when you show a problem."],
+        [{ ...all, hasProblem: false, hasKey: false }, "Starts when you show a problem."],
+        [{ ...all, hasKey: false, paused: true }, "Needs an AI key from you or another interviewer."],
+        [{ ...all, voice: noMinutes }, "Waits for new voice minutes."],
+        [{ ...all, voice: null, hasKey: false }, "This server has no AI voice, so the AI interviewer cannot come."],
+        [planned, "Starts with the interview."],
+        [{ ...planned, hasProblem: false }, "Starts with the interview, once you show a problem."],
+        [{ ...planned, hasKey: false }, "Needs an AI key from you or another interviewer."],
+        [{ ...all, phase: phaseOf({ startedAt: "2026-01-01", endedAt: "2026-01-02" }), voice: null }, "The interview is finished, so the AI interviewer has left."],
+    ])("%j", (facts, text) => {
+        expect(aiStatus(facts)).toBe(text);
+    });
 });

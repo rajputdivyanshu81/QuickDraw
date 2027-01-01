@@ -167,7 +167,8 @@ export function useInterviewStatus(roomId: string) {
         // The stage bar needs only this, so it does not wait for reviews and members.
         const first = newest.current;
         api.getInterview(roomId).then(({ interview }) => {
-            if (!stopped && newest.current <= first + 1) setDetails((current) => ({ reviews: [], ...current, interview }));
+            // Added to what is there, because the full answer may already be here and tells more
+            if (!stopped && newest.current <= first + 1) setDetails((current) => ({ reviews: [], ...current, interview: { ...current?.interview, ...interview } }));
         }, () => { /* the full request below reports it */ });
         void poll();
         return () => {

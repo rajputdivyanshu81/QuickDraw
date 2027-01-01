@@ -24,7 +24,7 @@ An interview is a private room. Only the people you invite can open it. The cand
 | Candidate email | Optional. When someone signs in with this address, the interview is in their list and they can open the room without the link. It is also the address for emails from QuickDraw. |
 | Notes for the candidate | Optional. The candidate can read them before the interview. |
 | Round and question | HLD or LLD, or **Choose later** to pick it in the room. |
-| AI interviewer | Leave it off if a person runs the interview. See [AI](/docs/ai#ai-interviewer-with-voice). |
+| AI interviewer | Turn it on if an AI should ask the questions while you watch. You can also do this later in the room. See [Run an interview](/docs/interviews/run#let-an-ai-ask-the-questions). |
 
 **Add to Google Calendar** opens a new event in your calendar with the time and the address of the room.
 
@@ -77,6 +77,7 @@ To stop a link that nobody has used, press **Revoke**.
 | Draw and write | Yes | Yes | Yes, until the interview is finished |
 | Start, change stages, finish | Yes | Yes | No |
 | Record and end the call | Yes | Yes | No |
+| Turn the AI interviewer on or off, pause it | Yes | Yes | No |
 | Private notes, guide, scorecards | Yes | Yes | No |
 | Invite people | Yes | Yes | No |
 | Remove people | Everyone | Candidates | No |
