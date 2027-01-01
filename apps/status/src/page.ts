@@ -1,5 +1,5 @@
 import { PARTS, type Env, type PartId } from './parts.ts';
-import { lastDays, type Day, type History } from './store.ts';
+import { lastDays, type Day, type History, type Outage } from './store.ts';
 
 /** Without a check for this long we do not know how things are, and say so. */
 const STALE_MS = 5 * 60_000;
@@ -73,6 +73,10 @@ export function renderPage(env: Pick<Env, 'SITE_NAME' | 'SITE_URL'>, history: Hi
   const nameOf = (id: PartId) => PARTS.find(p => p.id === id)?.name ?? id;
   const byDay = new Map(history.days.map(d => [`${d.part} ${d.day}`, d]));
 
+  const stillDown = (o: Outage) => parts.find(p => p.id === o.part)?.state === 'down'
+    ? `still down after ${lasting(now - o.startedAt)}` : 'down at the last check, and not known since then';
+  const cell = (d: Day | undefined) => d ? percent(1 - d.down / d.checks) : 'No data';
+
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -111,6 +115,9 @@ ul{list-style:none;margin:0;padding:0}
 .short{display:none}
 .outages li{padding:12px 0;border-top:1px solid var(--rule)}
 .outages span{display:block;color:var(--muted);font-size:.9375rem;font-variant-numeric:tabular-nums}
+details{margin-top:28px}summary{cursor:pointer}summary:focus-visible{outline:2px solid var(--some);outline-offset:3px}
+.table{overflow-x:auto;margin-top:12px}table{width:100%;border-collapse:collapse;font-size:.875rem;font-variant-numeric:tabular-nums}
+th,td{padding:6px 12px 6px 0;text-align:left;border-top:1px solid var(--rule);white-space:nowrap}th{font-weight:600}
 .others{display:flex;flex-wrap:wrap;gap:8px 24px}
 footer{padding-top:48px;padding-bottom:40px;color:var(--muted);font-size:.875rem}
 @media(max-width:560px){.bars i:nth-child(-n+60){display:none}.long{display:none}.short{display:inline}h1{margin-top:40px}}
@@ -130,8 +137,17 @@ ${parts.map(p => `<li>
 </ul>
 <h2>Problems</h2>
 ${history.outages.length ? `<ul class="outages">
-${history.outages.map(o => `<li><strong>${escape(nameOf(o.part))}</strong><span>${time(o.startedAt)}, ${o.endedAt === null ? `still down after ${lasting(now - o.startedAt)}` : `down for ${lasting(o.endedAt - o.startedAt)}`}</span></li>`).join('\n')}
+${history.outages.map(o => `<li><strong>${escape(nameOf(o.part))}</strong><span>${time(o.startedAt)}, ${o.endedAt === null ? stillDown(o) : `down for ${lasting(o.endedAt - o.startedAt)}`}</span></li>`).join('\n')}
 </ul>` : '<p class="when">None so far.</p>'}
+<details>
+<summary>Every day as a table</summary>
+<div class="table"><table>
+<thead><tr><th scope="col">Day</th>${parts.map(p => `<th scope="col">${p.name}</th>`).join('')}</tr></thead>
+<tbody>
+${days.toReversed().map(day => `<tr><th scope="row">${day}</th>${parts.map(p => `<td>${cell(byDay.get(`${p.id} ${day}`))}</td>`).join('')}</tr>`).join('\n')}
+</tbody>
+</table></div>
+</details>
 <h2>Services we use</h2>
 <div class="others">${OTHERS.map(([name, url]) => `<a href="${url}">${name}</a>`).join('')}</div>
 </main>

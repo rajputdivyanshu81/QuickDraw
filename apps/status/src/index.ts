@@ -45,8 +45,16 @@ export default {
       return new Response(page, { headers: { ...HEADERS, 'content-type': 'text/html; charset=utf-8' } });
     }
     if (pathname === '/status.json') {
-      const { state, checkedAt, parts } = statusOf(await historyOf(env, now), now);
-      const body = { state, checkedAt: checkedAt && new Date(checkedAt).toISOString(), parts: parts.map(({ id, name, state, uptime }) => ({ id, name, state, uptime })) };
+      const history = await historyOf(env, now);
+      const { state, checkedAt, parts } = statusOf(history, now);
+      const iso = (at: number | null) => at === null ? null : new Date(at).toISOString();
+      const body = {
+        state,
+        checkedAt: iso(checkedAt),
+        parts: parts.map(({ id, name, state, uptime }) => ({ id, name, state, uptime })),
+        days: history.days,
+        outages: history.outages.map(o => ({ part: o.part, startedAt: iso(o.startedAt), endedAt: iso(o.endedAt) })),
+      };
       return Response.json(body, { headers: { ...HEADERS, 'access-control-allow-origin': '*' } });
     }
     return new Response('Not found', { status: 404, headers: HEADERS });

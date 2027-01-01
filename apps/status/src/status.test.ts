@@ -50,9 +50,13 @@ it('a part that never worked is down after two checks, and only once in the list
   expect(history.days.find(d => d.part === 'database')).toMatchObject({ checks: 4, down: 4 });
 });
 
-it('an outage over midnight never counts more failures than checks in a day', async () => {
+it('an outage over midnight counts each failure on its own day', async () => {
   const { history, last } = await run('.xx', Date.UTC(2027, 0, 10, 23, 58));
-  for (const d of history.days) expect(d.down).toBeLessThanOrEqual(d.checks);
+  expect(history.days.filter(d => d.part === 'database')).toEqual([
+    { part: 'database', day: '2027-01-10', checks: 2, down: 1 },
+    { part: 'database', day: '2027-01-11', checks: 1, down: 1 },
+  ]);
+  expect(database(statusOf(history, last)).uptime).toBeCloseTo(1 / 3);
   expect(statusOf(history, last).state).toBe('down');
 });
 
@@ -63,6 +67,35 @@ it('old checks are not shown as up', async () => {
   expect(statusOf(history, late).state).toBe('unknown');
   expect(renderPage(site, history, late)).toContain('No recent checks');
   expect(renderPage(site, history, late)).not.toContain('Everything is up');
+});
+
+it('does not say that an outage goes on when nothing was checked since', async () => {
+  const { history, last } = await run('xx');
+  expect(renderPage(site, history, last)).toContain('still down after 1 min');
+  const late = renderPage(site, history, last + 6 * MINUTE);
+  expect(late).not.toContain('still down');
+  expect(late).toContain('down at the last check, and not known since then');
+});
+
+it('counts every failure when two runs overlap', async () => {
+  const failed = { ...UP, database: false };
+  await Promise.all([save(db, failed, NOON), save(db, failed, NOON + MINUTE)]);
+  expect(statusOf(await load(db, NOON + MINUTE), NOON + MINUTE).state).toBe('down');
+});
+
+it('always lists an outage that goes on, however many came and went since', async () => {
+  await run('xx');
+  for (let i = 1; i <= 35; i++) sqlite.prepare('INSERT INTO outage VALUES (?, ?, ?)').run('api', NOON + i * DAY / 50, NOON + i * DAY / 50 + 1);
+  const { outages } = await load(db, NOON + DAY);
+  expect(outages).toHaveLength(31);
+  expect(outages.at(-1)).toEqual({ part: 'database', startedAt: NOON, endedAt: null });
+});
+
+it('has every day as a table too, for people who cannot see the bars', async () => {
+  const { history, last } = await run('.xx.');
+  const page = renderPage(site, history, last);
+  expect(page).toContain('<th scope="row">2027-01-10</th><td>100%</td><td>100%</td><td>100%</td><td>50.00%</td>');
+  expect(page).toContain('<th scope="row">2027-01-09</th><td>No data</td>');
 });
 
 it('without any check it says so, and days without data are not good days', async () => {
@@ -80,10 +113,14 @@ it('never rounds a day with a failure up to 100%', () => {
 
 it('forgets what is older than 90 days, but not an outage that goes on', async () => {
   await run('xx.', NOON - 100 * DAY);
+  sqlite.prepare('INSERT INTO outage VALUES (?, ?, ?)').run('api', NOON - 95 * DAY - 1, NOON - DAY); // began long ago, ended yesterday
   await run('xx', NOON - 95 * DAY);
   await forgetOld(db, NOON);
   const history = await load(db, NOON);
-  expect(history.outages).toEqual([{ part: 'database', startedAt: NOON - 95 * DAY, endedAt: null }]);
+  expect(history.outages).toEqual([
+    { part: 'database', startedAt: NOON - 95 * DAY, endedAt: null },
+    { part: 'api', startedAt: NOON - 95 * DAY - 1, endedAt: NOON - DAY },
+  ]);
   expect(sqlite.prepare('SELECT COUNT(*) AS n FROM day').get()).toEqual({ n: 0 });
 });
 
@@ -118,7 +155,7 @@ it('runs on its schedule and answers as a page and as JSON', async () => {
   const page = await get('/');
   expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
   expect(await page.text()).toContain('Everything is up');
-  expect(await (await get('/status.json')).json()).toMatchObject({ state: 'up', checkedAt: '2027-01-10T12:00:00.000Z', parts: [{ id: 'website', state: 'up', uptime: 1 }, {}, {}, {}] });
+  expect(await (await get('/status.json')).json()).toMatchObject({ state: 'up', checkedAt: '2027-01-10T12:00:00.000Z', parts: [{ id: 'website', state: 'up', uptime: 1 }, {}, {}, {}], days: [{ day: '2027-01-10', checks: 1, down: 0 }, {}, {}, {}], outages: [] });
   expect((await get('/nothing')).status).toBe(404);
   expect((await get('/', 'POST')).status).toBe(405);
 });

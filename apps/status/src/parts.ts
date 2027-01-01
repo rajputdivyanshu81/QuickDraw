@@ -14,7 +14,7 @@ export const PARTS = [
 ] as const;
 export type PartId = (typeof PARTS)[number]['id'];
 
-const at = (base: string, path: string) => base.replace(/\/+$/, '') + path;
+const at = (base: string, path: string) => new URL(path, base).href;
 
 export const addressesOf = (env: Env): Record<PartId, string> => ({
   website: at(env.SITE_URL, '/'),

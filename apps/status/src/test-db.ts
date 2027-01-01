@@ -8,13 +8,13 @@ export function testDb() {
   for (const file of readdirSync(folder).sort()) sqlite.exec(readFileSync(new URL(file, folder), 'utf8'));
   const prepare = (sql: string, values: any[] = []) => ({
     bind: (...v: any[]) => prepare(sql, v),
-    all: async () => ({ results: sqlite.prepare(sql).all(...values) as any[] }),
+    run: () => ({ results: sqlite.prepare(sql).all(...values) as any[] }),
   });
-  const batch = async (work: { all(): Promise<unknown> }[]) => {
+  // Without a pause inside, because D1 too runs one batch after the other
+  const batch = async (work: { run(): unknown }[]) => {
     sqlite.exec('BEGIN');
     try {
-      const out = [];
-      for (const w of work) out.push(await w.all());
+      const out = work.map(w => w.run());
       sqlite.exec('COMMIT');
       return out;
     } catch (e) {
