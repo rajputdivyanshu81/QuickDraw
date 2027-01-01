@@ -7,6 +7,7 @@ import { useAuth, useUser } from "@clerk/nextjs";
 import { Eye, MessageSquare } from "lucide-react";
 import { MAX_PICTURE_BYTES } from "@repo/common/limits";
 import type { RoomAccessMessage } from "@repo/common/share";
+import type { InterviewState } from "@repo/common/types";
 import { initDraw, type SequenceTarget, type UmlTarget } from "@/draw";
 import { DARK_SHEET, LIGHT_SHEET } from "@/draw/ink";
 import type { Shape } from "@/draw/shapes";
@@ -38,15 +39,19 @@ import { InterviewerPanel, panelTitle } from "./interview/InterviewerPanel";
 import { RequirementStrip } from "./interview/RequirementStrip";
 import { StageBar } from "./interview/StageBar";
 import { WaitingPanel } from "./interview/WaitingPanel";
+import { useAiInterview } from "@/hooks/useAiInterview";
 import { useDsaProgress } from "@/hooks/useDsaProgress";
 import { errorMessage } from "@/lib/interviews-api";
 import { useInterviewsApi, type InterviewStatus } from "@/hooks/useInterviews";
 import { useInterviewStage } from "@/hooks/useInterviewStage";
 import { usePictureUpload } from "@/hooks/usePictureUpload";
 import { canControl } from "@/lib/interviews-api";
+import type { RoomWork } from "@/lib/ai-workspace";
 import { ICON_DRAG, type BoardIcon } from "@/lib/board-icons";
 import { diagramToCode } from "@/lib/diagram-to-code";
 import { diagramToText } from "@/lib/diagram-to-text";
+import { stagesFor } from "@/lib/interview-stages";
+import { interviewProblem, shownProblem } from "@/lib/problem-text";
 import { aiFits, readScreen, tabLabel, tabsFor, textName, writeScreen, type Round, type Screen, type ScreenChoice, type TextTab } from "@/lib/room-screen";
 import { isTyping, shortcutFor, viewKeys, type PanelView } from "@/lib/shortcuts";
 import { ShortcutHelp } from "./ShortcutHelp";
@@ -170,6 +175,11 @@ export function Canvas({
         if (to !== "board") setViews((all) => ({ ...all, [to]: "both" }));
     };
 
+    /** The last state that the server sent. */
+    const [said, setSaid] = useState<InterviewState | null>(null);
+    const [isShowing, setIsShowing] = useState(false);
+    const aiInterview = useAiInterview({ interview, live, said, isShowing });
+
     const [showError, setShowError] = useState<string | null>(null);
     const showing = useRef(0);
     /** An interviewer picks a problem, and the candidate sees it. */
@@ -177,6 +187,8 @@ export function Canvas({
         if (screen === "board") return;
         const next = problemId ? { screen, problemId } : null, id = ++showing.current;
         setShowError(null);
+        if (next) aiInterview.did("problem");
+        setIsShowing(true);
         patchInterview({ shownProblem: next });
         try {
             const { interview: saved } = await api.showProblem(roomId, next);
@@ -188,18 +200,23 @@ export function Canvas({
             if (id !== showing.current) return;
             patchInterview({ shownProblem: shown });
             setShowError(`The candidate does not see this problem. ${errorMessage(e)}`);
+        } finally {
+            if (id === showing.current) setIsShowing(false);
         }
     };
     // The socket says that something changed, and the problem itself comes over HTTP
     const followsProblem = isCompany && !track;
     useEffect(() => {
-        if (!followsProblem) return;
+        if (!isCompany) return;
         const onMessage = (event: MessageEvent) => {
-            if (JSON.parse(event.data).type === "interview_state") void refreshInterview();
+            const data = JSON.parse(event.data);
+            if (data.type !== "interview_state") return;
+            setSaid(data);
+            if (followsProblem) void refreshInterview();
         };
         socket.addEventListener("message", onMessage);
         return () => socket.removeEventListener("message", onMessage);
-    }, [followsProblem, refreshInterview, socket]);
+    }, [followsProblem, isCompany, refreshInterview, socket]);
     // A candidate is taken to a new problem at once
     const newProblem = isGivenProblem && shown ? `${shown.screen} ${shown.problemId}` : null;
     useEffect(() => {
@@ -222,6 +239,8 @@ export function Canvas({
     const panelStatus = {
         ...status,
         patch: (change: Parameters<typeof patchInterview>[0]) => {
+            // Only the switch sends this
+            if (change.aiEnabled) aiInterview.did("on");
             patchInterview(change);
             announce();
         },
@@ -307,7 +326,6 @@ export function Canvas({
     const [sharing, setSharing] = useState(false);
     // A company interview has invitations. There, and as a guest on an older board, the address is all there is to share.
     const canShare = access && (interview ? interview.mode === "solo" : status.refused) && access.role !== "GUEST";
-    const aiEnabled = live?.aiEnabled ?? interview?.aiEnabled ?? false;
     // With our own video nobody needs to share this window
     const call = useRoomCall();
     const callView = useCallView(!!interview, isCandidate && interview.mode === "company" && (!call.available || call.external));
@@ -323,9 +341,32 @@ export function Canvas({
     const [diagramText, setDiagramText] = useState("");
     const [codeText, setCodeText] = useState("");
 
+    // For the AI interviewer. It is read only while a call with it runs, so none of this draws the room again.
+    const seen = useRef({ shapes: [] as Shape[], version: 0, notes: null as string | null, openFile: null as string | null });
+    /** The design screen that was open last. They still talk about the same design when they go to the board. */
+    const designScreen = useRef<"hld" | "lld" | null>(null);
+    if (screen === "hld" || screen === "lld") designScreen.current = screen;
+    /** When the interviewer takes a problem away, the AI goes on with it. */
+    const lastShown = useRef(shown);
+    if (shown) lastShown.current = shown;
+    const work = useRef<() => RoomWork>(null!);
+    work.current = () => {
+        const round = track || isCompany ? null : designScreen.current;
+        const own = round && problems[round] ? { screen: round, problemId: problems[round] } : null;
+        return {
+            ...seen.current,
+            round,
+            stage: live && interview ? { ...live, name: track ? stagesFor(track).find((s) => s.id === live.stage)?.label ?? null : null } : null,
+            code: codeText,
+            problem: track ? interviewProblem(track, interview) : shownProblem(isCompany ? lastShown.current : own),
+        };
+    };
+    const getWork = useCallback(() => work.current(), []);
+    const getPicture = useCallback(async () => await drawerRef.current?.smallPicture() ?? null, []);
+
     // The socket says that something changed. The text of a follow-up comes over HTTP.
     const outdated = !!live && !!interview
-        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled
+        && (live.revealedHints !== interview.revealedHints || live.aiEnabled !== interview.aiEnabled || !live.aiPaused !== !interview.aiPaused
             || !live.startedAt !== !interview.startedAt || !live.endedAt !== !interview.endedAt);
     useEffect(() => {
         if (outdated) void refreshInterview();
@@ -493,7 +534,10 @@ export function Canvas({
                         : setSequenceTarget(prev => prev?.shape.id === target.shape.id ? prev : target),
                     {
                         getToken: () => getTokenRef.current(),
-                        onShapes: (shapes) => setDiagramText(diagramToText(shapes)),
+                        onShapes: (shapes) => {
+                            Object.assign(seen.current, { shapes, version: seen.current.version + 1 });
+                            setDiagramText(diagramToText(shapes));
+                        },
                         pointerLayer: pointerLayerRef.current,
                         onOthers: setOthers,
                         onChosen: setChosen,
@@ -596,7 +640,12 @@ export function Canvas({
         >
             {callView.on && <PointerRing />}
             {live && interview && (
-                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onStage={setStage} onPause={setPaused}
+                <StageBar live={live} track={interview.track} roundMinutes={interview.roundMinutes} canControl={canUsePanel} cancelled={!!interview.cancelledAt} onPause={setPaused}
+                    onStage={(stage, minutes) => {
+                        // Without a connection the press does nothing
+                        if (stage !== "DONE" && socket.readyState === WebSocket.OPEN) aiInterview.did("start");
+                        setStage(stage, minutes);
+                    }}
                     confirmStart={interview.mode === "company"} locked={workLocked} callView={callView}
                     reveal={canUsePanel && (
                         <RevealButton
@@ -632,13 +681,21 @@ export function Canvas({
                     boards={status.refused}
                     onShare={canShare ? () => setSharing(true) : undefined}
                     // In call view only the AI call goes away from sight, so a running one is not cut off
-                    ai={<div className={(callView.on && !aiEnabled) || viewOnly ? "hidden" : "contents"}>
+                    ai={<div className={(callView.on && !aiInterview.runs) || viewOnly ? "hidden" : "contents"}>
                         <VoiceInterviewer
                             roomId={roomId}
-                            aiAvailable={interview?.mode === "company" ? aiEnabled : undefined}
-                            bringsKey={interview?.mode !== "company" || canControl(interview.role)}
-                            offered={waiting || aiFits(track, screen)}
-                            {...(isLld && { diagramText, codeText })}
+                            interview={isCompany ? {
+                                role: canUsePanel ? "interviewer" : "candidate",
+                                runs: aiInterview.runs,
+                                joins: aiInterview.joins,
+                                onJoined: aiInterview.onJoined,
+                                isPaused: live?.aiPaused ?? interview.aiPaused,
+                                onPause: (aiPaused) => panelStatus.patch({ aiPaused }),
+                            } : undefined}
+                            offered={aiFits(track, screen)}
+                            // In an interview the AI looks at the work of the candidate
+                            getWork={isCompany && !isCandidate ? undefined : getWork}
+                            getPicture={getPicture}
                         />
                     </div>}
                     talk={<>
@@ -720,13 +777,14 @@ export function Canvas({
                                                 readOnly={locked}
                                                 tabbed={tabs.length > 1}
                                                 template={isLldScreen ? NOTE_HEADINGS : undefined}
+                                                onText={(notes) => { seen.current.notes = notes; }}
                                             />
                                         )}
                                     </div>
                                     <div {...panelOf("Code")}>
                                         {/* A new copy on locking or unlocking shows exactly what the server has */}
                                         {opened.code && (
-                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={user?.fullName || user?.username || myUserInfo.name} onCodeChange={setCodeText}
+                                            <CodeEditor key={String(locked)} readOnly={locked} run={onDsa ? { problemId: choice.problemId, onSubmitted: keepsProgress ? saveProgress : undefined } : undefined} textSize={callView.on ? callView.size : undefined} roomId={roomId} socket={socket} userName={user?.fullName || user?.username || myUserInfo.name} onCodeChange={setCodeText} onFileChange={(file) => { seen.current.openFile = file?.name ?? null; }}
                                                 outline={isLldScreen ? (language) => diagramToCode(drawerRef.current?.shapes() ?? [], language) : undefined} />
                                         )}
                                     </div>

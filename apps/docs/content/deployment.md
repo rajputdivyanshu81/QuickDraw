@@ -138,6 +138,8 @@ Optional. `apps/status` is a small page that says if everything is up, with 90 d
 
 Run `apps/ai-interviewer-agent` as a program that is always on. It connects to LiveKit by itself. `render.yaml` does not include it.
 
+A free LiveKit project has 5,000 minutes a month for all people together, and then lets nobody in. Set `VOICE_MINUTES_PER_MONTH` to the number of your plan in the [HTTP server](/docs/environment#http-server). Then QuickDraw counts them, and says before a start when new ones come. For more minutes, take a larger plan or run [LiveKit on your own server](https://docs.livekit.io/transport/self-hosting/), which has no limit.
+
 ## Check it
 
 1. Sign in and make a room.

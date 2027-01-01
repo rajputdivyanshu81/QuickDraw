@@ -142,3 +142,37 @@ it("does not bring back a brief that the server removed", async () => {
     expect(notes().innerHTML).toBe("<p>notes</p>");
     expect(http.put).not.toHaveBeenCalled();
 });
+
+it("tells the text of the notes once they are there, and half a second after the last change, also while they are hidden", async () => {
+    server = "<h3>Load</h3><ul><li>Read heavy</li></ul>";
+    const onText = vi.fn(), release = holdGet();
+    await show({ onText });
+    box.hidden = true;
+    await wait(1000);
+    expect(onText).not.toHaveBeenCalled();
+    await release();
+    await wait(500);
+    expect(onText.mock.calls).toEqual([["Load\n- Read heavy"]]);
+
+    await type("<div>Read</div>");
+    await wait(400);
+    await type("<div>Read</div><div>Write</div>");
+    await wait(400);
+    expect(onText).toHaveBeenCalledTimes(1);
+    await wait(100);
+    expect(onText.mock.calls.slice(1)).toEqual([["Read\nWrite"]]);
+    await wait(1000); // it is saved
+    server = "<p>theirs</p>";
+    await wait(2500);
+    await wait(500);
+    expect(onText.mock.calls.slice(2)).toEqual([["theirs"]]);
+});
+
+it("empty notes under a brief have no text", async () => {
+    server = "";
+    const onText = vi.fn();
+    await show({ problemId: "tinyurl", onText });
+    await wait(500);
+    expect(notes().textContent).toContain("Design a URL Shortener");
+    expect(onText.mock.calls).toEqual([[""]]);
+});

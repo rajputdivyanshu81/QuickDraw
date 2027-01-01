@@ -50,6 +50,8 @@ config:
     LOGIN_SITES: ""
     EMAIL_FROM: ""
     LIVEKIT_URL: ""
+    # How many minutes a month the LiveKit plan has (docs/decisions/051-voice-minutes.md). Empty: no limit
+    VOICE_MINUTES_PER_MONTH: ""
     # Where pictures on boards are kept (Cloudflare R2)
     R2_ENDPOINT: ""
     R2_BUCKET: ""

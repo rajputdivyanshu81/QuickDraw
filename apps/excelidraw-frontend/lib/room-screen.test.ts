@@ -59,7 +59,7 @@ it("lets the round of an interview decide, whatever the address says", () => {
         expect(tabsFor("LLD", id)).toEqual(["Brief", "Notes", "Code"]);
         expect(aiFits("LLD", id)).toBe(true);
     }
-    expect(SCREENS.filter((s) => aiFits(null, s.id)).map((s) => s.id)).toEqual(["board", "hld"]);
+    expect(SCREENS.filter((s) => aiFits(null, s.id)).map((s) => s.id)).toEqual(["board", "hld", "lld"]);
 });
 
 it("calls the first tab Brief only in an interview", () => {

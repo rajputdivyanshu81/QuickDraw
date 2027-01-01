@@ -24,7 +24,7 @@ import { useRoomCall, type RoomCall } from './call-context';
 import { CallRoom } from './CallRoom';
 
 let root: Root, box: HTMLElement, call: RoomCall;
-let boards = { mounted: 0, removed: 0 };
+let boards = { mounted: 0, removed: 0 }, draws = 0;
 let info: CallInfo;
 const callInfo = vi.fn(async () => info);
 const api = { callInfo } as unknown as InterviewsApi;
@@ -43,6 +43,7 @@ let socket: Socket;
 
 function Board() {
     call = useRoomCall();
+    draws++;
     useEffect(() => {
         boards.mounted++;
         return () => { boards.removed++; };
@@ -215,6 +216,23 @@ describe('an ordinary room', () => {
         await press('Recording');
         expect(call.dock).toBe('bottom');
         expect(localStorage.getItem('qd-call-dock')).toBe('bottom');
+    });
+
+    it('lets the board know the microphone and who speaks, without drawing it again for each word', async () => {
+        await show(ordinary);
+        expect([call.microphone, call.othersSpeak.current]).toEqual([null, false]);
+        await press('Call');
+        await press('Join the call');
+        await act(async () => { call_().onJoined(); call_().onMicrophone({ deviceId: 'headset', isMuted: false }); });
+        expect(call.microphone).toEqual({ deviceId: 'headset', isMuted: false });
+        const before = draws;
+        await act(async () => call_().onOthersSpeak(true));
+        expect([call.othersSpeak.current, draws]).toEqual([true, before]);
+        await act(async () => call_().onMicrophone({ deviceId: 'headset', isMuted: true }));
+        expect(call.microphone!.isMuted).toBe(true);
+        // Nothing of a call that is over stays
+        await act(async () => call_().onClosed('lost'));
+        expect([call.microphone, call.othersSpeak.current]).toEqual([null, false]);
     });
 
     it('tells everyone when a recording starts and stops', async () => {

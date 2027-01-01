@@ -77,6 +77,14 @@ description: The numbers in one place, for rooms, files, calls, recordings and A
 | What the assistant reads from the board | 12,000 characters |
 | AI feedback on a design | 5 in 10 minutes |
 | What the feedback reads | 12,000 characters of the diagram, 30,000 of the code, 6,000 of the notes |
+| AI hints for a DSA problem | 10 in a minute |
+| What an AI hint reads | The problem, 12,000 characters of your code and 1,500 of the last result |
+| What the AI interviewer reads | 8,000 characters of the board, 8,000 of the code, 4,000 of the notes and 3,000 of the problem, but not more than 16,000 together |
+| AI interviewer with voice | No limit for a person, a day or an interview. One call ends after 4 hours, and you can start the next one at once. |
+| Voice minutes of all people together | 5,000 in a month, because the voice service gives us so many. Practice can start until 3,750 of them are used, and interviews until the end. |
+| Calls with the AI interviewer at the same time | 100 connections in all. The AI is one of them in every call, so this is enough for about 50 people who practise. |
+
+Each person in a call with the AI interviewer uses minutes. An interviewer who listens for an hour uses as many as the candidate.
 
 Your AI provider has its own limits, which are often lower.
 

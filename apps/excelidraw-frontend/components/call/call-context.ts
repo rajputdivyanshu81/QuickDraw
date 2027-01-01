@@ -13,6 +13,10 @@ export interface RoomCall {
     recording: boolean;
     /** Came into an interview without our video, because the call is on Meet or Zoom */
     external: boolean;
+    /** The microphone that this person uses in the call. null while they are not in it, and for a moment after they came in. */
+    microphone: { deviceId?: string; isMuted: boolean } | null;
+    /** Whether somebody else in the call speaks right now. Read it when you need it: a change does not draw the room again. */
+    othersSpeak: { readonly current: boolean };
     dock: CallDock;
     setDock: (dock: CallDock) => void;
     /** Shows the lobby. While in the call it brings the videos back. */
@@ -20,7 +24,7 @@ export interface RoomCall {
 }
 
 const NO_CALL: RoomCall = {
-    available: false, phase: "off", people: 0, recording: false, external: false, dock: "right", setDock: () => {}, open: () => {},
+    available: false, phase: "off", people: 0, recording: false, external: false, microphone: null, othersSpeak: { current: false }, dock: "right", setDock: () => {}, open: () => {},
 };
 
 /** Provided by RoomCanvas, above the board, so nothing that happens on the board can drop the call. */

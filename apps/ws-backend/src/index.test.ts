@@ -741,9 +741,11 @@ describe('the size of a message', () => {
 describe('interview stage and timer', () => {
     let row: any;
     beforeEach(() => {
-        row = { stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, revealedHints: 0, pausedSeconds: null };
-        db.interview.findUnique.mockImplementation(async () => row && { ...row });
-        db.interview.update.mockImplementation(async ({ data }: any) => ({ ...(row = { ...row, ...data }) }));
+        row = { stage: 'CLARIFY', stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, aiPaused: false, revealedHints: 0, pausedSeconds: null };
+        // Only the fields that were asked for, as the database does
+        const pick = ({ select }: any) => Object.fromEntries(Object.keys(select).map(key => [key, row[key]]));
+        db.interview.findUnique.mockImplementation(async (query: any) => row && pick(query));
+        db.interview.update.mockImplementation(async (query: any) => { row = { ...row, ...query.data }; return pick(query); });
     });
     const states = (c: Client) => c.got.filter(m => m.type === 'interview_state');
     const stage = (name: string, minutes?: number) => ({ type: 'interview_stage', roomId: '2', stage: name, minutes });
@@ -889,9 +891,9 @@ describe('interview stage and timer', () => {
         c.send({ type: 'interview_refresh', roomId: '2' });
         await until(() => expect(states(c)).toHaveLength(1));
         expect(states(o)).toHaveLength(0);
-        row.aiEnabled = true;
+        Object.assign(row, { aiEnabled: true, aiPaused: true });
         o.send({ type: 'interview_refresh', roomId: '2' });
-        await until(() => expect(states(c).at(-1).aiEnabled).toBe(true));
+        await until(() => expect(states(c).at(-1)).toMatchObject({ aiEnabled: true, aiPaused: true }));
         await until(() => expect(states(o)).toHaveLength(1));
     });
 

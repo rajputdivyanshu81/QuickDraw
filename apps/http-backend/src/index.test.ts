@@ -8,12 +8,14 @@ const db = vi.hoisted(() => ({
     room: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     chat: { findMany: vi.fn() },
     times: { startedAt: new Date() as Date | null, stageEndsAt: null, endedAt: null as Date | null },
-    interview: { findUnique: async () => ({ aiEnabled: true, ...db.times }) }
+    interview: { findUnique: async () => db.times }
 }));
 vi.mock('@repo/db/client', () => ({ prismaClient: db }));
+// How the minutes are shared has tests of its own
+vi.mock('./voice-minutes.js', async load => ({ ...await load<object>(), startVoiceCall: async () => ({ id: 'call', endsAt: new Date(Date.now() + 60_000) }), cancelVoiceCall: async () => {} }));
 vi.mock('livekit-server-sdk', async load => ({
     ...await load<object>(),
-    RoomServiceClient: class { createRoom = async (options: object) => options; }
+    RoomServiceClient: class { createRoom = async () => {}; updateRoomMetadata = async () => {}; }
 }));
 vi.mock('@clerk/backend', () => ({
     verifyToken: async (t: string) => { if (!t) throw new Error('no token'); return { sub: t }; }
@@ -39,7 +41,8 @@ beforeEach(() => {
         ].find(r => r.id === where.id || r.slug === where.slug);
         if (!row) return null;
         if (select.document) return { document: 'notes' };
-        if (!select.members) return { visibility: row.visibility, track: null, problemId: null };
+        const interview = row.visibility === 'PRIVATE' ? { aiEnabled: true, setup: null, ...db.times } : null;
+        if (!select.members) return { visibility: row.visibility, track: interview && 'LLD', problemId: interview && 'parking-lot', interview };
         return { ...row, adminId: 'owner', members: roles[select.members.where.userId] ? [{ role: roles[select.members.where.userId] }] : [] };
     });
 });

@@ -43,6 +43,18 @@ A problem is **Solved** when **Submit** passes all tests, on its page or in an o
 - The page counts the **days in a row** on which you pressed **Submit**, right or wrong. A day ends at midnight where you are.
 - **Your progress by topic** shows how many problems of each topic you solved. Click a topic to see only its problems.
 
+### AI hints
+
+Turn on **AI hints** at the top of a problem if you want help when you are stuck. This needs [your own AI key](/docs/ai).
+
+- **Give me a hint** gives you one at once. You can also write back.
+- A hint comes by itself when you do nothing for 3 minutes, and after every third **Run** or **Submit** in a row that fails. Then you hear "I added a hint. Check it." You can turn the sound off.
+- Hints come in small steps: first a question, then the place in your code or the test that fails, then the idea. If you ask for the solution, it is explained in words. You do not get finished code.
+- When you do not react to two hints, no more come by themselves until you go on.
+- With each hint, the problem, your code and your last result go to your AI provider. QuickDraw does not save the hints.
+
+There is no AI interviewer with voice for DSA problems.
+
 ### Timer
 
 Press **Timer** at the top of a problem and choose 20, 30 or 45 minutes. You can pause or stop it. It goes on when you reload the page or open another problem. At the end you hear a sound and see a message. Your code stays as it is, and you can go on.
@@ -54,6 +66,7 @@ Press **Timer** at the top of a problem and choose 20, 30 or 45 minutes. You can
 3. Choose the length: 45, 60 or 90 minutes, or no timer.
 4. Press **Start practising**. The room opens.
 5. Press **Start timer** in the room when you are ready. Without a timer the button is called **Start**.
+6. If you want somebody to talk to, press **AI voice**. The [AI interviewer](/docs/ai#ai-interviewer-with-voice) sees your board, notes and code, and asks about them.
 
 ### Go through the stages
 

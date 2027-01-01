@@ -1,5 +1,5 @@
 /** SERVER ONLY. What is known about the problem of an interview, built in or written by the interviewer. */
-import { CluesUsedSchema, OWN_QUESTION_ID, SetupSchema, type Setup } from '@repo/common/interview';
+import { CluesUsedSchema, OWN_QUESTION_ID, SetupSchema, type Setup, type ShownProblem } from '@repo/common/interview';
 import type { InterviewStage } from '@repo/common/types';
 import { answerNotesFor, getLldAnswer, type FollowUp, type LldAnswer } from './lld-answers.js';
 
@@ -31,6 +31,16 @@ export function problemOf({ setup, room: { track, problemId } }: ProblemSource) 
         /** Private: only the prompts of revealed ones may go to a candidate. */
         followUps
     };
+}
+
+/** What the AI interviewer asks about. */
+export interface Topic { round: ShownProblem['screen']; problemId: string | null }
+
+/** The chosen question, or else the problem that the interviewer shows now. null: there is none yet. */
+export function topicOf({ setup, room: { track, problemId } }: ProblemSource): Topic | null {
+    if (track) return { round: track === 'HLD' ? 'hld' : 'lld', problemId };
+    const { shown } = readSetup(setup);
+    return shown ? { round: shown.screen, problemId: shown.problemId } : null;
 }
 
 /** Private text for the AI reviewer. */

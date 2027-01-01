@@ -76,5 +76,5 @@ export const tabLabel = (tab: TextTab, inInterview: boolean) => (tab === "Brief"
 /** What the rail calls the text. */
 export const textName = (tabs: readonly TextTab[]) => (tabs.length > 1 ? "Text" : "Notes");
 
-/** The AI talks about system design unless the room itself has another round. */
-export const aiFits = (track: "HLD" | "LLD" | null | undefined, screen: Screen) => !!track || screen === "board" || screen === "hld";
+/** In practice the AI interviewer is for design. Beside a coding problem the hints are in writing. */
+export const aiFits = (track: "HLD" | "LLD" | null | undefined, screen: Screen) => !!track || screen !== "dsa";

@@ -1,6 +1,6 @@
 import { AcceptInviteSchema } from "@repo/common/interview";
 import { PRACTICE_TRACKS } from "@/config/practice-tracks";
-import type { Interview, Role } from "./interviews-api";
+import type { Interview, Role, VoiceMinutes } from "./interviews-api";
 import { inviteUrl, teamInviteUrl } from "./invite-token";
 import { readShareKey, shareHash } from "./share-link";
 
@@ -31,6 +31,30 @@ export const formatDate = (iso: string) =>
     new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 
 export const interviewRoomPath = (roomId: number | string) => `/canvas/${roomId}?interview=1`;
+
+export type InterviewPhase = "before" | "running" | "finished";
+export const phaseOf = ({ startedAt, endedAt }: Pick<Interview, "startedAt" | "endedAt">): InterviewPhase =>
+    endedAt ? "finished" : startedAt ? "running" : "before";
+
+/** For interviewers, once the AI interviewer is on: what it waits for, or that everything is there. Nobody here knows whether it is really in the call. */
+export function aiStatus({ phase, paused, hasProblem, hasKey, voice }: {
+    phase: InterviewPhase;
+    paused: boolean;
+    /** A chosen question, or one that is shown. */
+    hasProblem: boolean;
+    /** Only of this browser. Another interviewer may bring theirs. */
+    hasKey: boolean;
+    /** undefined: not known yet. */
+    voice: VoiceMinutes | null | undefined;
+}): string {
+    if (phase === "finished") return "The interview is finished, so the AI interviewer has left.";
+    if (voice === null) return "This server has no AI voice, so the AI interviewer cannot come.";
+    if (voice?.again) return "Waits for new voice minutes.";
+    if (!hasProblem) return phase === "before" ? "Starts with the interview, once you show a problem." : "Starts when you show a problem.";
+    if (!hasKey) return "Needs an AI key from you or another interviewer.";
+    if (phase === "before") return "Starts with the interview.";
+    return paused ? "Paused. It hears and says nothing until you press Go on." : "Ready. The candidate can join with one click.";
+}
 
 export type RoomLink = { path: string; invite: boolean } | { problem: string };
 

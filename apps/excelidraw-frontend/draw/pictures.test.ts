@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("axios", () => ({ default: { get: vi.fn(async () => ({ data: { messages: board.map((shape, id) => ({ id, message: JSON.stringify({ shape }) })) } })) } }));
 const { boardPicture, drawPicture, initDraw } = await import("./index");
@@ -100,6 +100,53 @@ it("an exported board waits for its pictures", async () => {
     const { drawer } = await open([stored("a"), inline("b")]);
     expect(await drawer.picture()).toEqual({ address: `drawn:blob:${PICTURE}|data:image/png;base64,eA==`, missing: 0 });
     drawer.cleanup();
+});
+
+describe("the small picture for the AI", () => {
+    let saved: { drawn: string; width: number; height: number; type?: string; quality?: number }[], sizes: number[];
+    beforeEach(() => {
+        saved = [];
+        sizes = [5];
+        vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done, type, quality) {
+            saved.push({ drawn: this.toDataURL(), width: this.width, height: this.height, type, quality });
+            done(new Blob([new Uint8Array(sizes.shift()!)], { type }));
+        });
+    });
+
+    it("waits for pictures, leaves out what would break it, and changes nothing on the board", async () => {
+        server([PICTURE]);
+        const far = { ...inline("e", "https://elsewhere.test/x.png"), x: 3000 };
+        const arrow = { id: "z", type: "arrow", fromId: "a", toId: "e", startX: 0, startY: 0, endX: 9, endY: 9 };
+        const { drawer } = await open([stored("a"), inline("b", "data:image/png,broken"), { ...inline("c"), x: 1000 }, far, arrow]);
+        const before = structuredClone(drawer.shapes());
+        const picture = await drawer.smallPicture();
+        expect([picture!.type, picture!.size]).toEqual(["image/jpeg", 5]);
+        expect(saved).toMatchObject([{ drawn: `drawn:blob:${PICTURE}|data:image/png;base64,eA==`, type: "image/jpeg", quality: 0.9 }]);
+        expect(drawer.shapes()).toEqual(before);
+        drawer.cleanup();
+    });
+
+    it("is at most 1200 pixels wide and high", async () => {
+        const { drawer } = await open([inline("a"), { ...inline("b"), x: 5000, y: 2000 }]);
+        await drawer.smallPicture();
+        expect(saved[0]!.width).toBe(1200);
+        expect(saved[0]!.height).toBeLessThan(600);
+        drawer.cleanup();
+    });
+
+    it("is never larger than the AI takes, and there is none of an empty board", async () => {
+        const { drawer } = await open([inline("a")]);
+        sizes = [1_000_001, 1_000_000];
+        expect((await drawer.smallPicture())!.size).toBe(1_000_000);
+        expect(saved.map((s) => s.quality)).toEqual([0.9, 0.5]);
+        sizes = [1_000_001, 1_000_001];
+        expect(await drawer.smallPicture()).toBeNull();
+        drawer.cleanup();
+        saved = [];
+        const { drawer: empty } = await open([]);
+        expect([await empty.smallPicture(), saved]).toEqual([null, []]);
+        empty.cleanup();
+    });
 });
 
 it("a new picture and its copy hold only the name, and are not loaded from the store", async () => {

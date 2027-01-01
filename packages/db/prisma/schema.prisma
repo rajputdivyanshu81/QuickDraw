@@ -25,6 +25,7 @@ model User {
   interviewQuestions  InterviewQuestion[]
   dsaProgress         DsaProgress[]
   emailUse            EmailUse[]
+  voiceCalls          VoiceCall[]
   dsaSubmissions      DsaSubmission[]
   dsaDays             DsaDay[]
   teams               TeamMember[]
@@ -149,6 +150,8 @@ model Interview {
   startedAt     DateTime?
   endedAt       DateTime?
   aiEnabled     Boolean         @default(false)
+  /// The AI is on, but hears and says nothing until an interviewer lets it go on.
+  aiPaused      Boolean         @default(false)
   revealedHints Int             @default(0)
   /// Seconds left when the timer was paused. Empty while it runs.
   pausedSeconds Int?
@@ -428,6 +431,27 @@ model RoomMessage {
 
     @@index([roomId, id])
     @@index([userId])
+}
+
+/// One person in a call with the AI interviewer. The minutes of the voice service are for all people together,
+/// so we count them ourselves. When an account is deleted, the minutes stay, without saying whose they were.
+model VoiceCall {
+  id        String    @id @default(uuid())
+  userId    String?
+  /// Only a number: the minutes were used, also when the room is gone. Empty for a call without a room.
+  roomId    Int?
+  startedAt DateTime  @default(now())
+  /// The person has to leave then. Only for calls that everybody forgot
+  endsAt    DateTime
+  /// The last time the browser said that it is still there
+  seenAt    DateTime  @default(now())
+  endedAt   DateTime?
+  /// What was used until seenAt, and in the end until endedAt
+  minutes   Int
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([startedAt])
+  @@index([userId])
 }
 
 /// A video call in a room. The provider does not let people back into a call that was ended,

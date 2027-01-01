@@ -51,6 +51,17 @@ export async function drawRectangle(page: Page, from: Place, to: Place) {
     await drag(page, from, to);
 }
 
+/** Writes words on the board. */
+export async function writeOnBoard(page: Page, at: Place, words: string) {
+    await pickTool(page, 'Text (T)');
+    const { x, y } = (await canvas(page).boundingBox())!;
+    await page.mouse.click(x + at.x, y + at.y);
+    // It opens a moment after the click
+    await expect(page.locator('body > textarea')).toBeFocused();
+    await page.keyboard.type(words);
+    await page.keyboard.press('Enter');
+}
+
 /** The colors around this place of the board. There is no other way to see a drawing: it is a picture. */
 const colorsAt = (page: Page, { x, y }: Place) => canvas(page).evaluate((element, { x, y }) => {
     const board = element as HTMLCanvasElement, scale = board.width / board.clientWidth, size = 9;

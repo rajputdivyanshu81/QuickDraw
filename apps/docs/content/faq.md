@@ -127,7 +127,7 @@ A recording has faces, voices and shared screens. Share your screen in the call 
 
 ### There is no Run button
 
-Code runs only on the **DSA** screen of an ordinary room and on the practice page of a DSA problem. It does not run on the LLD screen or in interviews. See [Write and run code](/docs/code).
+Code runs only on the **DSA** screen of a room and on the practice page of a DSA problem. In an interview you get that screen when the interviewer shows a DSA problem. Code does not run on the LLD screen. See [Write and run code](/docs/code).
 
 ### Python takes long to start
 

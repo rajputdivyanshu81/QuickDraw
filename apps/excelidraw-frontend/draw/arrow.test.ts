@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_ARROW_LABEL, aimArrows, arrowLabelBox, arrowLabelElements, outlineOf, shapeAtEnd, type ArrowShape } from "./arrow";
+import { MAX_ARROW_LABEL, aimArrows, arrowLabelBox, arrowLabelElements, outlineOf, shapeAtEnd, shapeFinder, type ArrowShape } from "./arrow";
 import { cloneShape, parseShape, type Shape } from "./shapes";
 
 type Arrow = ArrowShape & { id: string };
@@ -110,6 +110,24 @@ describe("the shape under the end of an arrow", () => {
     it("is not one that cannot be seen or joined", () => {
         const board: Shape[] = [rect("dot", 50, 50, 0, 0), { type: "circle", id: "c", centerX: 50, centerY: 50, radius: 0 }, { type: "pencil", id: "p", points: [{ x: 50, y: 50 }, { x: 51, y: 51 }] }];
         expect(at(board, arrow(50, 50, 400, 50))).toEqual([undefined, undefined]);
+    });
+
+    it("is the same for all ends at once, and the first reach that finds one counts", () => {
+        const board = [
+            icon("web", 100, 100, "Web server"), rect("under", 380, 90), icon("db", 400, 100), rect("twin", 380, 90), rect("frame", 0, 0, 600, 300),
+            text("title", "Private network", 200, 30), { type: "circle", id: "round", centerX: 700, centerY: 150, radius: 50 } as Shape
+        ];
+        const find = shapeFinder(board, [8]);
+        for (let x = -50; x <= 800; x += 25) for (let y = -50; y <= 350; y += 25) for (const other of [{ x: 132, y: 132 }, { x: -200, y: -200 }]) {
+            expect(find({ x, y }, other), `${x}, ${y}`).toBe(shapeAtEnd(board, arrow(x, y, other.x, other.y), "start", 8));
+        }
+        // Far away, and wider than anything on a real board
+        const huge = shapeFinder([rect("far", 1e300, 0), rect("wide", -1e300, 0, 2e300), rect("small", -1e6, 0)], [8]);
+        expect([huge({ x: -1e6, y: 30 }, { x: 0, y: 900 }), huge({ x: 9e5, y: 30 }, { x: 0, y: 900 }), huge({ x: 1e300, y: 30 }, { x: 0, y: 900 })]).toEqual(["small", "wide", "far"]);
+
+        const near = shapeFinder([rect("a", 0, 0), rect("b", 130, 0)], [10, 25, 50]);
+        expect([near({ x: 104, y: 30 }, { x: 126, y: 30 }), near({ x: 126, y: 30 }, { x: 104, y: 30 }), near({ x: 270, y: 30 }, { x: 900, y: 30 }), near({ x: 300, y: 30 }, { x: 900, y: 30 })])
+            .toEqual(["a", "b", "b", undefined]);
     });
 
     it("works for shapes drawn from right to left", () => {

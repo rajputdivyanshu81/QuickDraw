@@ -36,11 +36,34 @@ In an LLD practice round or interview, **Get AI feedback** reads your diagrams, 
 
 ## AI interviewer with voice
 
-Press **AI voice** in the bar of a room to talk with an AI interviewer. It speaks and listens. In rooms with code, it also gets your diagrams, joined arrows and code as text.
+Press **AI voice** in the bar of a room to talk with an AI interviewer. It speaks and listens, and it sees your work: the board, your notes, your code, the problem and the stage. So it can ask why you put a cache there, or what happens when a part fails.
 
-- In an interview with a person, the AI is **off** until an interviewer turns it on. Then the room shows to everyone that it is on.
+- If you say one thing and your board shows another, it asks which one you mean.
+- It also speaks first. When you drew something and were quiet for 8 seconds, it asks one question about it. After 2 quiet minutes it offers help. It does not do this while you draw, type or talk.
+- It helps in small steps and does not give you the answer.
+- It reads shapes, words and arrows as text. Handwriting, freehand drawings and pictures it can see only if your model reads pictures. The panel says so.
+- It is for design, so it is not on the DSA screen. On the practice page of a DSA problem there are [hints in writing](/docs/practice#ai-hints).
+
+### In an interview
+
+In an interview with a person, the AI is **off** until an interviewer turns it on. The page [Run an interview](/docs/interviews/run#let-an-ai-ask-the-questions) shows how.
+
+- Only interviewers can turn it on, pause it or turn it off. The candidate joins with one click, and can mute the microphone or leave.
+- It hears only the candidate, and sees only the work of the candidate.
+- It asks about the problem that the interviewer chose or shows. This can also be a DSA problem.
 - It uses the key of the interviewer. A candidate's key is never used.
-- It is separate from the video call.
+- It is separate from the video call. A recording of the call does not have its voice.
+
+### How long you can talk
+
+As long as you want. There is no limit for a person, a day, a round or an interview.
+
+- In an interview the AI stays until an interviewer turns it off or presses **Finish**, also when the interview takes longer than planned.
+- If you do and say nothing for 5 minutes in practice, the app asks if you are still there. Move the mouse, and it stays. Without an answer, the call ends a minute later.
+- Every call ends after 4 hours, because somebody may have forgotten it. The AI says so 2 minutes before. You can start it again at once, but then it does not remember what you said.
+- Each answer needs the whole talk, so the longer you talk, the more an answer costs at your AI provider. If it is too much for the limit of your key, the AI gets only the newest part and forgets the beginning. Free keys often have a small limit. For a long interview, use a key with credit.
+
+The voice service gives QuickDraw a number of minutes for each month, and [all people share them](/docs/limits#ai). When they are used up, nobody can start a new call, and the app says when new ones come. QuickDraw does not end a call that runs, and you can come back into it after a reload. The last quarter of the minutes is only for interviews.
 
 > [!NOTE]
 > AI answers can be wrong. Check them before you use them.
@@ -55,3 +78,6 @@ Press **AI voice** in the bar of a room to talk with an AI interviewer. It speak
 | Your account has no credit left, or has reached its limit | Add credit at your provider, or wait and try again. |
 | ... did not answer | The provider has a problem, or the answer took too long. Try again. |
 | AI voice ends after half a minute | It did not get a key. Add one in AI settings and start again. |
+| The AI interviewer has a problem with the key, in an interview | Correct the key in AI settings. Then turn the AI interviewer off and on again. |
+| The AI interviewer did not come | The program behind it was asleep or had a problem. Start it again in half a minute. |
+| The voice service did not let you in | Your network may block it, or the service has a problem. Try again in a minute, or in another network. If nobody gets in, the minutes of this month may be used up. |

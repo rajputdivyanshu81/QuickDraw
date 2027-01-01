@@ -44,7 +44,7 @@ it("pausing keeps the time that was left", () => {
 });
 
 it("shows a stage change the way the server will answer it", () => {
-    const state = { stage: "CLARIFY" as const, stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, revealedHints: 1, pausedSeconds: null, serverNow: "", offset: 5000 };
+    const state = { stage: "CLARIFY" as const, stageEndsAt: null, startedAt: null, endedAt: null, aiEnabled: false, aiPaused: false, revealedHints: 1, pausedSeconds: null, serverNow: "", offset: 5000 };
     const started = withStage(state, "CODE", 20, 1000);
     expect(started).toMatchObject({ stage: "CODE", stageEndsAt: new Date(1_206_000).toISOString(), startedAt: new Date(6000).toISOString(), endedAt: null, revealedHints: 1 });
     expect(secondsLeft(started.stageEndsAt, started.offset, 1000)).toBe(1200);

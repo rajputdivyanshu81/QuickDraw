@@ -229,6 +229,8 @@ async function deleteRest(userId: string): Promise<void> {
         for (const table of [tx.roomMessage, tx.dsaSubmission, tx.dsaProgress, tx.dsaDay, tx.emailUse] as { deleteMany(q: object): Promise<unknown> }[]) {
             await table.deleteMany({ where: { userId } });
         }
+        // The minutes were used, so they still count for the month. Not whose they were.
+        await tx.voiceCall.updateMany({ where: { userId }, data: { userId: null, roomId: null } });
         await tx.interviewQuestion.deleteMany({ where: { ownerId: userId } });
         await tx.interviewNote.deleteMany({ where: { authorId: userId } });
         await tx.interviewReview.updateMany({ where: { authorId: userId }, data: { authorId: null } });

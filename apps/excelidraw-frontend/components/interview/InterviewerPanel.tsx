@@ -5,9 +5,10 @@ import { useAuth } from "@clerk/nextjs";
 import { ExternalLink, X } from "lucide-react";
 import { useInterviewsApi, useLoad, type InterviewStatus } from "@/hooks/useInterviews";
 import type { LiveStage } from "@/hooks/useInterviewStage";
-import { hasQuestion } from "@/lib/interview-labels";
+import { hasQuestion, problemTitle } from "@/lib/interview-labels";
 import { noteStamp } from "@/lib/interview-stages";
-import { canControl, type AiReview, type HumanReview, type InterviewDetails } from "@/lib/interviews-api";
+import { canControl, type AiReview, type HumanReview, type InterviewDetails, type LiveInterview } from "@/lib/interviews-api";
+import { PROBLEMS_OF } from "@/lib/room-screen";
 import { AiReviewRequest } from "./AiReviewRequest";
 import { AiSwitch } from "./AiSwitch";
 import { ErrorNote } from "./ErrorNote";
@@ -90,17 +91,28 @@ export function InterviewerPanel(props: InterviewerPanelProps) {
     );
 }
 
+/** What the AI interviewer asks about: the chosen question, or the problem that an interviewer shows. */
+function problemOf(interview: LiveInterview): string | null {
+    if (hasQuestion(interview)) return problemTitle(interview);
+    const { shownProblem: shown } = interview;
+    return shown ? PROBLEMS_OF[shown.screen].find((p) => p.id === shown.problemId)?.title ?? shown.problemId : null;
+}
+
 /** Mounted only once the server has said this person runs the interview. */
-export function Tools({ roomId, live, diagramText, codeText, userId, details, refresh, patch }: Pick<InterviewerPanelProps, "roomId" | "live" | "diagramText" | "codeText"> & {
+export function Tools({ roomId, live, diagramText, codeText, userId, details, refresh, patch, ownWindow = false }: Pick<InterviewerPanelProps, "roomId" | "live" | "diagramText" | "codeText"> & {
     userId: string;
     details: InterviewDetails;
     refresh: InterviewStatus["refresh"];
     patch: InterviewStatus["patch"];
+    /** In the interviewer's own window, and not in the room. */
+    ownWindow?: boolean;
 }) {
     const api = useInterviewsApi();
     const { interview, reviews, members = [], scoreFirst } = details;
     const isCompany = interview.mode === "company";
-    const finished = !!(live ?? interview).endedAt;
+    // The socket tells these first
+    const { startedAt, endedAt } = live ?? interview;
+    const finished = !!endedAt;
     // The server keeps the answer from someone practising until they finish
     const mayReadGuide = isCompany || finished;
     // Changes with the question, so that the guide always belongs to it
@@ -167,10 +179,27 @@ export function Tools({ roomId, live, diagramText, codeText, userId, details, re
             ? <>{scorecard}{answer}{aiReview}</>
             : <><PracticeCoach roomId={roomId} interview={interview} stage={(live ?? interview).stage as LiveStage["stage"]} onClues={(clues) => patch({ clues })} />{followUps}{aiReview}</>;
     }
+    const onChosen = (saved: LiveInterview) => {
+        const question: Partial<LiveInterview> = { ...saved };
+        // The room takes these as a press of the switch
+        delete question.aiEnabled;
+        delete question.aiPaused;
+        patch(question);
+    };
     return (
         <>
             <div className="iv-panel-group">
-                {!(live ?? interview).startedAt && !interview.cancelledAt && <QuestionChooser roomId={roomId} interview={interview} onChosen={patch} onFailed={refresh} />}
+                <section className="iv-panel-section" aria-label="AI interviewer">
+                    <AiSwitch
+                        roomId={roomId}
+                        interview={{ ...interview, startedAt, endedAt }}
+                        problem={problemOf(interview)}
+                        place={ownWindow ? "window" : "room"}
+                        onChange={patch}
+                        onFailed={refresh}
+                    />
+                </section>
+                {!startedAt && !interview.cancelledAt && <QuestionChooser roomId={roomId} interview={interview} onChosen={onChosen} onFailed={refresh} />}
                 <NotesEditor notes={notes} stamp={stamp} />
                 {followUps}
                 {answer}
@@ -179,9 +208,6 @@ export function Tools({ roomId, live, diagramText, codeText, userId, details, re
                 {scorecard}
                 {scoreFirst && <p className="iv-panel-section iv-hint">You see what the other interviewers wrote after you save your own scorecard.</p>}
                 {aiReview}
-                <section className="iv-panel-section" aria-label="AI interviewer">
-                    <AiSwitch roomId={roomId} enabled={interview.aiEnabled} onChange={(aiEnabled) => patch({ aiEnabled })} onFailed={refresh} />
-                </section>
                 <section className="iv-panel-section" aria-labelledby="iv-people-title">
                     <h3 id="iv-people-title">People</h3>
                     <People roomId={roomId} role={interview.role} members={members} onRemoved={refresh} />

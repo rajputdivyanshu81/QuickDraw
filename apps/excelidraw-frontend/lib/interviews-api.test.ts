@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { InterviewNoteSchema, ScoresSchema, AcceptInviteSchema } from "../../../packages/common/src/interview";
-import { MAX_BOARD_CHARS } from "@repo/common/ai";
+import { DsaHintSchema, MAX_BOARD_CHARS, type DsaHintRequest } from "@repo/common/ai";
 import { InterviewApiError, MAX_CODE_CHARS, MAX_DIAGRAM_CHARS, createInterviewsApi } from "./interviews-api";
 import { MAX_NOTE_LENGTH } from "./notes-autosave";
 import { RUBRIC } from "./rubric";
@@ -53,6 +53,20 @@ describe("requests", () => {
         expect(send.mock.calls.map(([url]) => url.replace("http://api", ""))).toEqual([
             "/recordings", "/rooms/7/recordings", "/rooms/7/recordings?key=a%26b", "/recordings/3/link", "/recordings/3/link?key=a%26b",
         ]);
+    });
+
+    it("sends a request for a hint as the server reads it, and it can be stopped", async () => {
+        const { api, send } = setup(reply(200, { hint: "Look at line 2." }));
+        const ai = { provider: "groq", apiKey: "gsk_my-own-key", model: "m" } as const;
+        const request: DsaHintRequest = { reason: "asked", problem: "Two Sum", language: "java", code: "", result: null, changed: false, messages: [] };
+        expect(await api.dsaHint(request, ai)).toEqual({ hint: "Look at line 2." });
+        const [url, init] = send.mock.calls[0]!;
+        const body = JSON.parse(init.body as string);
+        expect([url, body.ai, DsaHintSchema.parse(body)]).toEqual(["http://api/ai/dsa-hint", ai, request]);
+
+        const stop = new AbortController();
+        stop.abort();
+        await expect(api.dsaHint(request, ai, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
     });
 
     it("cuts long work to what the AI review accepts", async () => {

@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useAiSettings } from "@/hooks/useAiSettings";
 import { useInterviewsApi, useNow, useUpcoming } from "@/hooks/useInterviews";
 import { interviewTitle } from "@/lib/interview-labels";
 import { canControl, type Interview, type LiveInterview } from "@/lib/interviews-api";
 import { defaultWhen, readSchedule, whenLabel } from "@/lib/schedule";
 import { idFrom } from "@/lib/teams";
 import { RoundPicker, useRoundPicker } from "@/components/team/RoundPicker";
-import { AI_EXPLANATION, Switch } from "./AiSwitch";
+import { AI_EXPLANATION, NoKey, Switch } from "./AiSwitch";
 import { ErrorNote } from "./ErrorNote";
 import { UpcomingList, isWaiting } from "./InterviewRow";
 import { INVITE_HOURS, InviteLink, readyInvite, type ReadyInvite } from "./InviteLink";
@@ -58,6 +59,7 @@ function BookForm({ onBooked }: { onBooked: (interview: LiveInterview) => void }
     const who = useRoundPicker(idFrom(params.get("team")), idFrom(params.get("candidate")));
     const [form, setForm] = useState(EMPTY_FORM);
     const [aiEnabled, setAiEnabled] = useState(false);
+    const { active: aiKey } = useAiSettings();
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const [error, setError] = useState<unknown>(null);
@@ -89,12 +91,15 @@ function BookForm({ onBooked }: { onBooked: (interview: LiveInterview) => void }
                 <RoundPicker picker={who} />
                 <ScheduleFields hasCandidate={!!who.teamId} form={form} onChange={(change) => setForm((current) => ({ ...current, ...change }))} />
                 <QuestionPicker picker={picker} none={{ name: "Choose later", about: "You choose it in the room, before you start." }} returnTo="/interviews/schedule" />
-                <Switch
-                    label="AI interviewer"
-                    description={`Leave this off if a person is running the interview. ${AI_EXPLANATION} You can change it later.`}
-                    checked={aiEnabled}
-                    onChange={setAiEnabled}
-                />
+                <div>
+                    <Switch
+                        label="AI interviewer"
+                        description={`${AI_EXPLANATION} Leave it off if you ask the questions yourself. You can change it later.`}
+                        checked={aiEnabled}
+                        onChange={setAiEnabled}
+                    />
+                    {aiEnabled && !aiKey && <p role="status" className="iv-hint"><NoKey /></p>}
+                </div>
                 {problem && <p role="alert" className="iv-alert">{problem}</p>}
                 {error !== null && <ErrorNote error={error} returnTo="/interviews/schedule" />}
                 <button type="submit" className="qd-btn" disabled={busy || !picker.isReady || !who.isReady}>{busy ? "Booking…" : "Book interview"}</button>

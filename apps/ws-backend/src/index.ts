@@ -7,7 +7,7 @@ import { loginLeewayMs, loginSites } from '@repo/db/login';
 import { newShareKey } from '@repo/db/share-key';
 import { AccountDeletedError, DELETED_ACCOUNT, holdAccount, syncUser } from "@repo/db/user-sync";
 import { candidatePhase, canControlInterview, interviewTimes, loadCandidatePhase, workLocksAt } from '@repo/db/interview-access';
-import { ClientMessageSchema, type ClientMessage } from '@repo/common/types';
+import { ClientMessageSchema, type ClientMessage, type InterviewState } from '@repo/common/types';
 import { createClerkClient, verifyToken } from '@clerk/backend';
 import { MAX_MESSAGE_BYTES } from '@repo/common/limits';
 import type { SaveAnswer } from '@repo/common/share';
@@ -207,8 +207,8 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 }
 
 const interviewState = {
-  stage: true, stageEndsAt: true, startedAt: true, endedAt: true, aiEnabled: true, revealedHints: true, pausedSeconds: true
-} as const;
+  stage: true, stageEndsAt: true, startedAt: true, endedAt: true, aiEnabled: true, aiPaused: true, revealedHints: true, pausedSeconds: true
+} as const satisfies Record<Exclude<keyof InterviewState, 'serverNow'>, true>;
 
 /** Sends to everyone in the room on this server. Each client gets back the room key it joined with. */
 function sendHere(roomId: number, payload: Record<string, unknown>, except?: WebSocket, exceptUserId?: string) {

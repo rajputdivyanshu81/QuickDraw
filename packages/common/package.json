@@ -15,7 +15,8 @@
     "./invitation": "./src/invitation.ts",
     "./run": "./src/run.ts",
     "./share": "./src/share.ts",
-    "./team": "./src/team.ts"
+    "./team": "./src/team.ts",
+    "./voice": "./src/voice.ts"
   },
   "main": "index.js",
   "scripts": {

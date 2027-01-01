@@ -20,6 +20,13 @@ pnpm --filter e2e test:e2e
 - `pnpm test` does not start these tests.
 - When a test fails, look in `test-results` (a picture and a trace of each browser) and in `logs` (what the servers wrote).
 
+The tests of the AI interviewer also need LiveKit on your computer, and about 2 GB of free memory for a call. Without `E2E_LIVEKIT_URL` they are left out.
+
+```bash
+docker compose --profile voice up -d livekit
+export E2E_LIVEKIT_URL=ws://127.0.0.1:7880
+```
+
 ## The pretended login
 
 Clerk needs secret keys, so the tests replace it. The code of the product knows nothing about this:
@@ -28,13 +35,21 @@ Clerk needs secret keys, so the tests replace it. The code of the product knows 
 - **Site:** `stack/build.mjs` copies the site to `.site`, and builds it there with another `@clerk/nextjs`. The real site and its build are not touched. The copy has no `.env` files.
 - **Tokens:** they have no signature. `pretend-login.spec.ts` starts the servers without the hook, so with the real library of Clerk and a key made by the test, and checks that they refuse these tokens. It also checks that no other code in `apps` and `packages` knows the pretended login. It says nothing about the live Clerk.
 
+## The pretended AI
+
+No test needs an AI key, a Deepgram key or voice minutes. `pretend-ai/services.ts` answers in place of the AI companies and Deepgram, and remembers what it was asked and what the AI interviewer said. The servers are the normal builds again. `pretend-ai/hook.mjs` sends their requests there, and refuses every other address outside this computer.
+
+The sound is real. A test lets somebody talk, the sound goes from their browser over LiveKit to the AI interviewer, and the answer comes back the same way. Only the meaning of the sound comes from the test.
+
 ## What is not tested
 
-Clerk itself (its forms, its real tokens), video calls, email, the store for pictures (without it they are kept inside the drawing), running code and AI. The browsers cannot reach anything outside this computer.
+Clerk itself (its forms, its real tokens), video calls, email, the store for pictures (without it they are kept inside the drawing), and what a real AI answers. The browsers cannot reach anything outside this computer.
 
 ## Folders
 
 - `tests`: the tests. `people.ts` opens a browser for a person, and `board.ts` draws and looks at the board.
 - `tests/code.spec.ts` also starts a third drawing server and stops it in the middle, like a crash.
 - `stack`: makes the database, builds, and starts and stops the servers on free ports.
+- `tests/ai.ts` opens a browser for somebody with an AI key and a microphone.
 - `pretend-clerk`: the pretended login.
+- `pretend-ai`: the pretended AI companies and the pretended Deepgram.

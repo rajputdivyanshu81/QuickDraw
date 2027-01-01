@@ -30,9 +30,19 @@ The problem appears when the interviewer starts the interview.
 
 - The row at the top shows the stage and the time left. Everyone sees the same.
 - Use the board for diagrams, the notes for your assumptions, and the code editor in an LLD round.
-- **Code cannot be run in an interview.** Write it so that it is easy to read.
+- In an LLD round, code cannot be run. Write it so that it is easy to read. If your interviewer shows you a **DSA problem**, you can run your code and check it with the tests. Only you see the results.
 - Your interviewer may show you a new requirement near the end.
 - If your connection drops, keep the tab open. Your drawing is sent when the connection is back.
+
+### If an AI asks the questions
+
+Your interviewer can let an AI interviewer talk with you. The waiting page says so before the start.
+
+1. When it begins, a card appears. Press **Join with microphone**.
+2. The AI greets you and asks about your work. Answer aloud and go on drawing or writing.
+3. You can mute your microphone or leave at any time. If you chose **Not now**, you can still join with **Join AI** in the bar at the left.
+
+It hears you, and gets your board, notes and code. Your interviewer can listen, pause it and talk with you in between.
 
 ## What others can see
 
@@ -40,7 +50,7 @@ The problem appears when the interviewer starts the interview.
 - Interviewers have private notes that you do not see.
 - If the call is recorded, you see a mark while it is.
 - Everyone in the room sees where you point on the board, with your name.
-- If an AI interviewer is on, the room says so. Your interviewer's AI key is used, never yours. The written [assistant](/docs/ai#assistant) is not available to you in an interview.
+- If an AI interviewer is on, the room says so. What you say, your board, notes and code then go to the AI company that your interviewer chose. Their key is used, never yours. See [Privacy](/docs/privacy#what-goes-to-outside-services). The written [assistant](/docs/ai#assistant) is not available to you in an interview.
 
 ## After the interview
 
