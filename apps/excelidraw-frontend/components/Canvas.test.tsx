@@ -383,6 +383,8 @@ function withPictures(answer: (url: string, init: RequestInit) => unknown) {
     return insertImage;
 }
 const says = (status: number, body: object = {}) => ({ ok: status < 300, status, json: async () => body });
+/** Only what was asked about pictures. The tests before this one can still be asking for other things again, such as /health. */
+const sent = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/pictures/") || url.startsWith("https://store.test"));
 const PICTURE = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 const alerts = () => [...box.querySelectorAll('[role="alert"]')].map((n) => n.textContent);
 
@@ -392,7 +394,7 @@ it("sends a picture away first, and then puts only its name on the board", async
         : new Promise((resolve) => { arrived = () => resolve(says(200)); }));
     await open("");
     await pickFile(5);
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
     expect(box.textContent).toContain("Adding photo.png…");
     expect(insertImage).not.toHaveBeenCalled();
     await act(async () => arrived());
@@ -410,7 +412,7 @@ it("puts the picture itself on the board when the server has no store", async ()
     await pickFile(5);
     await vi.waitFor(() => expect(insertImage).toHaveBeenCalledTimes(1));
     expect(insertImage.mock.calls[0]![0]).toEqual({ data: "data:image/png;base64,eA==" });
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sent()).toHaveLength(1);
 });
 
 it("a picture that could not be sent is not lost without a word", async () => {
@@ -452,7 +454,7 @@ it("says that a picture is too large instead of sending it", async () => {
     await open("");
     await pickFile(MAX_PICTURE_BYTES + 1);
     expect($('[role="alert"]')!.textContent).toContain("This picture is too large. The largest is 24 MB.");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
     await press("Close");
     expect($('[role="alert"]')).toBeNull();
 
