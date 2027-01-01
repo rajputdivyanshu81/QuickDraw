@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vitest';
 import { getRoomAccess, parseRoomKey } from './access';
 
@@ -43,4 +44,18 @@ it('parses room keys', () => {
     expect(parseRoomKey('99999999999')).toBeNull();
     expect(parseRoomKey('0')).toBeNull();
     expect(parseRoomKey('')).toBeNull();
+});
+
+it('reads any room key as one id, one name or nothing', () => {
+    const digits = fc.stringMatching(/^\d{1,25}$/);
+    fc.assert(fc.property(fc.oneof(fc.string({ unit: 'binary' }), digits, fc.nat().map(String)), key => {
+        const read = parseRoomKey(key);
+        if (!read) expect(key).toMatch(/^\d*$/);
+        else if ('slug' in read) expect(read).toEqual({ slug: key });
+        else {
+            // The database takes nothing else, and another number would be somebody else's room
+            expect(Number.isInteger(read.id) && read.id > 0 && read.id < 2 ** 31).toBe(true);
+            expect(BigInt(key)).toBe(BigInt(read.id));
+        }
+    }), { numRuns: 2_000 });
 });

@@ -7,7 +7,7 @@
 
 # Node 22.18 or newer, because the servers load the .ts files of packages/ as they are.
 # Debian and not Alpine: LiveKit has no build for Alpine.
-FROM node:22.24.0-bookworm-slim AS base
+FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
 # Prisma needs openssl, also to find out which engine fits. LiveKit needs the certificates.
 # tini is the first process: it passes on the signal to stop, which Node ignores when it is the first itself.
 RUN apt-get update \

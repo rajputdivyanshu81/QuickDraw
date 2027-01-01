@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import net, { type Socket } from 'node:net';
 import WebSocket from 'ws';
@@ -1125,4 +1126,40 @@ describe('while the database is away', () => {
         await until(() => expect(a.access).toHaveLength(1));
         expect(a.got).toEqual([]);
     });
+});
+
+it('random messages from a stranger change nothing and end nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Without leave_room: after it, nothing would count for anybody
+    const types = ['join_room', 'chat', 'update_shape', 'delete_shape', 'group_message', 'call_presence', 'laser_pointer', 'room_people',
+        'pointer', 'interview_stage', 'interview_pause', 'member_removed', 'room_deleted', 'sharing_changed', 'interview_refresh', 'code_sync', 'code_update', 'code_awareness'];
+    const text = fc.oneof(fc.string(), fc.base64String(), fc.constant(JSON.stringify({ shape: { id: 's1', type: 'rect' } })));
+    const message = fc.record({
+        type: fc.constantFrom(...types), roomId: fc.constant(3), message: text, shape: fc.constant({ id: 's1', type: 'rect' }), shapeId: fc.constant('s1'),
+        n: fc.nat(), x: fc.integer(), y: fc.integer(), inCall: fc.boolean(), paused: fc.boolean(), stage: fc.constantFrom('CODE', 'DONE', 'x'),
+        userId: fc.constantFrom('ed', 'owner'), update: text, stateVector: text
+    }, { requiredKeys: ['type', 'roomId'] });
+    const sent = fc.sample(fc.oneof({ arbitrary: message.map(m => JSON.stringify(m)), weight: 4 }, fc.json(), fc.string(), fc.uint8Array()), 400);
+    try {
+        const member = await connect('ed'), stranger = await connect('stranger');
+        await join(member, 3);
+        stranger.send({ type: 'join_room', roomId: 3 });
+        await settle(stranger);
+        member.got.length = 0;
+        db.roomMessage.create.mockClear();
+        for (const data of sent) stranger.ws.send(data);
+        await settle(stranger);
+        await pause(200);
+        expect(stranger.closedWith).toBeUndefined();
+        // They have no link to room 3: nothing of it was told or changed
+        expect(member.got).toEqual([]);
+        for (const write of [db.chat.create, db.chat.update, db.chat.deleteMany, db.interview.update]) expect(write).not.toHaveBeenCalled();
+        expect(db.roomMessage.create.mock.calls.filter(([{ data }]) => data.roomId === 3)).toEqual([]);
+        await ping(member, 3); // and it still works
+    } catch (e) {
+        throw new Error(`Sent: ${JSON.stringify(sent.map(String))}`, { cause: e });
+    } finally {
+        warn.mockRestore();
+        error.mockRestore();
+    }
 });

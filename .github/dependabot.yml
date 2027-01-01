@@ -1,0 +1,49 @@
+# Keeps the pinned versions fresh. Everything of one kind comes in one pull request a week, and a new version waits
+# seven days first, because broken or hijacked ones are mostly found in that time. Security updates do not wait.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    # Large jumps need someone who reads what changed
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      npm: { patterns: ["*"] }
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }
+
+  - package-ecosystem: docker
+    directories: ["/", "/apps/code-runner"]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    # Node 22 is what the servers ask for, and the code runner promises Java 21 and the compiler of Ubuntu 24.04
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: ubuntu
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      images: { patterns: ["*"] }
+
+  - package-ecosystem: terraform
+    directories:
+      - "/infra/terraform/bootstrap"
+      - "/infra/terraform/cloudflare"
+      - "/infra/terraform/code-runner"
+      - "/infra/terraform/envs/*"
+      - "/infra/terraform/modules/*"
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      terraform: { patterns: ["*"] }
