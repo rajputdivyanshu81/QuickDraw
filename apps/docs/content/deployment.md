@@ -130,6 +130,10 @@ They are read during the build, so build again after a change.
 
 These docs are in `apps/docs`. They need no environment variables and no server.
 
+## Status site
+
+Optional. `apps/status` is a small page that says if everything is up, with 90 days of history. It runs on Cloudflare Workers, apart from the site and the servers, so it stays up when they fail. The steps are in [its README](https://github.com/rajputdivyanshu81/QuickDraw/blob/main/apps/status/README.md).
+
 ## AI interviewer with voice
 
 Run `apps/ai-interviewer-agent` as a program that is always on. It connects to LiveKit by itself. `render.yaml` does not include it.

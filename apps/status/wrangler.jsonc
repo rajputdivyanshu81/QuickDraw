@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "quickdraw-status",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  // Once a minute
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [
+    // `wrangler d1 create quickdraw-status` prints the id. It is not a secret.
+    { "binding": "DB", "database_name": "quickdraw-status", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "vars": {
+    "SITE_NAME": "QuickDraw",
+    "SITE_URL": "https://quick-draw-ai.vercel.app",
+    // Where the servers answer. People do not see these on the page.
+    "API_URL": "https://api.hackerrank.tech",
+    "WS_URL": "https://ws.hackerrank.tech"
+  }
+}

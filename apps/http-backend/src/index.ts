@@ -14,6 +14,7 @@ import { AccessToken } from 'livekit-server-sdk';
 import { AI_OFF_MESSAGE, aiRoomName, prepareAiInterviewer, stopAiInterviewer } from './ai-interviewer.js';
 import { createAccountRouter, finishDeletions } from './account.js';
 import { createCallsRouter } from './calls.js';
+import { databaseHealth } from './database-health.js';
 import { createDsaRouter } from './dsa.js';
 import { createEmailEventsRouter } from './email-events.js';
 import { sweepEmails } from './email-tasks.js';
@@ -44,6 +45,7 @@ app.use(cors());
 app.get("/health", (_req: Request, res: Response) => {
     res.json({ status: "ok" });
 });
+app.get("/health/database", databaseHealth);
 
 console.log("HTTP Backend starting...");
 console.log("CLERK_SECRET_KEY present:", !!process.env.CLERK_SECRET_KEY);

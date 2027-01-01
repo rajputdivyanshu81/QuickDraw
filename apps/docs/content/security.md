@@ -11,7 +11,7 @@ Please do not write about a security problem in a public issue. Use a private wa
 
 - [Clerk](https://clerk.com) handles accounts and passwords. QuickDraw never sees your password.
 - The browser sends a token from Clerk with each request to the HTTP server, and once when it opens the WebSocket. Both servers check it with the secret key.
-- Four requests to the HTTP server work without a login. One finds the number of an older board, without a secret link, by its name. `GET /health` only says that the server is awake. `POST /reminders/run` needs its own secret. `POST /email-events` believes only messages that Amazon signed for our own topic, and is off without one.
+- Five requests to the HTTP server work without a login. One finds the number of an older board, without a secret link, by its name. `GET /health` only says that the server is awake, and `GET /health/database` only if the database answers. `POST /reminders/run` needs its own secret. `POST /email-events` believes only messages that Amazon signed for our own topic, and is off without one.
 
 ## Who may open a room
 
